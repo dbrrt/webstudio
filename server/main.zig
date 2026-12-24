@@ -1,56 +1,84 @@
-//! Serves the built application. Editing never depends on it: any static file host works.
-//! Usage: webstudio-server [directory] [port]
+//! Serves the built application over HTTP/1.1, and the engine as gRPC over HTTP/2 and HTTP/3, with
+//! Bolt. The application never depends on it: any static file host works.
+//! Usage: webstudio-server [directory] [port] [certificate key]
 const std = @import("std");
 const Io = std.Io;
+const bolt = @import("bolt");
+const api = @import("api.zig");
 
-const headers_common = [_]std.http.Header{
+const headers_common = [_]bolt.Header{
     .{ .name = "cache-control", .value = "no-cache" },
     .{ .name = "x-content-type-options", .value = "nosniff" },
     .{ .name = "referrer-policy", .value = "no-referrer" },
     .{ .name = "content-security-policy", .value = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
 };
 
+/// Read once at the start: Bolt may still be sending a body after the handler returns.
+var files: std.StringHashMapUnmanaged([]const u8) = .empty;
+
 pub fn main(init: std.process.Init) !void {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
     const root = if (args.len > 1) args[1] else "dist";
-    const port = if (args.len > 2) try std.fmt.parseInt(u16, args[2], 10) else 8080;
+    const port = if (args.len > 2) std.fmt.parseInt(u16, args[2], 10) catch {
+        std.debug.print("\"{s}\" is not a port. Give a number up to 65535, such as 8080.\n", .{args[2]});
+        std.process.exit(1);
+    } else 8080;
+    if (args.len == 4 or args.len > 5) return error.CertificateAndKeyBelongTogether;
+    const quic = args.len == 5;
     const io = init.io;
-    const dir = try Io.Dir.cwd().openDir(io, root, .{});
-    const address: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-    var listener = try address.listen(io, .{ .reuse_address = true });
-    std.debug.print("WebStudio is at http://127.0.0.1:{d}\n", .{port});
-    var group: Io.Group = .init;
-    defer group.cancel(io);
-    while (true) {
-        const stream = listener.accept(io) catch |e| switch (e) {
-            error.ConnectionAborted => continue,
-            else => return e,
-        };
-        group.concurrent(io, serve, .{ io, init.gpa, dir, stream }) catch stream.close(io);
-    }
+    const cwd = Io.Dir.cwd();
+
+    var dir = try cwd.openDir(io, root, .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    while (try walker.next(io)) |entry| if (entry.kind == .file) {
+        const path = try arena.dupe(u8, entry.path);
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        try files.put(arena, path, try dir.readFileAlloc(io, entry.path, arena, .limited(64 * 1024 * 1024)));
+    };
+
+    var server = bolt.Server.init("127.0.0.1", port, &handle, .{
+        .grpc = true,
+        .max_body_len = api.max_request,
+        // See `http2_chunk` in api.zig.
+        .max_concurrent_streams = 1,
+        // Each worker holds two buffers of `max_body_len`, and calls to the engine take turns anyway.
+        .workers = 2,
+        .http3 = quic,
+        .http3_cert_pem = if (quic) try cwd.readFileAlloc(io, args[3], arena, .limited(64 * 1024)) else "",
+        .http3_key_pem = if (quic) try cwd.readFileAlloc(io, args[4], arena, .limited(64 * 1024)) else "",
+    });
+    try server.listen();
+    std.debug.print("WebStudio is at http://127.0.0.1:{d}, with gRPC over HTTP/2{s}\n", .{ port, if (quic) " and HTTP/3 (QUIC)" else "" });
+    try server.run();
 }
 
-fn serve(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, stream: Io.net.Stream) Io.Cancelable!void {
-    defer stream.close(io);
-    var in: [16 * 1024]u8 = undefined;
-    var out: [16 * 1024]u8 = undefined;
-    var reader: Io.net.Stream.Reader = .init(stream, io, &in);
-    var writer: Io.net.Stream.Writer = .init(stream, io, &out);
-    var http: std.http.Server = .init(&reader.interface, &writer.interface);
-    while (true) {
-        var request = http.receiveHead() catch return;
-        respond(io, gpa, dir, &request) catch return;
+fn handle(req: *const bolt.Request, resp: *bolt.Response) void {
+    if (std.mem.startsWith(u8, req.target, api.prefix)) return api.handle(req, resp);
+    resp.setHeader("content-type", "text/plain; charset=utf-8") catch {};
+    if (req.version == .http_2 or req.version == .http_3) {
+        // Bolt cannot send files of this size over these protocols; see `http2_chunk` in api.zig.
+        resp.status = 421;
+        resp.body = "Files are served over HTTP/1.1\n";
+        return;
     }
+    if (req.method != .GET and req.method != .HEAD) {
+        resp.status = 405;
+        resp.body = "Method not allowed\n";
+        return;
+    }
+    const path = resolve(req.target) orelse return missing(resp);
+    const body = files.get(path) orelse return missing(resp);
+    resp.headers_len = 0;
+    resp.setHeader("content-type", mime(path)) catch {};
+    for (headers_common) |h| resp.setHeader(h.name, h.value) catch {};
+    resp.body = body;
 }
 
-fn respond(io: Io, gpa: std.mem.Allocator, dir: Io.Dir, request: *std.http.Server.Request) !void {
-    if (request.head.method != .GET and request.head.method != .HEAD)
-        return request.respond("Method not allowed\n", .{ .status = .method_not_allowed });
-    const path = resolve(request.head.target) orelse return request.respond("Not found\n", .{ .status = .not_found });
-    const body = dir.readFileAlloc(io, path, gpa, .limited(64 * 1024 * 1024)) catch
-        return request.respond("Not found\n", .{ .status = .not_found });
-    defer gpa.free(body);
-    try request.respond(body, .{ .extra_headers = &([_]std.http.Header{.{ .name = "content-type", .value = mime(path) }} ++ headers_common) });
+fn missing(resp: *bolt.Response) void {
+    resp.status = 404;
+    resp.body = "Not found\n";
 }
 
 /// Only plain names below the served directory are allowed.
@@ -67,9 +95,9 @@ fn resolve(target: []const u8) ?[]const u8 {
 
 fn mime(path: []const u8) []const u8 {
     const types = .{
-        .{ ".html", "text/html; charset=utf-8" },       .{ ".js", "text/javascript; charset=utf-8" },
-        .{ ".css", "text/css; charset=utf-8" },         .{ ".wasm", "application/wasm" },
-        .{ ".svg", "image/svg+xml" },                   .{ ".webmanifest", "application/manifest+json" },
+        .{ ".html", "text/html; charset=utf-8" }, .{ ".js", "text/javascript; charset=utf-8" },
+        .{ ".css", "text/css; charset=utf-8" },   .{ ".wasm", "application/wasm" },
+        .{ ".svg", "image/svg+xml" },             .{ ".webmanifest", "application/manifest+json" },
     };
     inline for (types) |t| if (std.mem.endsWith(u8, path, t[0])) return t[1];
     return "application/octet-stream";
@@ -81,4 +109,8 @@ test resolve {
     try t.expectEqualStrings("a/b.js", resolve("/a/b.js?x=1").?);
     for ([_][]const u8{ "/../x", "/a/../x", "//etc", "/%2e%2e/x", "/.git/config", "x", "", "/a\\b" }) |bad|
         try t.expectEqual(null, resolve(bad));
+}
+
+test {
+    _ = api;
 }

@@ -2,13 +2,16 @@ import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { EngineError, type Doc, type Engine, type Layer, type State } from "./engine.ts";
 import type { Renderer, View } from "./renderer.ts";
+import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
 
 export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop";
 
 export interface Options {
-  color: [number, number, number];
+  color: Color;
+  /** The second color, which waits to be swapped with the first. */
+  back: Color;
   size: number;
   hardness: number;
   opacity: number;
@@ -47,9 +50,11 @@ export class App {
   state: State = $state.raw({ documents: [], active: null });
   tool: ToolName = $state("hand");
   options: Options = $state({
-    color: [38, 92, 140], size: 40, hardness: 0.8, opacity: 1, pressureSize: true, pressureOpacity: false,
+    color: [38, 92, 140], back: [255, 255, 255], size: 40, hardness: 0.8, opacity: 1, pressureSize: true, pressureOpacity: false,
     tolerance: 24, contiguous: true, combine: "replace",
   });
+  /** Which panels are expanded. */
+  panels = $state({ color: true, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
   editMask = $state(false);
   dialog: Dialog | null = $state.raw(null);
@@ -92,7 +97,7 @@ export class App {
     this.state = this.engine.state();
     if (!this.layer?.mask) this.editMask = false;
     if (this.doc && !this.views.has(this.doc.id)) {
-      // The layer panel takes room from the canvas, so it has to be in place before fitting.
+      // The panels and tabs take room from the canvas, so they have to be in place before fitting.
       flushSync();
       this.fit();
     }
@@ -131,15 +136,17 @@ export class App {
     }
   }
 
+  setColors(color: Color, back: Color): void {
+    Object.assign(this.options, { color, back });
+  }
+
   fit(): void {
     const c = this.renderer.canvas;
     const d = this.doc;
     if (!d) return;
     const [w, h] = [c.clientWidth * this.dpr, c.clientHeight * this.dpr];
-    // The tool dock covers the bottom of the canvas.
-    const free = h - 150 * this.dpr;
-    const scale = Math.max(MIN_ZOOM * this.dpr, Math.min((w * 0.92) / d.width, (free * 0.94) / d.height, this.dpr));
-    this.view = { scale, x: d.width / 2 - w / 2 / scale, y: d.height / 2 - free / 2 / scale };
+    const scale = Math.max(MIN_ZOOM * this.dpr, Math.min((w * 0.92) / d.width, (h * 0.94) / d.height, this.dpr));
+    this.view = { scale, x: d.width / 2 - w / 2 / scale, y: d.height / 2 - h / 2 / scale };
   }
 
   zoom(factor: number, px = this.renderer.canvas.width / 2, py = this.renderer.canvas.height / 2): void {

@@ -25,11 +25,12 @@ export class Server {
   url = "";
   port = 0;
 
-  async start(): Promise<void> {
+  /** `certificate` holds the paths of a certificate and its key, and turns on HTTP/3. */
+  async start(certificate: string[] = []): Promise<void> {
     const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     this.port ||= probe.port;
     probe.stop(true);
-    this.#proc = Bun.spawn([join(root, "zig-out/bin/webstudio-server"), join(root, "dist"), String(this.port)], { stderr: "ignore" });
+    this.#proc = Bun.spawn([join(root, "zig-out/bin/webstudio-server"), join(root, "dist"), String(this.port), ...certificate], { stderr: "ignore" });
     this.url = `http://127.0.0.1:${this.port}/`;
     await until("the server", async () => (await fetch(this.url)).ok);
   }
@@ -88,7 +89,7 @@ export class Page {
     await this.ready();
   }
   async ready(): Promise<void> {
-    await until("the editor", () => this.run(() => document.documentElement.dataset.ready === "true" && !!document.querySelector("#dock button")));
+    await until("the editor", () => this.run(() => document.documentElement.dataset.ready === "true" && !!document.querySelector("#tools button")));
   }
   wait(what: string, f: () => unknown): Promise<unknown> {
     return until(what, () => this.run(f));
@@ -109,7 +110,7 @@ export class Page {
     await this.mouse("mouseReleased", at.at(-1)![0]!, at.at(-1)![1]!, modifiers);
   }
   async key(key: string, modifiers = 0): Promise<void> {
-    const code = key.length === 1 ? key.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Tab: 9 }[key];
+    const code = key.length === 1 ? key.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[key];
     const base = { key, modifiers, windowsVirtualKeyCode: code };
     await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, ...(key === "Enter" ? { text: "\r" } : {}) });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });

@@ -11,7 +11,7 @@
     "test:engine": "zig build test-engine",
     "test:server": "zig build test-server",
     "test:shell": "bun test web/src",
-    "test:browser": "bun run build && bun tests/browser/run.ts",
+    "test:browser": "bun run build && zig build quic-client && bun tests/browser/run.ts",
     "test": "bun run --parallel check test:engine test:server test:shell test:browser"
   },
   "devDependencies": {
