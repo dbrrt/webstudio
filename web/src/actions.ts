@@ -339,6 +339,8 @@ export function actions(app: App): Action[] {
       id: `panel-${p}`, title: `${p[0]!.toUpperCase()}${p.slice(1)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),
     })),
+    { id: "tools-left", title: "Tools on the left", run: () => app.moveTools(0, 0) },
+    { id: "tools-right", title: "Tools on the right", run: () => app.moveTools(Infinity, 0) },
     ...TOOLS.map((t): Action => ({ id: `tool-${t.name}`, title: `Tool: ${t.label}`, keys: t.key.toUpperCase(), run: () => (app.tool = t.name) })),
   ];
 }

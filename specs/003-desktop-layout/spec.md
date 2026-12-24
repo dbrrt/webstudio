@@ -25,7 +25,7 @@ View, Window and Help.
 
 ### User Story 2 - Work in a familiar arrangement (Priority: P1)
 
-Tools are in a strip on the left, their options are in a bar above the image, documents are tabs, panels
+Tools are in a strip that floats over the image and can be moved, their options are in a bar above the image, documents are tabs, panels
 are on the right, and a status bar shows zoom and size.
 
 **Independent Test**: Choose a tool in the strip, collapse a panel, and swap the two colors.

@@ -63,6 +63,17 @@ export interface Notice {
   kind: "info" | "error";
 }
 
+/** Width of the floating tools and their distance from the edges, in CSS pixels. style.css has the same values. */
+const TOOLS_WIDTH = 78;
+const TOOLS_GAP = 8;
+/** A position this large means "at the far edge", however large the window is. */
+const FAR = 100_000;
+
+function storedTools(): { x: number; y: number } {
+  const [x, y] = (globalThis.localStorage?.getItem("tools-at") ?? "").split(",").map(Number);
+  return Number.isFinite(x) && Number.isFinite(y) ? { x: x!, y: y! } : { x: 0, y: 0 };
+}
+
 /** Everything the interface shows. Components read it directly and Svelte tracks what they use. */
 export class App {
   state: State = $state.raw({ documents: [], active: null });
@@ -74,6 +85,8 @@ export class App {
   });
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
+  /** Where the floating tools are in the image area. The style sheet keeps them inside it. */
+  toolsAt = $state.raw(storedTools());
   /** Which panels are expanded. */
   panels = $state({ color: true, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
@@ -202,6 +215,16 @@ export class App {
     }
   }
 
+  moveTools(x: number, y: number): void {
+    const inside = (v: number) => Math.round(Math.min(FAR, Math.max(0, v)));
+    this.toolsAt = { x: inside(x), y: inside(y) };
+    try {
+      localStorage.setItem("tools-at", `${this.toolsAt.x},${this.toolsAt.y}`);
+    } catch {
+      // Without storage the position lasts until the page closes.
+    }
+  }
+
   setColors(color: Color, back: Color): void {
     Object.assign(this.options, { color, back });
   }
@@ -210,9 +233,13 @@ export class App {
     const c = this.renderer.canvas;
     const d = this.doc;
     if (!d) return;
-    const [w, h] = [c.clientWidth * this.dpr, c.clientHeight * this.dpr];
+    // Tools at a side cover part of the canvas, so the image goes next to them.
+    const room = TOOLS_WIDTH + TOOLS_GAP;
+    const left = this.toolsAt.x < room ? room : 0;
+    const right = !left && this.toolsAt.x > c.clientWidth - 2 * room ? room : 0;
+    const [w, h] = [Math.max(1, c.clientWidth - left - right) * this.dpr, c.clientHeight * this.dpr];
     const scale = Math.max(MIN_ZOOM * this.dpr, Math.min((w * 0.92) / d.width, (h * 0.94) / d.height, this.dpr));
-    this.view = { scale, x: d.width / 2 - w / 2 / scale, y: d.height / 2 - h / 2 / scale };
+    this.view = { scale, x: d.width / 2 - (left * this.dpr + w / 2) / scale, y: d.height / 2 - h / 2 / scale };
   }
 
   zoom(factor: number, px = this.renderer.canvas.width / 2, py = this.renderer.canvas.height / 2): void {

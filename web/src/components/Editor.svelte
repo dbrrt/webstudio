@@ -93,9 +93,9 @@
 
 <TopBar {app} {action} />
 <ToolOptions {app} {action} />
-<ToolStrip {app} {action} />
 <Tabs {app} />
 <main>
+  <ToolStrip {app} {action} />
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
   <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>

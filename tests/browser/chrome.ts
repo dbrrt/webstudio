@@ -95,8 +95,12 @@ export class Page {
     return until(what, () => this.run(f));
   }
 
+  #held = false;
   async mouse(type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number, modifiers = 0): Promise<void> {
-    await this.send("Input.dispatchMouseEvent", { type, x, y, modifiers, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    if (type !== "mouseMoved") this.#held = type === "mousePressed";
+    // Without the button on a move, Chrome ignores pointer capture.
+    const button = type === "mouseMoved" && !this.#held ? "none" : "left";
+    await this.send("Input.dispatchMouseEvent", { type, x, y, modifiers, button, buttons: this.#held ? 1 : 0, clickCount: 1 });
   }
   /** Drags through points given in document pixels. */
   async drag(points: [number, number][], modifiers = 0): Promise<void> {

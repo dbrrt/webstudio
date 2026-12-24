@@ -129,3 +129,52 @@ test("choosing a tool does not resize the canvas, and the image is fitted betwee
   expect(edges[0]!).toBeGreaterThan(0);
   expect(edges[0]!).toBeCloseTo(edges[1]!, 0);
 });
+
+test("the tools float over the image, move, and stay inside the image area", async () => {
+  const resize = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: 1000, height, deviceScaleFactor: 1, mobile: false });
+  await resize(900);
+  await fresh(4000, 3000);
+  const box = () => page.run(() => {
+    const [t, m] = ["#tools", "main"].map((s) => document.querySelector(s)!.getBoundingClientRect()) as [DOMRect, DOMRect];
+    return { left: t.left - m.left, top: t.top - m.top, right: m.right - t.right, bottom: m.bottom - t.bottom };
+  });
+  const act = (id: string) => page.run((i) => void (globalThis as any).webstudio.actions.find((a: any) => a.id === i).run(), id);
+  /** Drags the grip by this many pixels. */
+  const drag = async (dx: number, dy: number) => {
+    const [x, y] = await page.run(() => {
+      const r = document.querySelector("#tools .grip")!.getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2] as [number, number];
+    });
+    await page.mouse("mousePressed", x, y);
+    await page.mouse("mouseMoved", x + dx / 2, y + dy / 2);
+    await page.mouse("mouseMoved", x + dx, y + dy);
+    await page.mouse("mouseReleased", x + dx, y + dy);
+  };
+  const imageLeft = () => page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.fit();
+    return (-app.view.x * app.view.scale) / app.dpr;
+  });
+  expect(await box()).toMatchObject({ left: 8, top: 8 });
+  expect(await imageLeft()).toBeGreaterThan(82);
+  await drag(120, 15);
+  expect(await box()).toMatchObject({ left: 128, top: 23 });
+  expect((await active()).undo).toBe(null);
+  await drag(3000, 3000);
+  expect(await box()).toMatchObject({ right: 8, bottom: 8 });
+  await page.key("ArrowLeft");
+  expect((await box()).right).toBe(24);
+  await page.open(await page.run(() => location.href));
+  await fresh(4000, 3000); // The panels only show with a document.
+  expect((await box()).right).toBe(24);
+  await act("tools-right");
+  expect(await box()).toMatchObject({ right: 8, top: 8 });
+  await act("tools-left");
+  expect(await box()).toMatchObject({ left: 8, top: 8 });
+  // Without room to move down, dragging sideways keeps the tools at the top when the window grows.
+  await resize(500);
+  await drag(100, 30);
+  expect(await box()).toMatchObject({ left: 108, top: 8, bottom: 8 });
+  await resize(900);
+  expect(await box()).toMatchObject({ left: 108, top: 8 });
+});

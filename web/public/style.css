@@ -15,13 +15,17 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; background: var(--panel); color: var(--ink); overflow: hidden;
-  grid-template: "top top top" auto "options options options" auto "tools tabs panels" auto "tools main panels" minmax(0, 1fr) "status status status" auto / auto minmax(0, 1fr) auto; }
+  grid-template: "top top" auto "options options" auto "tabs panels" auto "main panels" minmax(0, 1fr) "status status" auto / minmax(0, 1fr) auto; }
 h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
 h2 { font-size: 14px; font-weight: 600; margin: 0; }
 p { margin: 0; }
 .note { color: var(--quiet); }
 button, select, input, textarea { font: inherit; color: inherit; }
 button, select, input[type="text"], input[type="number"] { min-height: 28px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); padding: 3px 10px; }
+/* The browser's own arrow ignores padding and touches the edge, so draw one (in the --ink color). */
+select { appearance: none; padding-inline-end: 26px; text-overflow: ellipsis;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23eceded' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 3.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E") no-repeat right 8px center / 10px; }
+@media (forced-colors: active) { select { appearance: auto; background-image: none; } }
 textarea { width: 100%; min-height: 64px; border: 1px solid; border-radius: 5px; background: var(--raised); padding: 5px 8px; resize: vertical; }
 select, input, textarea { border-color: var(--edge) !important; }
 button { cursor: pointer; white-space: nowrap; }
@@ -65,8 +69,14 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; backgro
 #start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: var(--workspace); }
 #options { grid-area: options; display: flex; align-items: center; gap: 14px; height: 42px; padding: 0 12px; overflow-x: auto; scrollbar-width: thin; white-space: nowrap; border-bottom: 1px solid var(--line); }
 #options > * { flex: none; }
-#tools { grid-area: tools; display: grid; grid-template-columns: 32px 32px; align-content: start; justify-content: center; gap: 1px; width: 74px; padding: 4px 0; overflow-y: auto; scrollbar-width: thin; border-inline-end: 1px solid var(--line); }
+/* Floats over the image. --x, --y and --height come from ToolStrip.svelte. */
+#tools { --gap: 8px; position: absolute; z-index: 2; left: clamp(var(--gap), var(--x) + var(--gap), 100% - 78px - var(--gap)); top: clamp(var(--gap), var(--y) + var(--gap), 100% - var(--height) - var(--gap));
+  max-height: calc(100% - 2 * var(--gap)); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  display: grid; grid-template-columns: 32px 32px; align-content: start; justify-content: center; gap: 1px; width: 78px; padding: 0 0 4px; overflow: hidden auto; scrollbar-width: thin; }
 #tools > button { display: grid; place-items: center; width: 32px; min-height: 30px; padding: 0; border-color: transparent; background: none; color: var(--quiet); }
+#tools > .grip { position: sticky; top: 0; z-index: 1; grid-column: 1 / -1; width: 100%; min-height: 24px; border-radius: 0; background: var(--panel); cursor: grab; touch-action: none; }
+#tools > .grip:active { cursor: grabbing; }
+#tools > .grip:focus-visible { outline-offset: -2px; }
 #tools > button:hover { color: var(--ink); }
 #tools > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #tools hr { grid-column: 1 / -1; width: 56px; margin: 3px auto; border: 0; border-top: 1px solid var(--line); }
@@ -106,9 +116,9 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; backgro
 .layer .name span, .layer .name small { overflow: hidden; text-overflow: ellipsis; }
 .layer small { color: var(--quiet); font-size: 12px; }
 #layers footer { display: flex; align-items: center; gap: 1px; padding: 6px; border-top: 1px solid var(--line); }
-#layers footer select { flex: 1; min-width: 0; padding-inline: 4px; }
+#layers footer select { flex: 1; min-width: 0; padding-inline: 4px 18px; background-position-x: right 6px; }
 
-#notices { position: absolute; inset: 12px 12px auto; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
+#notices { position: absolute; z-index: 3; inset: 12px 12px auto; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
 .notice { pointer-events: auto; display: flex; align-items: center; gap: 12px; max-width: 560px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .notice.error { border-color: var(--bad); }
 
@@ -127,7 +137,7 @@ dialog form { display: grid; gap: 12px; }
 kbd { font: inherit; color: var(--quiet); }
 
 @media (max-width: 800px) {
-  body { grid-template: "top top" auto "options options" auto "tools tabs" auto "tools main" minmax(0, 1fr) "panels panels" minmax(0, 34vh) "status status" auto / auto minmax(0, 1fr); }
+  body { grid-template: "top" auto "options" auto "tabs" auto "main" minmax(0, 1fr) "panels" minmax(0, 34vh) "status" auto / minmax(0, 1fr); }
   .brand { display: none; }
   #menus button { padding-inline: 6px; }
   #panels { width: auto; border-inline-start: 0; border-top: 1px solid var(--line); }
