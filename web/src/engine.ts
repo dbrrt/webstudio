@@ -92,6 +92,7 @@ interface Exports {
   ws_export_rgba(scale: number): number;
   ws_composite(x: number, y: number, w: number, h: number): number;
   ws_tiles(id: number, plane: number): number;
+  ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_stroke_begin(ptr: number, len: number): number;
   ws_stroke_point(x: number, y: number, pressure: number): number;
@@ -212,6 +213,12 @@ export class Engine {
     const out: Tile[] = [];
     for (let i = 0; i < v.length; i += 4) out.push({ x: v[i]!, y: v[i + 1]!, gen: v[i + 2]! >>> 0, ptr: v[i + 3]! >>> 0 });
     return out;
+  }
+
+  /** An averaged tile with premultiplied color. The view is only valid until the next call. */
+  coarse(id: number, plane: number, level: number, x: number, y: number): Uint8Array<ArrayBuffer> {
+    this.#check(this.#x.ws_coarse(id, plane, level, x, y));
+    return this.#result();
   }
 
   lut(id: number): Uint8Array<ArrayBuffer> {

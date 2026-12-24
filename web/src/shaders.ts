@@ -130,14 +130,14 @@ uniform sampler2D u_image, u_selection;
 uniform vec4 u_view; // document x and y at the top left, scale, target height
 uniform vec2 u_size;
 uniform vec3 u_around;
-uniform float u_time, u_dpr;
+uniform float u_time, u_dpr, u_shrink;
 uniform bool u_selected, u_plain;
 out vec4 o;
-float sel(ivec2 p) { return texelFetch(u_selection, clamp(p, ivec2(0), textureSize(u_selection, 0) - 1), 0).r; }
+float sel(ivec2 p) { return texelFetch(u_selection, clamp(ivec2(vec2(p) * u_shrink), ivec2(0), textureSize(u_selection, 0) - 1), 0).r; }
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
   if (!u_plain) at.y = int(u_view.w) - 1 - at.y;
-  vec4 c = texelFetch(u_image, at, 0);
+  vec4 c = u_shrink < 1.0 ? texture(u_image, (vec2(at) + 0.5) * u_shrink / vec2(textureSize(u_image, 0))) : texelFetch(u_image, at, 0);
   if (u_plain) { o = vec4(c.rgb + 0.5 * (1.0 - c.a), 1.0); return; }
   vec2 p = u_view.xy + (vec2(at) + 0.5) / u_view.z;
   if (p.x < 0.0 || p.y < 0.0 || p.x >= u_size.x || p.y >= u_size.y) { o = vec4(u_around, 1.0); return; }

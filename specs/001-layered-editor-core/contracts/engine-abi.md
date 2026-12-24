@@ -19,6 +19,7 @@ is valid until the next call. Memory may grow in any call, so views must be recr
 | `ws_export_png(scale)`, `ws_export_rgba(scale)` | Flattened output |
 | `ws_composite(x, y, w, h)` | Reference pixels as RGBA8 |
 | `ws_tiles(node, plane)` | `[tx, ty, generation, ptr]` as i32; plane 0 pixels, 1 mask, 2 selection |
+| `ws_coarse(node, plane, level, x, y)` | One 256 × 256 tile averaged from 2^level × 2^level tiles, level 1 to 4; color is premultiplied |
 | `ws_lut(node)` | 768 bytes: red, green and blue tables of an adjustment |
 | `ws_stroke_begin(ptr, len)`, `ws_stroke_point(x, y, pressure)`, `ws_stroke_end(commit)` | Live strokes |
 

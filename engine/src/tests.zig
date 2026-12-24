@@ -61,6 +61,24 @@ test "planes share tiles until they are written" {
     try t.expectEqual(a.tiles.get(.{ .x = -1, .y = 0 }), b.tiles.get(.{ .x = -1, .y = 0 }));
 }
 
+test "coarse tiles average color by its alpha" {
+    var p: tile.Plane = .{ .bpp = 4 };
+    defer p.deinit(gpa);
+    try p.write(gpa, .{ .x = -512, .y = 256, .w = 2, .h = 1 }, &.{ 200, 100, 0, 255, 0, 0, 255, 0 });
+    var out: [tile.size * tile.size * 4]u8 = undefined;
+    p.coarse(.{ .x = -1, .y = 0 }, 1, &out);
+    try t.expectEqual([4]u8{ 50, 25, 0, 64 }, out[128 * tile.size * 4 ..][0..4].*);
+    try t.expectEqual([4]u8{ 0, 0, 0, 0 }, out[0..4].*);
+    var m: tile.Plane = .{ .bpp = 1, .fill = 255 };
+    defer m.deinit(gpa);
+    const zeros: [16 * 16]u8 = @splat(0);
+    try m.write(gpa, .{ .x = 256 * 15, .y = 0, .w = 16, .h = 16 }, &zeros);
+    m.coarse(.{ .x = 0, .y = 0 }, 4, out[0 .. tile.size * tile.size]);
+    try t.expectEqual(0, out[240]);
+    try t.expectEqual(255, out[241]);
+    try t.expectEqual(255, out[0]);
+}
+
 test "blend modes" {
     const cases = .{
         .{ bl.Mode.normal, 0.8 },      .{ bl.Mode.multiply, 0.2 },      .{ bl.Mode.screen, 0.85 },

@@ -32,7 +32,7 @@
       requestAnimationFrame((time) => {
         queued = false;
         try {
-          app.renderer.draw(app.doc, app.view, around, app.dpr, still.matches ? 0 : time / 1000);
+          if (app.renderer.draw(app.doc, app.view, around, app.dpr, still.matches ? 0 : time / 1000)) frame();
         } catch (e) {
           return app.fail(e);
         }

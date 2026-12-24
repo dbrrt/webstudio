@@ -92,3 +92,50 @@ test("a panned view is identical to a full redraw", async () => {
   });
   expect(changed).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
 });
+
+test("a zoom on a heavy document ends in the sharp image", async () => {
+  await scene();
+  await command("select.rectangle", { x: 60, y: 60, width: 120, height: 90 });
+  const result = await page.run(async () => {
+    const { app } = (globalThis as any).webstudio;
+    const r = app.renderer;
+    const gl = r.canvas.getContext("webgl2");
+    const frame = app.onFrame;
+    app.onFrame = () => {};
+    const shot = () => {
+      const more = r.draw(app.doc, app.view, [0.2, 0.2, 0.2], 1, 0);
+      const px = new Uint8Array(r.canvas.width * r.canvas.height * 4);
+      gl.readPixels(0, 0, r.canvas.width, r.canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return { more, px };
+    };
+    const settle = async () => {
+      while (r.draw(app.doc, app.view, [0.2, 0.2, 0.2], 1, 0)) await new Promise((f) => setTimeout(f, 10));
+      app.engine.version++; // forces the comparison image to be made from nothing
+      return shot().px;
+    };
+    const off = (a: Uint8Array, b: Uint8Array) => a.reduce((n, v, i) => n + Math.abs(v - b[i]!), 0) / a.length;
+    const out: { more: boolean; reduced: number; sharp: number }[] = [];
+    const limit = r.reduceAbove;
+    for (const scale of [0.6, 1.7, 3]) {
+      app.view = { x: 0, y: 0, scale: 1 };
+      await settle();
+      r.reduceAbove = 0;
+      app.view = { x: 5, y: 5, scale };
+      const quick = shot();
+      while (r.draw(app.doc, app.view, [0.2, 0.2, 0.2], 1, 0)) await new Promise((f) => setTimeout(f, 10));
+      const sharp = shot().px;
+      app.engine.version++;
+      const full = shot().px;
+      out.push({ more: quick.more, reduced: off(quick.px, full), sharp: off(sharp, full) });
+    }
+    r.reduceAbove = limit;
+    app.onFrame = frame;
+    return out;
+  });
+  for (const r of result) {
+    expect(r.more).toBe(true);
+    expect(r.sharp).toBe(0);
+    expect(r.reduced).toBeGreaterThan(0); // it really was the reduced image
+    expect(r.reduced).toBeLessThan(6); // and it lines up with the sharp one
+  }
+});

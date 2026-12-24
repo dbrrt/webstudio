@@ -151,6 +151,45 @@ pub const Plane = struct {
         transfer(p, undefined, r, dst, .read) catch unreachable;
     }
 
+    /// Averages 2^level × 2^level tiles into one, for zoomed-out views. Color comes out premultiplied.
+    pub fn coarse(p: *const Plane, key: Key, level: u5, out: []u8) void {
+        const n = @as(i32, 1) << level; // tiles per side, and pixels averaged per side
+        const step: usize = @intCast(n);
+        const cells: usize = size / step;
+        @memset(out, p.fill);
+        var ty: i32 = 0;
+        while (ty < n) : (ty += 1) {
+            var tx: i32 = 0;
+            while (tx < n) : (tx += 1) {
+                const t = p.tiles.get(.{ .x = key.x * n + tx, .y = key.y * n + ty }) orelse continue;
+                for (0..cells) |cy| for (0..cells) |cx| {
+                    var sum: [4]u32 = @splat(0);
+                    for (0..step) |y| {
+                        const row = t.data[((cy * step + y) * size + cx * step) * p.bpp ..][0 .. step * p.bpp];
+                        if (p.bpp == 1) {
+                            for (row) |v| sum[0] += v;
+                        } else for (0..step) |x| {
+                            const q = row[x * 4 ..][0..4];
+                            const a: u32 = q[3];
+                            sum[0] += q[0] * a;
+                            sum[1] += q[1] * a;
+                            sum[2] += q[2] * a;
+                            sum[3] += a;
+                        }
+                    }
+                    const o = ((@as(usize, @intCast(ty)) * cells + cy) * size + @as(usize, @intCast(tx)) * cells + cx) * p.bpp;
+                    const count: u32 = @intCast(step * step);
+                    if (p.bpp == 1) {
+                        out[o] = @intCast((sum[0] + count / 2) / count);
+                    } else {
+                        for (0..3) |i| out[o + i] = @intCast((sum[i] + count * 127) / (count * 255));
+                        out[o + 3] = @intCast((sum[3] + count / 2) / count);
+                    }
+                };
+            }
+        }
+    }
+
     /// Drops tiles that hold nothing but the fill value.
     pub fn trim(p: *Plane, gpa: Allocator) void {
         var again = true;

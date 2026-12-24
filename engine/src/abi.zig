@@ -250,14 +250,30 @@ export fn ws_composite(x: i32, y: i32, w: i32, h: i32) u32 {
     return finish(compositeArea(.{ .x = x, .y = y, .w = w, .h = h }));
 }
 
-fn tiles(id: u32, which: u32) doc.Error!void {
+fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
     const d = try session.visible();
-    const p: ?*const tile.Plane = switch (which) {
+    return switch (which) {
         0 => &(try d.node(id)).pixels,
         1 => if ((try d.node(id)).mask) |*m| m else null,
         2 => if (d.selection) |*s| s else null,
-        else => return error.InvalidParams,
+        else => error.InvalidParams,
     };
+}
+
+fn coarse(id: u32, which: u32, level: u32, x: i32, y: i32) doc.Error!void {
+    const p = try plane(id, which) orelse return error.InvalidParams;
+    if (level < 1 or level > 4 or @abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return error.InvalidParams;
+    const out = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
+    p.coarse(.{ .x = x, .y = y }, @intCast(level), out);
+    setResult(out);
+}
+
+export fn ws_coarse(id: u32, which: u32, level: u32, x: i32, y: i32) u32 {
+    return finish(coarse(id, which, level, x, y));
+}
+
+fn tiles(id: u32, which: u32) doc.Error!void {
+    const p = try plane(id, which);
     const out = try gpa.alloc(u8, if (p) |q| q.tiles.count() * 16 else 0);
     if (p) |q| {
         var it = q.tiles.iterator();
