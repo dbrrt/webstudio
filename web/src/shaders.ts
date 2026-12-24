@@ -1,0 +1,155 @@
+/** GPU versions of engine/src/blend.zig, adjust.zig and composite.zig. Colors are premultiplied. */
+
+const HEAD = `#version 300 es
+precision highp float;
+precision highp int;
+`;
+
+/** Places a tile in the view. Row 0 of every target is the top of the image. */
+export const TILE_VERTEX = `${HEAD}
+uniform vec3 u_quad; // x, y and size in target pixels
+uniform vec2 u_target;
+out vec2 v_uv;
+void main() {
+  v_uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  gl_Position = vec4((u_quad.xy + v_uv * u_quad.z) / u_target * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+export const FULL_VERTEX = `${HEAD}
+void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+
+const BLEND = `
+float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+float top(vec3 c) { return max(c.r, max(c.g, c.b)); }
+float low(vec3 c) { return min(c.r, min(c.g, c.b)); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lum(c);
+  float n = low(c), x = top(c);
+  if (n < 0.0) c = l + (c - l) * l / (l - n);
+  if (x > 1.0) c = l + (c - l) * (1.0 - l) / (x - l);
+  return c;
+}
+vec3 setSat(vec3 c, float s) {
+  float n = low(c), d = top(c) - n;
+  return d <= 0.0 ? vec3(0.0) : (c - n) * s / d;
+}
+float hard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0); }
+float channel(int m, float b, float s) {
+  switch (m) {
+    case 1: return b * s;
+    case 2: return b + s - b * s;
+    case 3: return hard(s, b);
+    case 4: return min(b, s);
+    case 5: return max(b, s);
+    case 6: return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s));
+    case 7: return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s);
+    case 8: return hard(b, s);
+    case 9: return s <= 0.5 ? b - (1.0 - 2.0 * s) * b * (1.0 - b)
+      : b + (2.0 * s - 1.0) * ((b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b)) - b);
+    case 10: return abs(b - s);
+    case 11: return b + s - 2.0 * b * s;
+  }
+  return s;
+}
+vec3 blend(int m, vec3 b, vec3 s) {
+  switch (m) {
+    case 12: return setLum(setSat(s, top(b) - low(b)), lum(b));
+    case 13: return setLum(setSat(b, top(s) - low(s)), lum(b));
+    case 14: return setLum(s, lum(b));
+    case 15: return setLum(b, lum(s));
+  }
+  return vec3(channel(m, b.r, s.r), channel(m, b.g, s.g), channel(m, b.b, s.b));
+}
+vec4 over(int mode, vec4 b, vec4 s) {
+  if (s.a <= 0.0) return b;
+  if (mode == 0 || b.a <= 0.0) return s + b * (1.0 - s.a);
+  vec3 m = blend(mode, b.rgb / b.a, s.rgb / s.a);
+  return vec4(s.rgb * (1.0 - b.a) + b.rgb * (1.0 - s.a) + s.a * b.a * m, s.a + b.a * (1.0 - s.a));
+}`;
+
+/** Writes a tile as it is, or blended with a copy of the image below it. */
+export const TILE_FRAGMENT = `${HEAD}
+uniform sampler2D u_tile, u_mask, u_back;
+uniform float u_opacity;
+uniform bool u_straight, u_masked;
+uniform int u_mode;
+in vec2 v_uv;
+out vec4 o;
+${BLEND}
+void main() {
+  vec4 s = texture(u_tile, v_uv);
+  if (u_straight) s.rgb *= s.a;
+  s *= u_opacity * (u_masked ? texture(u_mask, v_uv).r : 1.0);
+  o = u_mode == 0 ? s : over(u_mode, texelFetch(u_back, ivec2(gl_FragCoord.xy), 0), s);
+}`;
+
+/** Combines a backdrop with a source image, or with an adjusted copy of itself. */
+export const COMBINE_FRAGMENT = `${HEAD}
+uniform sampler2D u_back, u_source, u_mask, u_lut;
+uniform int u_mode, u_kind; // kind 0 image, 1 tone table, 2 hue and saturation
+uniform float u_opacity;
+uniform bool u_masked;
+uniform vec3 u_hsl;
+out vec4 o;
+${BLEND}
+float tone(float v) {
+  float f = clamp(v, 0.0, 1.0) * 255.0;
+  int i = int(f);
+  return mix(texelFetch(u_lut, ivec2(i, 0), 0).r, texelFetch(u_lut, ivec2(min(i + 1, 255), 0), 0).r, fract(f));
+}
+vec3 hueSat(vec3 c) {
+  float x = top(c), n = low(c), d = x - n, l = (x + n) / 2.0, s = 0.0, h = 0.0;
+  if (d > 1e-6) {
+    s = d / max(1e-6, 1.0 - abs(2.0 * l - 1.0));
+    h = x == c.r ? (c.g - c.b) / d : x == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0;
+  }
+  h = mod(h + u_hsl.x / 60.0, 6.0);
+  s = clamp(s * (1.0 + u_hsl.y / 100.0), 0.0, 1.0);
+  float k = u_hsl.z / 100.0;
+  l = k < 0.0 ? l * (1.0 + k) : l + (1.0 - l) * k;
+  vec3 m = mod(h + vec3(0.0, 4.0, 2.0), 6.0);
+  return l + (1.0 - abs(2.0 * l - 1.0)) * s * (clamp(abs(m - 3.0) - 1.0, 0.0, 1.0) - 0.5);
+}
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  vec4 b = texelFetch(u_back, at, 0);
+  float k = u_opacity * (u_masked ? texelFetch(u_mask, at, 0).r : 1.0);
+  if (u_kind > 0) {
+    if (b.a <= 0.0) { o = b; return; }
+    vec3 c = b.rgb / b.a;
+    vec3 a = u_kind == 1 ? vec3(tone(c.r), tone(c.g), tone(c.b)) : hueSat(c);
+    o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
+    return;
+  }
+  o = over(u_mode, b, texelFetch(u_source, at, 0) * k);
+}`;
+
+/** Draws the finished image, the area around it, transparency and the selection outline. */
+export const PRESENT_FRAGMENT = `${HEAD}
+uniform sampler2D u_image, u_selection;
+uniform vec4 u_view; // document x and y at the top left, scale, target height
+uniform vec2 u_size;
+uniform vec3 u_around;
+uniform float u_time, u_dpr;
+uniform bool u_selected, u_plain;
+out vec4 o;
+float sel(ivec2 p) { return texelFetch(u_selection, clamp(p, ivec2(0), textureSize(u_selection, 0) - 1), 0).r; }
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  if (!u_plain) at.y = int(u_view.w) - 1 - at.y;
+  vec4 c = texelFetch(u_image, at, 0);
+  if (u_plain) { o = vec4(c.rgb + 0.5 * (1.0 - c.a), 1.0); return; }
+  vec2 p = u_view.xy + (vec2(at) + 0.5) / u_view.z;
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= u_size.x || p.y >= u_size.y) { o = vec4(u_around, 1.0); return; }
+  ivec2 cell = at / int(8.0 * u_dpr);
+  vec3 under = (cell.x + cell.y) % 2 == 0 ? vec3(0.80) : vec3(0.66);
+  o = vec4(c.rgb + under * (1.0 - c.a), 1.0);
+  if (u_selected) {
+    bool here = sel(at) >= 0.5;
+    int w = int(max(1.0, u_dpr));
+    if (here != (sel(at + ivec2(w, 0)) >= 0.5) || here != (sel(at + ivec2(0, w)) >= 0.5) ||
+        (here && (p.x * u_view.z < u_dpr || p.y * u_view.z < u_dpr ||
+          (u_size.x - p.x) * u_view.z < u_dpr || (u_size.y - p.y) * u_view.z < u_dpr)))
+      o = vec4(vec3(mod(float(at.x + at.y) / u_dpr + u_time * 12.0, 8.0) < 4.0 ? 0.0 : 1.0), 1.0);
+  }
+}`;

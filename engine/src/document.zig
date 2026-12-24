@@ -1,0 +1,171 @@
+//! A document: an ordered list of nodes that form a tree through parent ids.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tile = @import("tile.zig");
+const Plane = tile.Plane;
+const Mode = @import("blend.zig").Mode;
+const Adjustment = @import("adjust.zig").Adjustment;
+
+pub const max_side = 16384;
+pub const max_pixels = 100_000_000;
+pub const max_nodes = 4096;
+pub const max_depth = 32;
+
+pub const Error = error{
+    OutOfMemory,
+    TooLarge,
+    NoDocument,
+    NoSuchLayer,
+    NotPaintable,
+    LayerHidden,
+    LayerLocked,
+    InvalidParams,
+    UnknownCommand,
+    NoSelection,
+    NoMask,
+    NothingToUndo,
+    NothingToRedo,
+    BadFile,
+    Unsupported,
+    Busy,
+};
+
+pub fn checkSize(w: i64, h: i64) Error!void {
+    if (w < 1 or h < 1) return error.InvalidParams;
+    if (w > max_side or h > max_side or w * h > max_pixels) return error.TooLarge;
+}
+
+pub const Kind = enum { pixel, group, adjustment };
+
+pub const Node = struct {
+    id: u32,
+    parent: u32 = 0,
+    kind: Kind,
+    /// Owned.
+    name: []u8,
+    visible: bool = true,
+    locked: bool = false,
+    opacity: f32 = 1,
+    mode: Mode = .normal,
+    x: i32 = 0,
+    y: i32 = 0,
+    pixels: Plane = .{ .bpp = 4 },
+    mask: ?Plane = null,
+    mask_enabled: bool = true,
+    adjustment: ?Adjustment = null,
+
+    pub fn deinit(n: *Node, gpa: Allocator) void {
+        gpa.free(n.name);
+        n.pixels.deinit(gpa);
+        if (n.mask) |*m| m.deinit(gpa);
+    }
+
+    pub fn clone(n: *const Node, gpa: Allocator) !Node {
+        var c = n.*;
+        c.name = try gpa.dupe(u8, n.name);
+        errdefer gpa.free(c.name);
+        c.pixels = try n.pixels.clone(gpa);
+        errdefer c.pixels.deinit(gpa);
+        if (n.mask) |*m| c.mask = try m.clone(gpa);
+        return c;
+    }
+
+    pub fn setName(n: *Node, gpa: Allocator, name: []const u8) !void {
+        if (name.len == 0 or name.len > 255 or !std.unicode.utf8ValidateSlice(name)) return error.InvalidParams;
+        const copy = try gpa.dupe(u8, name);
+        gpa.free(n.name);
+        n.name = copy;
+    }
+};
+
+pub const Document = struct {
+    w: i32,
+    h: i32,
+    nodes: std.ArrayList(Node) = .empty,
+    active: u32 = 0,
+    next_id: u32 = 1,
+    selection: ?Plane = null,
+
+    pub fn deinit(d: *Document, gpa: Allocator) void {
+        for (d.nodes.items) |*n| n.deinit(gpa);
+        d.nodes.deinit(gpa);
+        if (d.selection) |*s| s.deinit(gpa);
+        d.* = undefined;
+    }
+
+    pub fn clone(d: *const Document, gpa: Allocator) !Document {
+        var c = d.*;
+        c.nodes = .empty;
+        c.selection = null;
+        errdefer c.deinit(gpa);
+        try c.nodes.ensureTotalCapacity(gpa, d.nodes.items.len);
+        for (d.nodes.items) |*n| c.nodes.appendAssumeCapacity(try n.clone(gpa));
+        if (d.selection) |*s| c.selection = try s.clone(gpa);
+        return c;
+    }
+
+    pub fn canvas(d: *const Document) tile.Rect {
+        return .{ .x = 0, .y = 0, .w = d.w, .h = d.h };
+    }
+
+    pub fn index(d: *const Document, id: u32) Error!usize {
+        for (d.nodes.items, 0..) |n, i| if (n.id == id) return i;
+        return error.NoSuchLayer;
+    }
+
+    pub fn node(d: *const Document, id: u32) Error!*Node {
+        return &d.nodes.items[try d.index(id)];
+    }
+
+    pub fn depth(d: *const Document, id: u32) usize {
+        var n: usize = 0;
+        var at = id;
+        while (at != 0 and n <= max_nodes) : (n += 1) at = (d.node(at) catch return n).parent;
+        return n;
+    }
+
+    /// Whether `id` is `ancestor` or lies inside it.
+    pub fn inside(d: *const Document, id: u32, ancestor: u32) bool {
+        var at = id;
+        while (at != 0) {
+            if (at == ancestor) return true;
+            at = (d.node(at) catch return false).parent;
+        }
+        return false;
+    }
+
+    /// Adds a node directly above the active one and makes it active.
+    pub fn add(d: *Document, gpa: Allocator, kind: Kind, name: []const u8) !*Node {
+        if (d.nodes.items.len >= max_nodes) return error.TooLarge;
+        var parent: u32 = 0;
+        var pos = d.nodes.items.len;
+        if (d.active != 0) {
+            const i = try d.index(d.active);
+            parent = d.nodes.items[i].parent;
+            pos = i + 1;
+        }
+        var n: Node = .{ .id = d.next_id, .parent = parent, .kind = kind, .name = try gpa.dupe(u8, name) };
+        errdefer n.deinit(gpa);
+        try d.nodes.insert(gpa, pos, n);
+        d.next_id += 1;
+        d.active = n.id;
+        return &d.nodes.items[pos];
+    }
+
+    /// Checks everything a loaded file could get wrong about the tree.
+    pub fn validate(d: *const Document) Error!void {
+        checkSize(d.w, d.h) catch return error.BadFile;
+        if (d.nodes.items.len > max_nodes) return error.BadFile;
+        for (d.nodes.items, 0..) |n, i| {
+            if (n.id == 0 or n.id >= d.next_id) return error.BadFile;
+            for (d.nodes.items[0..i]) |m| if (m.id == n.id) return error.BadFile;
+            if (!(n.opacity >= 0 and n.opacity <= 1)) return error.BadFile;
+            if (@abs(@as(i64, n.x)) > 1 << 20 or @abs(@as(i64, n.y)) > 1 << 20) return error.BadFile;
+            if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
+            if (n.adjustment) |a| if (!a.valid()) return error.BadFile;
+            if (n.parent != 0 and (d.node(n.parent) catch return error.BadFile).kind != .group) return error.BadFile;
+            if (d.depth(n.id) > max_depth) return error.BadFile;
+        }
+        if (d.active != 0) _ = d.index(d.active) catch return error.BadFile;
+    }
+};

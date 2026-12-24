@@ -1,0 +1,126 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { actions, matches } from "../actions.ts";
+  import type { App, Values } from "../app.svelte.ts";
+  import { Renderer } from "../renderer.ts";
+  import { Tools } from "../tools.ts";
+  import ActionButton from "./ActionButton.svelte";
+  import AskDialog from "./AskDialog.svelte";
+  import Dock from "./Dock.svelte";
+  import ExportDialog from "./ExportDialog.svelte";
+  import Finder from "./Finder.svelte";
+  import Layers from "./Layers.svelte";
+  import ToolOptions from "./ToolOptions.svelte";
+  import TopBar from "./TopBar.svelte";
+  let { app }: { app: App } = $props();
+
+  // svelte-ignore state_referenced_locally (the app never changes)
+  const all = actions(app);
+  const action = (id: string) => all.find((a) => a.id === id)!;
+  let canvas: HTMLCanvasElement;
+  let overlay: SVGSVGElement;
+  let tools: Tools;
+
+  onMount(() => {
+    const css = getComputedStyle(document.documentElement).getPropertyValue("--workspace").trim();
+    const around = [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16) / 255) as [number, number, number];
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    let queued = false;
+    const frame = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame((time) => {
+        queued = false;
+        try {
+          app.renderer.draw(app.doc, app.view, around, app.dpr, still.matches ? 0 : time / 1000);
+        } catch (e) {
+          return app.fail(e);
+        }
+        if (app.doc?.selection && !still.matches && !app.renderer.lost) setTimeout(frame, 80);
+      });
+    };
+    app.onFrame = frame;
+    app.renderer = new Renderer(canvas, app.engine, frame);
+    tools = new Tools(app, canvas, overlay);
+    const observer = new ResizeObserver(() => {
+      canvas.width = Math.max(1, Math.round(canvas.clientWidth * app.dpr));
+      canvas.height = Math.max(1, Math.round(canvas.clientHeight * app.dpr));
+      frame();
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  });
+
+  function keydown(e: KeyboardEvent) {
+    if (app.dialog || tools.dragging) return;
+    const field = e.target instanceof HTMLElement && e.target.matches("input:not([type=range]):not([type=checkbox]), select, textarea");
+    if (field && !matches(e, "Mod+K")) return;
+    if (e.key.startsWith("Arrow") && !e.shiftKey && document.activeElement === canvas && app.doc) {
+      e.preventDefault();
+      const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
+      if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy }, `nudge-${app.layer.id}`);
+      else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
+      return;
+    }
+    const a = all.find((x) => x.keys && matches(e, x.keys));
+    if (!a) return;
+    e.preventDefault();
+    if (a.needs && !app.doc) return;
+    if (a.needs === "layer" && !app.layer) return app.notice("Choose a layer first.");
+    if (a.needs === "selection" && !app.doc!.selection) return app.notice("Select an area first.");
+    void a.run();
+  }
+
+  function answered(v: Values | null) {
+    const d = app.dialog;
+    app.dialog = null;
+    if (d?.kind === "ask") d.answer(v);
+  }
+
+  function drop(e: DragEvent) {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    void app.openFiles(e.dataTransfer.files, document.getElementById("layers")?.contains(e.target as Node) ? "layer" : "document");
+  }
+</script>
+
+<svelte:window onkeydown={keydown} ondrop={drop}
+  ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
+  onpaste={(e) => e.clipboardData?.files.length && app.openFiles(e.clipboardData.files, app.doc ? "layer" : "document")}
+  onbeforeunload={(e) => app.state.documents.some((d) => app.unsaved(d.id)) && e.preventDefault()} />
+
+<TopBar {app} {action} />
+<main>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
+  <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
+  <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
+  {#if !app.doc}
+    <section id="start">
+      <h1>Open an image to start</h1>
+      <p>Drop a PNG, JPEG, WebP, PSD or WebStudio file here. Files stay on this device.</p>
+      <div class="buttons">
+        <ActionButton {app} action={action("new")} text="New document" />
+        <ActionButton {app} action={action("open")} text="Open files" primary />
+      </div>
+    </section>
+  {/if}
+  <div id="controls">
+    {#if app.doc}<ToolOptions {app} {action} />{/if}
+    <Dock {app} />
+  </div>
+  <div id="notices">
+    {#each app.notices as n (n.id)}
+      <div class={["notice", { error: n.kind === "error" }]} role={n.kind === "error" ? "alert" : "status"}>
+        <span>{n.text}</span><button type="button" onclick={() => app.dismiss(n.id)}>Dismiss</button>
+      </div>
+    {/each}
+  </div>
+</main>
+{#if app.doc}<Layers {app} doc={app.doc} {action} />{/if}
+{#if app.dialog?.kind === "ask"}
+  <AskDialog question={app.dialog.question} done={answered} />
+{:else if app.dialog?.kind === "export"}
+  <ExportDialog {app} done={() => (app.dialog = null)} />
+{:else if app.dialog?.kind === "finder"}
+  <Finder {app} {all} done={() => app.dialog?.kind === "finder" && (app.dialog = null)} />
+{/if}

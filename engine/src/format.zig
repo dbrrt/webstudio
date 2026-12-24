@@ -1,0 +1,223 @@
+//! The native file format; see specs/001-layered-editor-core/contracts/native-format.md.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const flate = std.compress.flate;
+const tile = @import("tile.zig");
+const Plane = tile.Plane;
+const doc = @import("document.zig");
+const Document = doc.Document;
+const Mode = @import("blend.zig").Mode;
+const Settings = @import("commands.zig").Settings;
+const deflate = @import("png.zig").deflate;
+
+const magic = "WSTUDIO1";
+const max_tile = 1 << 14;
+const max_bytes = 3 << 30;
+
+const PlaneInfo = struct { fill: u8, tiles: []const [3]i64 };
+const NodeInfo = struct {
+    id: u32,
+    parent: u32,
+    kind: doc.Kind,
+    name: []const u8,
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    mode: Mode,
+    x: i32,
+    y: i32,
+    pixels: PlaneInfo,
+    mask: ?PlaneInfo,
+    mask_enabled: bool,
+    adjustment: ?Settings,
+};
+const Manifest = struct {
+    width: i32,
+    height: i32,
+    active: u32,
+    next_id: u32,
+    selection: ?PlaneInfo,
+    nodes: []const NodeInfo,
+};
+
+fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
+    var b: [4]u8 = undefined;
+    std.mem.writeInt(u32, &b, v, .little);
+    try out.appendSlice(gpa, &b);
+}
+
+const Tiles = std.AutoArrayHashMapUnmanaged(u32, *tile.Tile);
+
+fn describe(arena: Allocator, p: *const Plane, tiles: *Tiles) !PlaneInfo {
+    const out = try arena.alloc([3]i64, p.tiles.count());
+    var it = p.tiles.iterator();
+    var i: usize = 0;
+    while (it.next()) |e| : (i += 1) {
+        out[i] = .{ e.key_ptr.x, e.key_ptr.y, e.value_ptr.*.gen };
+        try tiles.put(arena, e.value_ptr.*.gen, e.value_ptr.*);
+    }
+    return .{ .fill = p.fill, .tiles = out };
+}
+
+/// `manifest` leaves the tiles out, for callers that store them separately.
+pub const Encoding = enum(u32) { compressed, raw, manifest };
+
+pub fn save(gpa: Allocator, d: *const Document, encoding: Encoding) ![]u8 {
+    const raw = encoding == .raw;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tiles: Tiles = .empty;
+    const infos = try arena.alloc(NodeInfo, d.nodes.items.len);
+    for (infos, d.nodes.items) |*o, *n| o.* = .{
+        .id = n.id,
+        .parent = n.parent,
+        .kind = n.kind,
+        .name = n.name,
+        .visible = n.visible,
+        .locked = n.locked,
+        .opacity = n.opacity,
+        .mode = n.mode,
+        .x = n.x,
+        .y = n.y,
+        .pixels = try describe(arena, &n.pixels, &tiles),
+        .mask = if (n.mask) |*m| try describe(arena, m, &tiles) else null,
+        .mask_enabled = n.mask_enabled,
+        .adjustment = if (n.adjustment) |*a| .from(a) else null,
+    };
+    const json = try std.json.Stringify.valueAlloc(arena, Manifest{
+        .width = d.w,
+        .height = d.h,
+        .active = d.active,
+        .next_id = d.next_id,
+        .selection = if (d.selection) |*s| try describe(arena, s, &tiles) else null,
+        .nodes = infos,
+    }, .{});
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.appendSlice(gpa, magic);
+    try put(gpa, &out, @intCast(json.len));
+    try put(gpa, &out, std.hash.Crc32.hash(json));
+    try out.appendSlice(gpa, json);
+    if (encoding == .manifest) return out.toOwnedSlice(gpa);
+    try put(gpa, &out, @intCast(tiles.count()));
+    for (tiles.values()) |t| {
+        const packed_ = if (raw) t.data else try deflate(gpa, t.data);
+        defer if (!raw) gpa.free(packed_);
+        try put(gpa, &out, t.gen);
+        try out.append(gpa, @intCast(t.data.len / (tile.size * tile.size)));
+        try out.append(gpa, if (raw) 0 else 1);
+        try put(gpa, &out, @intCast(packed_.len));
+        try put(gpa, &out, std.hash.Crc32.hash(packed_));
+        try out.appendSlice(gpa, packed_);
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+const Reader = struct {
+    b: []const u8,
+    i: usize = 0,
+
+    fn take(r: *Reader, n: usize) ![]const u8 {
+        if (n > r.b.len - r.i) return error.BadFile;
+        defer r.i += n;
+        return r.b[r.i..][0..n];
+    }
+    fn int(r: *Reader) !u32 {
+        return std.mem.readInt(u32, (try r.take(4))[0..4], .little);
+    }
+};
+
+const Loaded = std.AutoHashMapUnmanaged(u32, *tile.Tile);
+
+fn restore(gpa: Allocator, info: PlaneInfo, bpp: u8, tiles: *const Loaded) !Plane {
+    var p: Plane = .{ .bpp = bpp, .fill = info.fill };
+    errdefer p.deinit(gpa);
+    for (info.tiles) |t| {
+        if (@abs(t[0]) > max_tile or @abs(t[1]) > max_tile) return error.BadFile;
+        const src = tiles.get(std.math.cast(u32, t[2]) orelse return error.BadFile) orelse return error.BadFile;
+        if (src.data.len != tile.size * tile.size * @as(usize, bpp)) return error.BadFile;
+        const slot = try p.tiles.getOrPut(gpa, .{ .x = @intCast(t[0]), .y = @intCast(t[1]) });
+        if (slot.found_existing) return error.BadFile;
+        slot.value_ptr.* = src;
+        src.refs += 1;
+    }
+    return p;
+}
+
+pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var r: Reader = .{ .b = bytes };
+    if (!std.mem.eql(u8, try r.take(8), magic)) return error.BadFile;
+    const json_len = try r.int();
+    const crc = try r.int();
+    const json = try r.take(json_len);
+    if (std.hash.Crc32.hash(json) != crc) return error.BadFile;
+    const m = std.json.parseFromSliceLeaky(Manifest, arena, json, .{}) catch |e|
+        return if (e == error.OutOfMemory) error.OutOfMemory else error.BadFile;
+    doc.checkSize(m.width, m.height) catch return error.BadFile;
+
+    // Tiles are first held by a scratch plane, so that they are released on every path.
+    var holder: Plane = .{ .bpp = 4 };
+    defer holder.deinit(gpa);
+    var tiles: Loaded = .empty;
+    const count = try r.int();
+    var total: usize = 0;
+    for (0..count) |i| {
+        const id = try r.int();
+        const head = try r.take(2);
+        const n = try r.int();
+        const sum = try r.int();
+        const body = try r.take(n);
+        if (head[0] != 1 and head[0] != 4) return error.BadFile;
+        if (std.hash.Crc32.hash(body) != sum) return error.BadFile;
+        const size = tile.size * tile.size * @as(usize, head[0]);
+        total += size;
+        if (total > max_bytes) return error.TooLarge;
+        holder.bpp = head[0];
+        const t = try holder.writable(gpa, .{ .x = @intCast(i & 0xffff), .y = @intCast(i >> 16) });
+        switch (head[1]) {
+            0 => {
+                if (n != size) return error.BadFile;
+                @memcpy(t.data, body);
+            },
+            1 => {
+                var in: std.Io.Reader = .fixed(body);
+                const window = try arena.alloc(u8, flate.max_window_len);
+                defer arena.free(window);
+                var z: flate.Decompress = .init(&in, .zlib, window);
+                z.reader.readSliceAll(t.data) catch return error.BadFile;
+            },
+            else => return error.BadFile,
+        }
+        const slot = try tiles.getOrPut(arena, id);
+        if (slot.found_existing) return error.BadFile;
+        slot.value_ptr.* = t;
+    }
+
+    var d: Document = .{ .w = m.width, .h = m.height, .active = m.active, .next_id = m.next_id };
+    errdefer d.deinit(gpa);
+    if (m.nodes.len > doc.max_nodes) return error.BadFile;
+    try d.nodes.ensureTotalCapacity(gpa, m.nodes.len);
+    for (m.nodes) |n| {
+        if (n.name.len > 255) return error.BadFile;
+        d.nodes.appendAssumeCapacity(.{ .id = n.id, .parent = n.parent, .kind = n.kind, .name = try gpa.dupe(u8, n.name) });
+        const o = &d.nodes.items[d.nodes.items.len - 1];
+        o.visible = n.visible;
+        o.locked = n.locked;
+        o.opacity = n.opacity;
+        o.mode = n.mode;
+        o.x = n.x;
+        o.y = n.y;
+        o.mask_enabled = n.mask_enabled;
+        o.pixels = try restore(gpa, n.pixels, 4, &tiles);
+        if (n.mask) |i| o.mask = try restore(gpa, i, 1, &tiles);
+        if (n.adjustment) |a| o.adjustment = a.parse() catch return error.BadFile;
+    }
+    if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
+    try d.validate();
+    return d;
+}
