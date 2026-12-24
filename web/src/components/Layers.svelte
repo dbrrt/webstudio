@@ -3,9 +3,8 @@
   import type { App } from "../app.svelte.ts";
   import { MODES, type Doc, type Layer, type Mode } from "../engine.ts";
   import type { Icon } from "../icons.ts";
-  import ActionButton from "./ActionButton.svelte";
-  import Adjustment from "./Adjustment.svelte";
   import IconButton from "./IconButton.svelte";
+  import Panel from "./Panel.svelte";
   import Slider from "./Slider.svelte";
   let { app, doc, action }: { app: App; doc: Doc; action: (id: string) => Action } = $props();
 
@@ -47,8 +46,7 @@
   const BUTTONS: [string, Icon][] = [["layer-add", "plus"], ["layer-group", "group"], ["layer-duplicate", "copy"], ["mask-add", "mask"], ["layer-up", "up"], ["layer-down", "down"], ["layer-delete", "trash"]];
 </script>
 
-<aside id="layers" aria-label="Layers">
-  <header><h2>Layers</h2><span class="note">{doc.width} × {doc.height}</span></header>
+<Panel {app} name="layers">
   {#if layer}
     <section class="properties" aria-label="Layer settings">
       <label class="row"><span>Blend</span>
@@ -58,14 +56,6 @@
       </label>
       {#key layer.id}
         <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.run("layer.set", { id: layer.id, opacity }, key)} />
-        {#if layer.mask}
-          <div class="row">
-            <label class="check"><input type="checkbox" aria-label="Paint on mask" bind:checked={app.editMask} />Paint mask</label>
-            <label class="check"><input type="checkbox" aria-label="Mask on" checked={layer.mask_enabled} onchange={() => action("mask-toggle").run()} />Mask on</label>
-            <ActionButton {app} action={action("mask-delete")} text="Delete" />
-          </div>
-        {/if}
-        {#if layer.adjustment}<Adjustment {app} id={layer.id} settings={layer.adjustment} />{/if}
       {/key}
     </section>
   {/if}
@@ -96,4 +86,4 @@
       {#each Object.keys(NEW_ADJUSTMENTS) as k (k)}<option>{k}</option>{/each}
     </select>
   </footer>
-</aside>
+</Panel>

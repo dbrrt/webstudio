@@ -2,18 +2,19 @@
 import type { App, ToolName } from "./app.svelte.ts";
 import type { Icon } from "./icons.ts";
 
-export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon }[] = [
-  { name: "hand", label: "Pan", key: "h", icon: "hand" },
+/** In the order of the tool strip; a new group starts at each `apart`. */
+export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon; apart?: true }[] = [
   { name: "move", label: "Move", key: "v", icon: "move" },
-  { name: "brush", label: "Paint", key: "b", icon: "brush" },
-  { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
-  { name: "fill", label: "Fill", key: "f", icon: "fill" },
-  { name: "picker", label: "Pick", key: "i", icon: "picker" },
-  { name: "rectangle", label: "Box", key: "r", icon: "rectangle" },
+  { name: "rectangle", label: "Box", key: "m", icon: "rectangle", apart: true },
   { name: "ellipse", label: "Oval", key: "o", icon: "ellipse" },
   { name: "lasso", label: "Lasso", key: "l", icon: "lasso" },
-  { name: "similar", label: "Similar", key: "s", icon: "similar" },
-  { name: "crop", label: "Crop", key: "c", icon: "crop" },
+  { name: "similar", label: "Similar", key: "w", icon: "similar" },
+  { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
+  { name: "picker", label: "Pick", key: "i", icon: "picker" },
+  { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
+  { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
+  { name: "fill", label: "Fill", key: "g", icon: "fill" },
+  { name: "hand", label: "Pan", key: "h", icon: "hand", apart: true },
 ];
 
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };

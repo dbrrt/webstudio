@@ -9,12 +9,26 @@ WebGL2, and the interface is built with Svelte 5.
 Needs [Zig](https://ziglang.org) 0.16.0 and [Bun](https://bun.sh) 1.3.14.
 
 ```sh
-bun install
-bun run build
-bun run start    # http://127.0.0.1:8080
+just preview     # builds, then opens http://127.0.0.1:8080
 ```
 
-`dist/` can be served by any static file host. The included Zig server is a convenience.
+Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
+
+`dist/` can be served by any static file host. The included server is optional.
+
+## Call the engine from a program
+
+The server, built on [Bolt](https://github.com/dbrrt/bolt), also offers the engine as a gRPC service
+over HTTP/2, and over HTTP/3 (QUIC) when it has a certificate. It accepts local connections only. The
+editor in the browser does not use it.
+
+```sh
+just call State                                                    # needs grpcurl
+just call Command '{"json": "{\"name\": \"document.create\", \"params\": {\"width\": 64, \"height\": 64}}"}'
+```
+
+The service is defined in `server/webstudio.proto`. Its limits, including which HTTP/3 clients work, are
+in [the contract](specs/002-bolt-web-api/contracts/grpc-api.md).
 
 ## Test it
 
@@ -27,8 +41,9 @@ bun run test     # types, engine, server, shell, and browser tests in Google Chr
 | Path | Content |
 |------|---------|
 | `engine/src/` | Zig engine: documents, history, compositing, painting, selections, file formats |
-| `server/` | Optional static file server in Zig |
+| `server/` | Optional server in Zig: static files and the gRPC service |
 | `web/src/` | Svelte interface in `components/`, plus input, WebGL and recovery |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
+| `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `specs/` | Specifications, plans and open tasks |
 | `.specify/memory/constitution.md` | Project rules |

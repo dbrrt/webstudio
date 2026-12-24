@@ -1,0 +1,63 @@
+// WebStudio's engine as a gRPC service. The server holds one session, shared by every client.
+// See specs/002-bolt-web-api/contracts/grpc-api.md.
+syntax = "proto3";
+
+package webstudio.v1;
+
+service Engine {
+  // Lists the command registry as JSON.
+  rpc Commands(Empty) returns (Result);
+  // Runs one registry command. The result is the new state.
+  rpc Command(CommandRequest) returns (Result);
+  // Documents, layers, history and selection as JSON.
+  rpc State(Empty) returns (Result);
+  // Opens a native or PSD file. The result is JSON that lists what could not be kept.
+  rpc Open(OpenRequest) returns (Result);
+  // Adds RGBA8 pixels as a document or as a layer. The result is the new state.
+  rpc AddImage(AddImageRequest) returns (Result);
+  // The active document as a native file.
+  rpc Save(Empty) returns (Result);
+  // The active document, flattened, as a PNG file.
+  rpc ExportPng(ExportRequest) returns (Result);
+  // More of the latest result, starting at an offset.
+  rpc Read(ReadRequest) returns (Result);
+}
+
+message Empty {}
+
+message CommandRequest {
+  // {"name": "...", "params": {...}}
+  string json = 1;
+}
+
+message OpenRequest {
+  string name = 1;
+  bytes data = 2;
+}
+
+message AddImageRequest {
+  string name = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  // width * height * 4 bytes: red, green, blue and alpha, not premultiplied.
+  bytes pixels = 4;
+  // False adds a layer to the active document.
+  bool as_document = 5;
+}
+
+message ExportRequest {
+  // 0.01 to 4. Zero or absent means 1.
+  double scale = 1;
+}
+
+message ReadRequest {
+  uint32 id = 1;
+  uint64 offset = 2;
+}
+
+// Part of a result. When `data` is shorter than `size`, call Read for the rest.
+message Result {
+  uint32 id = 1;
+  uint64 size = 2;
+  bytes data = 3;
+}

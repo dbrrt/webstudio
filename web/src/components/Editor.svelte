@@ -6,11 +6,13 @@
   import { Tools } from "../tools.ts";
   import ActionButton from "./ActionButton.svelte";
   import AskDialog from "./AskDialog.svelte";
-  import Dock from "./Dock.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import Finder from "./Finder.svelte";
-  import Layers from "./Layers.svelte";
+  import Panels from "./Panels.svelte";
+  import StatusBar from "./StatusBar.svelte";
+  import Tabs from "./Tabs.svelte";
   import ToolOptions from "./ToolOptions.svelte";
+  import ToolStrip from "./ToolStrip.svelte";
   import TopBar from "./TopBar.svelte";
   let { app }: { app: App } = $props();
 
@@ -90,6 +92,9 @@
   onbeforeunload={(e) => app.state.documents.some((d) => app.unsaved(d.id)) && e.preventDefault()} />
 
 <TopBar {app} {action} />
+<ToolOptions {app} {action} />
+<ToolStrip {app} {action} />
+<Tabs {app} />
 <main>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
   <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
@@ -104,10 +109,6 @@
       </div>
     </section>
   {/if}
-  <div id="controls">
-    {#if app.doc}<ToolOptions {app} {action} />{/if}
-    <Dock {app} />
-  </div>
   <div id="notices">
     {#each app.notices as n (n.id)}
       <div class={["notice", { error: n.kind === "error" }]} role={n.kind === "error" ? "alert" : "status"}>
@@ -116,7 +117,10 @@
     {/each}
   </div>
 </main>
-{#if app.doc}<Layers {app} doc={app.doc} {action} />{/if}
+{#if app.doc}
+  <Panels {app} doc={app.doc} {action} />
+  <StatusBar {app} doc={app.doc} {action} />
+{/if}
 {#if app.dialog?.kind === "ask"}
   <AskDialog question={app.dialog.question} done={answered} />
 {:else if app.dialog?.kind === "export"}

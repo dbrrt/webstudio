@@ -27,6 +27,9 @@ export const PATHS = {
   close: "M5 5l10 10M15 5L5 15",
   undo: "M4 8h8c5 0 5 7 0 7H8M4 8l3.500-3.500M4 8l3.500 3.500",
   redo: "M16 8H8c-5 0-5 7 0 7h4M16 8l-3.500-3.500M16 8l-3.500 3.500",
+  swap: "M5 8V5h10v10h-3M5 8L3 6M5 8l2-2M12 15l2-2M12 15l2 2",
+  right: "M8 5l5 5-5 5",
+  check: "M4 10.500l4 4 8-9",
   search: "M8.500 4a4.500 4.500 0 1 1 0 9 4.500 4.500 0 0 1 0-9zM12 12l4.500 4.500",
 } as const;
 export type Icon = keyof typeof PATHS;

@@ -1,0 +1,13 @@
+.{
+    .name = .webstudio,
+    .version = "0.1.0",
+    .fingerprint = 0xd00efb454043997,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .bolt = .{
+            .url = "git+https://github.com/dbrrt/bolt.git#508ed8bcc47740ceb96adb848b5379aa267fdd8e",
+            .hash = "bolt-0.0.3-l9dcs0x6DACkeHwvxqCsJySPgUGFb194cWg7c0F6ny3C",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "engine", "server" },
+}

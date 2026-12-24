@@ -38,7 +38,7 @@ export const active = () => page.run(() => (globalThis as any).webstudio.app.eng
 export const pixel = (x: number, y: number): Promise<number[]> =>
   page.run((a, b) => [...(globalThis as any).webstudio.app.engine.composite(a, b, 1, 1)], x, y);
 
-export const tool = (label: string) => page.run((l) => ([...document.querySelectorAll<HTMLElement>("#dock button")].find((b) => b.textContent === l)!.click()), label);
+export const tool = (label: string) => page.run((l) => ([...document.querySelectorAll<HTMLElement>("#tools button")].find((b) => b.getAttribute("aria-label") === l)!.click()), label);
 
 /** Uses the drop handler, as a person dragging a file would. */
 export const drop = (name: string, base64: string, on = "main") =>

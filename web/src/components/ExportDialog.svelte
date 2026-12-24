@@ -1,6 +1,7 @@
 <script lang="ts">
   import { documentName, download } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
+  import { fromHex } from "../color.ts";
   import { encode, flatten } from "../images.ts";
   import Modal from "./Modal.svelte";
   let { app, done }: { app: App; done: () => void } = $props();
@@ -27,7 +28,7 @@
         if (type === "png") out = new Blob([app.engine.exportPng(s)], { type: "image/png" });
         else {
           const px = app.engine.exportRgba(s);
-          if (type === "jpeg") flatten(px, [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)) as [number, number, number]);
+          if (type === "jpeg") flatten(px, fromHex(color));
           out = await encode(px, w, h, `image/${type}`, q);
         }
         if (stale) return;

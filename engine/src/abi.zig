@@ -1,4 +1,4 @@
-//! WebAssembly interface; see specs/001-layered-editor-core/contracts/engine-abi.md.
+//! WebAssembly interface, which the server also calls natively; see specs/001-layered-editor-core/contracts/engine-abi.md.
 const std = @import("std");
 const tile = @import("tile.zig");
 const doc = @import("document.zig");
@@ -13,13 +13,21 @@ const psd = @import("psd.zig");
 const Session = @import("session.zig").Session;
 const transform = @import("transform.zig");
 
-const gpa = if (@import("builtin").target.cpu.arch.isWasm()) std.heap.wasm_allocator else std.testing.allocator;
+const builtin = @import("builtin");
+const gpa = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.smp_allocator;
 var session: Session = .{ .gpa = gpa };
 var result: []u8 = &.{};
 
 fn setResult(bytes: []u8) void {
     gpa.free(result);
     result = bytes;
+}
+
+/// Closes every document. For tests.
+pub fn reset() void {
+    session.deinit();
+    session = .{ .gpa = gpa };
+    setResult(&.{});
 }
 
 fn message(e: doc.Error) []const u8 {
@@ -64,14 +72,14 @@ export fn ws_alloc(len: usize) ?[*]u8 {
 export fn ws_free(ptr: [*]u8, len: usize) void {
     gpa.free(ptr[0..len]);
 }
-export fn ws_result_ptr() [*]const u8 {
+pub export fn ws_result_ptr() [*]const u8 {
     return result.ptr;
 }
-export fn ws_result_len() usize {
+pub export fn ws_result_len() usize {
     return result.len;
 }
 
-export fn ws_command(ptr: ?[*]const u8, len: usize) u32 {
+pub export fn ws_command(ptr: ?[*]const u8, len: usize) u32 {
     return finish(commands.run(&session, slice(ptr, len)));
 }
 
@@ -79,7 +87,7 @@ fn json(v: anytype) doc.Error!void {
     setResult(try std.json.Stringify.valueAlloc(gpa, v, .{}));
 }
 
-export fn ws_commands() u32 {
+pub export fn ws_commands() u32 {
     return finish(json(commands.list));
 }
 
@@ -140,7 +148,7 @@ fn state() doc.Error!void {
     } });
 }
 
-export fn ws_state() u32 {
+pub export fn ws_state() u32 {
     return finish(state());
 }
 
@@ -165,7 +173,7 @@ fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool)
     if (as_document) try session.addDocument(d, if (name.len > 0) name else "Untitled") else try session.commit(d, "Add image", 0);
 }
 
-export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
+pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
     doc.checkSize(w, h) catch |e| return finish(e);
     return finish(addImage(slice(ptr, @intCast(w * h * 4)), w, h, slice(name, name_len), as_document != 0));
 }
@@ -181,7 +189,7 @@ fn open(bytes: []const u8, name: []const u8) doc.Error!void {
     try json(.{ .warnings = warnings.items[0..warnings.len] });
 }
 
-export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize) u32 {
+pub export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize) u32 {
     return finish(open(slice(ptr, len), slice(name, name_len)));
 }
 
@@ -190,7 +198,7 @@ fn save(encoding: u32) doc.Error!void {
     setResult(try format.save(gpa, (try session.open()).current(), @enumFromInt(encoding)));
 }
 
-export fn ws_save(encoding: u32) u32 {
+pub export fn ws_save(encoding: u32) u32 {
     return finish(save(encoding));
 }
 
@@ -229,7 +237,7 @@ fn exportAs(scale: f64, as_png: bool) doc.Error!void {
     setResult(try png.encode(gpa, w, h, px));
 }
 
-export fn ws_export_png(scale: f64) u32 {
+pub export fn ws_export_png(scale: f64) u32 {
     return finish(exportAs(scale, true));
 }
 export fn ws_export_rgba(scale: f64) u32 {
@@ -323,11 +331,7 @@ export fn ws_stroke_end(keep: u32) u32 {
 }
 
 test "interface" {
-    defer {
-        session.deinit();
-        session = .{ .gpa = gpa };
-        setResult(&.{});
-    }
+    defer reset();
     const make = "{\"name\":\"document.create\",\"params\":{\"width\":300,\"height\":200,\"background\":[10,20,30]}}";
     try std.testing.expectEqual(0, ws_command(make, make.len));
     try std.testing.expectEqual(0, ws_state());
