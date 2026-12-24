@@ -20,12 +20,11 @@ preview port="8080": build certificate
 
 # Builds the engine, the interface and the server.
 build:
-    bun install --frozen-lockfile
-    bun run build
+    moon run :build
 
 # Runs every test.
-test: build
-    bun run test
+test:
+    moon run :check :test
 
 # Calls the API of a running preview, for example: just call State
 call method body="{}" port="8080":

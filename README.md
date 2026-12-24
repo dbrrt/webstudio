@@ -6,13 +6,14 @@ WebGL2, and the interface is built with Svelte 5.
 
 ## Run it
 
-Needs [Zig](https://ziglang.org) 0.16.0 and [Bun](https://bun.sh) 1.3.14.
+Needs [Zig](https://ziglang.org) 0.16.0, [Bun](https://bun.sh) 1.3.14 and
+[moon](https://moonrepo.dev) 2 (2.3.4 or newer).
 
 ```sh
 just preview     # builds, then opens http://127.0.0.1:8080
 ```
 
-Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
+Without [just](https://just.systems): `moon run server:start`, then open http://127.0.0.1:8080.
 
 `dist/` can be served by any static file host. The included server is optional.
 
@@ -33,8 +34,13 @@ in [the contract](specs/002-bolt-web-api/contracts/grpc-api.md).
 ## Test it
 
 ```sh
-bun run test     # types, engine, server, shell, and browser tests in Google Chrome
+moon run :check :test   # types, engine, server, shell, and browser tests in Google Chrome
+moon run engine:test    # one project
 ```
+
+The repository is a [moon](https://moonrepo.dev) workspace. `engine`, `server`, `web` and `tests` are its
+projects, each with its tasks in a `moon.yml`. Moon skips a task when nothing it reads has changed; add
+`--force` to run it anyway.
 
 ## Find your way around
 
@@ -45,6 +51,7 @@ bun run test     # types, engine, server, shell, and browser tests in Google Chr
 | `web/src/` | Svelte interface in `components/`, plus input, WebGL and recovery |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
+| `.moon/` | Moon workspace settings |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |
 | `specs/` | Specifications, plans and open tasks |
 | `.specify/memory/constitution.md` | Project rules |

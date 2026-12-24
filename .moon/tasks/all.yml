@@ -1,0 +1,3 @@
+# Every tool expects to run from the top of the repository.
+taskOptions:
+  runFromWorkspaceRoot: true

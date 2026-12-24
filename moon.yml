@@ -1,0 +1,7 @@
+layer: 'configuration'
+tasks:
+  install:
+    command: 'bun install --frozen-lockfile'
+    inputs: ['package.json', 'bun.lock']
+    options:
+      cache: false

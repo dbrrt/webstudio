@@ -1,0 +1,12 @@
+# Tools come from the machine: see .bun-version and .zigversion.
+versionConstraint: '>=2.3.4, <3'
+projects:
+  webstudio: '.'
+  engine: 'engine'
+  server: 'server'
+  web: 'web'
+  tests: 'tests'
+vcs:
+  client: 'git'
+  defaultBranch: 'main'
+  provider: 'github'

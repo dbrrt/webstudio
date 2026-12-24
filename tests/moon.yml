@@ -1,0 +1,13 @@
+language: 'typescript'
+layer: 'automation'
+dependsOn: ['server', 'web']
+tasks:
+  client:
+    command: 'zig build quic-client'
+    inputs: ['server/quic_client.zig', '/build.zig', '/build.zig.zon', '/.zigversion']
+    outputs: ['/zig-out/bin/quic-client']
+  # Browser and server tests, in Google Chrome.
+  test:
+    command: 'bun tests/browser/run.ts'
+    deps: ['tests:client', 'server:build', 'web:build']
+    inputs: ['browser/**/*', 'server/**/*', '/server/webstudio.proto', '/package.json', '/bun.lock', '$CHROME', '$GPU', '$WINDOW']

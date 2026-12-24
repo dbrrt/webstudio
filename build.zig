@@ -18,6 +18,7 @@ pub fn build(b: *std.Build) void {
     wasm.rdynamic = true;
     wasm.stack_size = 1024 * 1024;
     b.installArtifact(wasm);
+    b.step("engine", "Build the engine for the browser").dependOn(&b.addInstallArtifact(wasm, .{}).step);
 
     const native_engine = b.createModule(.{
         .root_source_file = b.path("engine/src/abi.zig"),
@@ -37,6 +38,7 @@ pub fn build(b: *std.Build) void {
     });
     const server = b.addExecutable(.{ .name = "webstudio-server", .root_module = server_module });
     b.installArtifact(server);
+    b.step("server", "Build the server").dependOn(&b.addInstallArtifact(server, .{}).step);
 
     const client_files = b.addWriteFiles();
     _ = client_files.addCopyDirectory(bolt.path("src"), "", .{});

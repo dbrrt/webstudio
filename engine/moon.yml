@@ -1,0 +1,12 @@
+language: 'zig'
+layer: 'library'
+fileGroups:
+  sources: ['src/**/*', '/build.zig', '/build.zig.zon', '/.zigversion']
+tasks:
+  build:
+    command: 'zig build engine'
+    inputs: ['@group(sources)']
+    outputs: ['/zig-out/bin/engine.wasm']
+  test:
+    command: 'zig build test-engine'
+    inputs: ['@group(sources)', '/web/public/fonts/LiberationSans-Regular.ttf']

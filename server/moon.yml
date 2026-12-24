@@ -1,0 +1,18 @@
+language: 'zig'
+layer: 'application'
+dependsOn: ['engine']
+fileGroups:
+  # The server contains a native build of the engine.
+  sources: ['*.zig', '*.proto', '/engine/src/**/*', '/build.zig', '/build.zig.zon', '/.zigversion']
+tasks:
+  build:
+    command: 'zig build server'
+    inputs: ['@group(sources)']
+    outputs: ['/zig-out/bin/webstudio-server']
+  test:
+    command: 'zig build test-server'
+    inputs: ['@group(sources)']
+  start:
+    command: './zig-out/bin/webstudio-server dist 8080'
+    deps: ['server:build', 'web:build']
+    preset: 'server'

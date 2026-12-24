@@ -1,0 +1,20 @@
+language: 'typescript'
+layer: 'application'
+dependsOn: ['engine']
+fileGroups:
+  sources: ['src/**/*', 'public/**/*', '*.ts', 'fonts-license.txt', '/package.json', '/bun.lock', '/tsconfig.json', '/.bun-version']
+tasks:
+  build:
+    command: 'bun web/build.ts'
+    deps: ['webstudio:install', 'engine:build']
+    inputs: ['@group(sources)']
+    outputs: ['/dist']
+  # Covers the types of tests/ too.
+  check:
+    command: 'bunx svelte-check --fail-on-warnings'
+    deps: ['webstudio:install']
+    inputs: ['@group(sources)', '/tests/**/*.ts']
+  test:
+    command: 'bun test web/src'
+    deps: ['webstudio:install']
+    inputs: ['@group(sources)']
