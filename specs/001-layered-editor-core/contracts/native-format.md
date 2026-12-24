@@ -10,5 +10,9 @@ Extension `.webstudio`. Integers are little-endian.
 | Tile count | u32 |
 | Tile records | id u32, bytes per pixel u8, encoding u8 (0 raw, 1 zlib), length u32, CRC-32 u32 of the stored bytes, then the bytes |
 
+Nodes may have `matrix` with `shape` or `text` (what the pixels are drawn from) and `style`. Files from
+before these existed do not have them, and still open. Pixels are always stored, so a text shows without
+its font. Versions of WebStudio from before these fields refuse every file saved since.
+
 Readers reject unknown versions, bad checksums, missing tiles, duplicate ids, parent cycles and values
 outside the limits in [data-model.md](../data-model.md).

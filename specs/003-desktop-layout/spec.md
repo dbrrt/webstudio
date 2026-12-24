@@ -47,4 +47,4 @@ are on the right, and a status bar shows zoom and size.
 
 - The arrangement and the menu names are common to desktop editors. Icons, colors and wording stay
   WebStudio's own, as Principle VII requires.
-- There is no Filter menu until the engine has filters.
+- The Filter menu came with feature 004.

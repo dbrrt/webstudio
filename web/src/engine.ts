@@ -11,7 +11,43 @@ export type Settings =
   | { levels: { in_black: number; in_white: number; gamma: number; out_black: number; out_white: number } }
   | { curves: { points: Point[] } }
   | { hue_saturation: { hue: number; saturation: number; lightness: number } }
-  | { brightness_contrast: { brightness: number; contrast: number } };
+  | { brightness_contrast: { brightness: number; contrast: number } }
+  | { invert: object }
+  | { threshold: { level: number } }
+  | { posterize: { levels: number } }
+  | { exposure: { stops: number; offset: number; gamma: number } }
+  | { vibrance: { vibrance: number; saturation: number } }
+  | { color_balance: Record<`${"low" | "mid" | "high"}_${"red" | "green" | "blue"}`, number> }
+  | { black_white: { red: number; green: number; blue: number } }
+  | { gradient_map: { from: number[]; to: number[] } };
+
+export interface Shape {
+  kind: "rectangle" | "ellipse" | "line";
+  width: number;
+  height: number;
+  radius?: number;
+  fill?: number[] | null;
+  stroke?: number[] | null;
+  stroke_width?: number;
+}
+
+export interface Text {
+  text: string;
+  /** Full name of a font given to `addFont`. */
+  font: string;
+  size: number;
+  color: number[];
+  alignment: "left" | "center" | "right";
+  line_height: number;
+  spacing: number;
+}
+
+export interface Style {
+  shadow?: { color: number[]; opacity: number; angle: number; distance: number; size: number } | null;
+  glow?: { color: number[]; opacity: number; size: number } | null;
+  stroke?: { color: number[]; opacity: number; width: number } | null;
+  overlay?: { color: number[]; opacity: number } | null;
+}
 
 export interface Layer {
   id: number;
@@ -28,6 +64,10 @@ export interface Layer {
   mask_fill: number;
   mask_enabled: boolean;
   adjustment: Settings | null;
+  /** What the pixels are drawn from, for layers that hold a shape or text. */
+  shape: Required<Shape> | null;
+  text: Text | null;
+  style: Style | null;
 }
 
 export interface Doc {
@@ -46,6 +86,8 @@ export interface State {
   active: Doc | null;
 }
 
+export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen";
+
 export interface Brush {
   layer: number;
   target: "pixels" | "mask";
@@ -56,6 +98,9 @@ export interface Brush {
   opacity?: number;
   pressure_size?: boolean;
   pressure_opacity?: boolean;
+  effect?: Effect;
+  /** Where clone and heal take pixels from, relative to where they put them. */
+  offset?: [number, number];
 }
 
 export interface Tile {
@@ -66,13 +111,25 @@ export interface Tile {
 }
 
 export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native"; width: number; height: number };
-export const PLANE = { pixels: 0, mask: 1, selection: 2 } as const;
+export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4 } as const;
 
 export class EngineError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
   }
 }
+
+const JOBS = ["png", "rgba", "save", "psd"] as const;
+export type Job = (typeof JOBS)[number];
+
+const channel = new MessageChannel();
+const waiting: (() => void)[] = [];
+channel.port1.onmessage = () => waiting.shift()?.();
+/** Lets input and drawing happen. Unlike a timer, this is not slowed down in background tabs. */
+const pause = () => new Promise<void>((done) => {
+  waiting.push(done);
+  channel.port2.postMessage(0);
+});
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -88,12 +145,16 @@ interface Exports {
   ws_add_image(ptr: number, w: number, h: number, name: number, nameLen: number, asDocument: number): number;
   ws_open(ptr: number, len: number, name: number, nameLen: number): number;
   ws_save(encoding: number): number;
+  ws_job_start(kind: number, scale: number, fill: number): number;
+  ws_job_step(slot: number): number;
+  ws_job_progress(slot: number): number;
+  ws_job_cancel(slot: number): void;
   ws_export_png(scale: number): number;
-  ws_export_rgba(scale: number): number;
   ws_composite(x: number, y: number, w: number, h: number): number;
   ws_tiles(id: number, plane: number): number;
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
+  ws_add_font(ptr: number, len: number): number;
   ws_stroke_begin(ptr: number, len: number): number;
   ws_stroke_point(x: number, y: number, pressure: number): number;
   ws_stroke_end(keep: number): number;
@@ -104,6 +165,8 @@ export class Engine {
   version = 0;
   /** Like `version`, but points added to a stroke do not count. */
   structure = 0;
+  /** Identifies the latest export and the latest save. */
+  #jobs: object[] = [];
   #x: Exports;
 
   private constructor(exports: Exports) {
@@ -113,7 +176,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 1) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 2) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -197,9 +260,31 @@ export class Engine {
     return this.#result().slice();
   }
 
-  exportRgba(scale: number): Uint8ClampedArray<ArrayBuffer> {
-    this.#check(this.#x.ws_export_rgba(scale));
-    return new Uint8ClampedArray(this.#result().slice().buffer);
+  /**
+   * Exports or saves the active document as it is now, in short steps between which the interface runs.
+   * Starting another export ends the previous one, and the same goes for saves.
+   */
+  async job(kind: Job, { scale = 1, fill, progress }: { scale?: number; fill?: readonly number[]; progress?: (part: number) => void } = {}): Promise<Uint8Array<ArrayBuffer>> {
+    const slot = kind === "save" ? 1 : 0;
+    const mine = (this.#jobs[slot] = {});
+    this.#check(this.#x.ws_job_start(JOBS.indexOf(kind), scale, fill ? (fill[0]! << 16) | (fill[1]! << 8) | fill[2]! : -1));
+    for (;;) {
+      const end = performance.now() + 6;
+      let status: number;
+      do status = this.#x.ws_job_step(slot);
+      while (status === 2 && performance.now() < end);
+      if (status !== 2) this.#check(status);
+      if (status === 0) return this.#result().slice();
+      progress?.(this.#x.ws_job_progress(slot));
+      await pause();
+      if (this.#jobs[slot] !== mine) throw new EngineError("Canceled", "This was replaced by a newer request.");
+    }
+  }
+
+  /** Ends the export that is running, if there is one. */
+  cancelExport(): void {
+    this.#jobs[0] = {};
+    this.#x.ws_job_cancel(0);
   }
 
   composite(x: number, y: number, w: number, h: number): Uint8Array<ArrayBuffer> {
@@ -221,9 +306,15 @@ export class Engine {
     return this.#result();
   }
 
+  /** The red, green and blue tables of an adjustment, 256 entries each. */
   lut(id: number): Uint8Array<ArrayBuffer> {
     this.#check(this.#x.ws_lut(id));
-    return this.#result().slice(0, 256);
+    return this.#result().slice();
+  }
+
+  /** Makes a TrueType font available to text, and returns its name. */
+  addFont(file: Uint8Array): string {
+    return this.#json<{ name: string }>(this.#with([file], this.#x.ws_add_font)).name;
   }
 
   strokeBegin(brush: Brush): void {

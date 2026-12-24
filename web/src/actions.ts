@@ -1,15 +1,15 @@
 /** Everything a person can do, for the action finder, buttons and keyboard shortcuts. */
-import type { App } from "./app.svelte.ts";
-import { TOOLS } from "./tools.ts";
-import type { Color } from "./color.ts";
-import type { Settings } from "./engine.ts";
+import type { App, Field, Question, Values } from "./app.svelte.ts";
+import { addText, newShape, TOOLS } from "./tools.ts";
+import { fromHex, toHex, type Color } from "./color.ts";
+import { EngineError, type Settings, type Shape, type Style } from "./engine.ts";
 
 export interface Action {
   id: string;
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -25,17 +25,23 @@ export function showKeys(keys: string): string {
 
 export function matches(e: KeyboardEvent, keys: string): boolean {
   const parts = keys.split("+");
-  const key = parts.pop()!;
+  // The plus key is also what separates the parts.
+  const key = keys.endsWith("+") ? "+" : parts.pop()!;
   const mod = MAC ? e.metaKey : e.ctrlKey;
   return e.key.toLowerCase() === key.toLowerCase() && mod === parts.includes("Mod") && !e.altKey &&
     (e.shiftKey === parts.includes("Shift") || !/^[a-z]$|^Arrow|^Delete/i.test(key));
 }
+
+/** Whether a shortcut only types a character, which speech input can trigger by accident. */
+export const typed = (keys: string) => !keys.includes("Mod") && (keys.endsWith("+") || keys.split("+").pop()!.length === 1);
 
 export function available(app: App, a: Action): boolean {
   if (!a.needs) return true;
   if (!app.doc) return false;
   if (a.needs === "layer") return !!app.layer;
   if (a.needs === "selection") return app.doc.selection;
+  if (a.needs === "pixels") return app.layer?.kind === "pixel";
+  if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text);
   if (a.needs === "mask") return !!app.layer?.mask;
   if (a.needs === "undo") return !!app.doc.undo;
   if (a.needs === "redo") return !!app.doc.redo;
@@ -53,11 +59,64 @@ export const NEW_ADJUSTMENTS: Record<string, Settings> = {
   Curves: { curves: { points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] } },
   "Hue and saturation": { hue_saturation: { hue: 0, saturation: 0, lightness: 0 } },
   "Brightness and contrast": { brightness_contrast: { brightness: 0, contrast: 0 } },
+  Exposure: { exposure: { stops: 0, offset: 0, gamma: 1 } },
+  Vibrance: { vibrance: { vibrance: 0, saturation: 0 } },
+  "Color balance": { color_balance: { low_red: 0, low_green: 0, low_blue: 0, mid_red: 0, mid_green: 0, mid_blue: 0, high_red: 0, high_green: 0, high_blue: 0 } },
+  "Black and white": { black_white: { red: 30, green: 59, blue: 11 } },
+  Invert: { invert: {} },
+  Posterize: { posterize: { levels: 4 } },
+  Threshold: { threshold: { level: 128 } },
+  "Gradient map": { gradient_map: { from: [0, 0, 0], to: [255, 255, 255] } },
 };
 
-export function openPicker(app: App, place: "document" | "layer"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,.psd,.webstudio" });
-  input.onchange = () => void app.openFiles(input.files ?? [], place);
+export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
+  { id: "gaussian_blur", title: "Gaussian blur", fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 0.1, max: 250, step: 0.1 }] },
+  { id: "motion_blur", title: "Motion blur", fields: [
+    { key: "distance", label: "Distance (px)", value: 20, min: 1, max: 250 }, { key: "angle", label: "Angle (°)", value: 0, min: -360, max: 360 }] },
+  { id: "sharpen", title: "Sharpen", fields: [
+    { key: "amount", label: "Amount (%)", value: 80, min: 0, max: 500 }, { key: "radius", label: "Radius (px)", value: 1.5, min: 0.1, max: 250, step: 0.1 },
+    { key: "threshold", label: "Ignore differences below", value: 0, min: 0, max: 255 }] },
+  { id: "noise", title: "Add noise", fields: [{ key: "amount", label: "Amount (%)", value: 10, min: 0, max: 100 }, { key: "gray", label: "Same for all colors", value: true }] },
+  { id: "median", title: "Reduce specks", fields: [{ key: "radius", label: "Radius (px)", value: 2, min: 1, max: 20 }] },
+  { id: "pixelate", title: "Pixelate", fields: [{ key: "size", label: "Block size (px)", value: 12, min: 2, max: 1000 }] },
+  { id: "find_edges", title: "Find edges", fields: [] },
+  { id: "emboss", title: "Emboss", fields: [
+    { key: "angle", label: "Light from (°)", value: 135, min: -360, max: 360 }, { key: "height", label: "Height (px)", value: 2, min: 1, max: 20 },
+    { key: "amount", label: "Amount (%)", value: 100, min: 0, max: 500 }] },
+];
+
+/** Shows a form whose values take effect on the image while it is open. */
+async function withPreview(app: App, question: Question, command: string, params: (v: Values) => object): Promise<void> {
+  let shown = "";
+  let timer = 0;
+  const clear = () => {
+    if (shown) app.run("history.undo");
+    shown = "";
+  };
+  const show = (v: Values) => {
+    if (shown === JSON.stringify(v)) return;
+    clear();
+    if (app.run(command, params(v))) shown = JSON.stringify(v);
+  };
+  const v = await app.ask({ ...question, change: (now) => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => show(now), 150);
+  } });
+  clearTimeout(timer);
+  if (v) show(v);
+  else clear();
+}
+
+async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
+  const on = { layer: app.layer!.id, target: app.target };
+  if (!f.fields.length) return void app.run(`filter.${f.id}`, on);
+  const extra = f.id === "noise" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
+  await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (v) => ({ ...on, settings: { ...v, ...extra } }));
+}
+
+export function openPicker(app: App, place: "document" | "layer" | "font"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : "image/png,image/jpeg,image/webp,.psd,.webstudio" });
+  input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
 
@@ -87,6 +146,69 @@ async function resize(app: App, image: boolean): Promise<void> {
   if (app.run(image ? "document.resize_image" : "document.resize_canvas", { width: v.width, height })) app.fit();
 }
 
+/** What a layer effect looks like when it is turned on. */
+export const EFFECTS: Record<keyof Style, { title: string; start: Required<Style>[keyof Style] }> = {
+  shadow: { title: "Shadow", start: { color: [0, 0, 0], opacity: 0.6, angle: 120, distance: 8, size: 12 } },
+  glow: { title: "Glow", start: { color: [255, 240, 170], opacity: 0.8, size: 20 } },
+  stroke: { title: "Outline", start: { color: [0, 0, 0], opacity: 1, width: 3 } },
+  overlay: { title: "Color overlay", start: { color: [200, 60, 40], opacity: 1 } },
+};
+
+export function toggleEffect(app: App, kind: keyof Style): void {
+  const l = app.layer!;
+  const style: Style = { ...l.style, [kind]: l.style?.[kind] ? null : EFFECTS[kind].start };
+  app.panels.properties = true;
+  app.run("layer.set_style", { id: l.id, style: Object.values(style).some(Boolean) ? style : null });
+}
+
+/** The pointer is not needed to draw a shape. */
+async function shapeExact(app: App): Promise<void> {
+  const d = app.doc!;
+  const o = app.options;
+  const v = await app.ask({ title: "Add shape by numbers", submit: "Add", fields: [
+    { key: "kind", label: "Shape", value: "rectangle", options: [["rectangle", "Box"], ["ellipse", "Oval"], ["line", "Line"]] },
+    { key: "x", label: "Left (px)", value: Math.round(d.width / 4), min: -16384, max: 16384 },
+    { key: "y", label: "Top (px)", value: Math.round(d.height / 4), min: -16384, max: 16384 },
+    { key: "width", label: "Width (px)", value: Math.round(d.width / 2), min: 0, max: 16384 },
+    { key: "height", label: "Height (px)", value: Math.round(d.height / 2), min: 0, max: 16384 },
+    { key: "fill", label: "Fill with the main color", value: o.filled || !o.outlined },
+    { key: "stroke", label: "Outline with the second color", value: o.outlined },
+  ] });
+  if (!v) return;
+  if (v.kind === "line" ? !v.width && !v.height : !v.width || !v.height) return app.notice("A shape needs a width and a height. Nothing was added.", "error");
+  const shape = newShape(app, v.kind as Shape["kind"], Number(v.width), Number(v.height));
+  if (v.kind !== "line") Object.assign(shape, { fill: v.fill ? o.color : null, stroke: v.stroke ? o.back : null });
+  app.run("layer.add_shape", { x: v.x, y: v.y, shape });
+}
+
+async function gradientExact(app: App): Promise<void> {
+  const { width: w, height: h } = app.doc!;
+  const layer = app.layer!.id;
+  const target = app.target;
+  await withPreview(app, { title: "Gradient over the layer", submit: "Apply", fields: [
+    { key: "way", label: "Direction", value: "down", options: [["down", "Top to bottom"], ["up", "Bottom to top"], ["right", "Left to right"], ["left", "Right to left"], ["out", "From the middle outward"]] },
+    { key: "from", label: "First color", value: toHex(app.options.color), color: true },
+    { key: "to", label: "Last color", value: toHex(app.options.back), color: true },
+    { key: "fade", label: "End transparent", value: false },
+  ] }, "paint.gradient", (v) => {
+    const [from, to] = { down: [[0, 0], [0, h]], up: [[0, h], [0, 0]], right: [[0, 0], [w, 0]], left: [[w, 0], [0, 0]], out: [[w / 2, h / 2], [w, h / 2]] }[v.way as "down"] as number[][];
+    return { brush: { layer, target, color: fromHex(String(v.from)) }, kind: v.way === "out" ? "radial" : "linear", from, to, end: fromHex(String(v.to)), end_opacity: v.fade ? 0 : 1 };
+  });
+}
+
+/** The pointer is not needed to select an area. */
+async function selectExact(app: App): Promise<void> {
+  const d = app.doc!;
+  const v = await app.ask({ title: "Select an area by numbers", submit: "Select", fields: [
+    { key: "shape", label: "Shape", value: "rectangle", options: [["rectangle", "Box"], ["ellipse", "Oval"]] },
+    { key: "x", label: "Left (px)", value: 0, min: -16384, max: 16384 },
+    { key: "y", label: "Top (px)", value: 0, min: -16384, max: 16384 },
+    { key: "width", label: "Width (px)", value: d.width, min: 1, max: 32768 },
+    { key: "height", label: "Height (px)", value: d.height, min: 1, max: 32768 },
+  ] });
+  if (v) app.run(`select.${v.shape}`, { x: v.x, y: v.y, width: v.width, height: v.height });
+}
+
 async function transform(app: App): Promise<void> {
   const v = await app.ask({ title: "Scale and rotate", submit: "Apply", fields: [
     { key: "x", label: "Width (%)", value: 100, min: 0.1, max: 10000, step: 0.1 },
@@ -96,11 +218,17 @@ async function transform(app: App): Promise<void> {
   if (v) app.run("layer.transform", { id: app.layer!.id, scale_x: Number(v.x) / 100, scale_y: Number(v.y) / 100, rotate: v.rotate });
 }
 
-export function save(app: App): void {
+export async function save(app: App): Promise<void> {
   const id = app.doc!.id;
+  const name = documentName(app);
+  // Changes made while the file is written are not in it, so they stay unsaved.
   const revision = app.state.documents.find((d) => d.id === id)!.revision;
-  download(new Blob([app.engine.save()], { type: "application/octet-stream" }), `${documentName(app)}.webstudio`);
-  app.saved.set(id, revision);
+  try {
+    download(new Blob([await app.engine.job("save")], { type: "application/octet-stream" }), `${name}.webstudio`);
+    app.saved.set(id, revision);
+  } catch (e) {
+    if (!(e instanceof EngineError && e.code === "Canceled")) app.fail(e);
+  }
 }
 
 export async function closeDocument(app: App, id: number): Promise<void> {
@@ -141,6 +269,7 @@ export function actions(app: App): Action[] {
     { id: "redo", title: "Redo", keys: "Mod+Shift+Z", needs: "redo", run: run("history.redo") },
     { id: "image-size", title: "Image size", asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: "Canvas size", asks: true, needs: "document", run: () => resize(app, false) },
+    { id: "crop-selection", title: "Crop to selection", needs: "selection", run: () => app.run("document.crop_to_selection") && app.fit() },
     { id: "zoom-in", title: "Zoom in", keys: "+", needs: "document", run: () => app.zoom(1.25) },
     { id: "zoom-out", title: "Zoom out", keys: "-", needs: "document", run: () => app.zoom(0.8) },
     { id: "zoom-fit", title: "Fit to window", keys: "0", needs: "document", run: () => app.fit() },
@@ -149,6 +278,14 @@ export function actions(app: App): Action[] {
     ...Object.entries(NEW_ADJUSTMENTS).map(([title, settings]): Action => ({
       id: `add-${title.toLowerCase().replaceAll(" ", "-")}`, title: `Add adjustment: ${title}`, needs: "document",
       run: run("layer.add_adjustment", () => ({ settings })),
+    })),
+    ...FILTERS.map((f): Action => ({ id: `filter-${f.id}`, title: f.title, needs: "layer", ...(f.fields.length ? { asks: true } : {}), run: () => filter(app, f) })),
+    { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
+    { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
+    { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
+    { id: "rasterize", title: "Turn shape or text into pixels", needs: "generated", run: run("layer.rasterize", () => ({ id: id() })) },
+    ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
+      id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "pixels", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
     })),
     { id: "layer-duplicate", title: "Duplicate layer", keys: "Mod+J", needs: "layer", run: run("layer.duplicate", () => ({ id: id() })) },
     { id: "layer-group", title: "Group layer", keys: "Mod+G", needs: "layer", run: run("layer.group", () => ({ id: id() })) },
@@ -177,6 +314,12 @@ export function actions(app: App): Action[] {
     } },
     { id: "fill", title: "Fill with the current color", keys: "Shift+F", needs: "layer", run: run("paint.fill", () => brush(app.options.color)) },
     { id: "fill-back", title: "Fill with the second color", needs: "layer", run: run("paint.fill", () => brush(app.options.back)) },
+    { id: "gradient", title: "Gradient over the layer", asks: true, needs: "layer", run: () => gradientExact(app) },
+    { id: "clone-source", title: "Set where to copy from", asks: true, needs: "document", run: async () => {
+      const v = await app.ask({ title: "Where clone and heal copy from", submit: "Set", fields: [{ key: "x", label: "From the left (px)", value: app.source?.x ?? 0 }, { key: "y", label: "From the top (px)", value: app.source?.y ?? 0 }] });
+      if (v) app.setSource(Number(v.x), Number(v.y));
+    } },
+    { id: "typed-keys", title: "Shortcuts without Ctrl or Command", on: () => app.typedKeys, run: () => app.setTypedKeys(!app.typedKeys) },
     { id: "colors-swap", title: "Swap colors", keys: "X", run: () => app.setColors(app.options.back, app.options.color) },
     { id: "colors-reset", title: "Reset colors to black and white", keys: "D", run: () => app.setColors([0, 0, 0], [255, 255, 255]) },
     { id: "clear", title: "Clear pixels", keys: "Delete", needs: "layer", run: run("layer.clear", () => ({ id: id() })) },
@@ -185,6 +328,7 @@ export function actions(app: App): Action[] {
     { id: "mask-toggle", title: "Turn mask on or off", needs: "mask", run: run("layer.set", () => ({ id: id(), mask_enabled: !app.layer!.mask_enabled })) },
     { id: "mask-edit", title: "Paint on mask or on layer", needs: "mask", run: () => (app.editMask = !app.editMask) },
     { id: "select-all", title: "Select all", keys: "Mod+A", needs: "document", run: run("select.all") },
+    { id: "select-exact", title: "Select an area by numbers", asks: true, needs: "document", run: () => selectExact(app) },
     { id: "select-none", title: "Clear selection", keys: "Mod+D", needs: "document", run: run("select.none") },
     { id: "select-invert", title: "Invert selection", keys: "Mod+I", needs: "selection", run: run("select.invert") },
     { id: "select-feather", title: "Feather selection", asks: true, needs: "selection", run: async () => {

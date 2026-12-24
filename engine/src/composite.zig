@@ -31,7 +31,7 @@ fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) er
     @memset(out, @splat(0));
     const w: usize = @intCast(r.w);
     const h: usize = @intCast(r.h);
-    const scratch = try gpa.create(struct { pixels: [area * 4]u8, mask: [area]u8 });
+    const scratch = try gpa.create(struct { pixels: [area * 4]u8, behind: [area * 4]u8, mask: [area]u8 });
     defer gpa.destroy(scratch);
     for (d.nodes.items) |*n| {
         if (n.parent != parent or !n.visible or n.opacity <= 0) continue;
@@ -39,7 +39,12 @@ fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) er
         const lut = if (n.adjustment) |a| a.table() else undefined;
         const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
         if (mask) |m| m.read(local, &scratch.mask);
-        if (n.kind == .pixel) n.pixels.read(local, &scratch.pixels);
+        const drawn = if (n.drawn) |*s| s else null;
+        if (n.kind == .pixel) {
+            const face = if (drawn) |s| (if (s.face) |*f| f else &n.pixels) else &n.pixels;
+            face.read(local, &scratch.pixels);
+            if (drawn) |s| s.behind.read(local, &scratch.behind);
+        }
         var group: ?*Buf = null;
         defer if (group) |g| gpa.destroy(g);
         if (n.kind == .group) {
@@ -53,6 +58,11 @@ fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) er
             if (k <= 0) continue;
             switch (n.kind) {
                 .pixel => {
+                    if (drawn != null) {
+                        const p = scratch.behind[i * 4 ..][0..4].*;
+                        const a = unit(p[3]) * k;
+                        out[i] = over(.normal, out[i], .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a });
+                    }
                     const p = scratch.pixels[i * 4 ..][0..4].*;
                     const a = unit(p[3]) * k;
                     out[i] = over(n.mode, out[i], .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a });

@@ -1,4 +1,5 @@
 import { flushSync, mount } from "svelte";
+import { actions } from "./actions.ts";
 import { App } from "./app.svelte.ts";
 import Editor from "./components/Editor.svelte";
 import { Engine } from "./engine.ts";
@@ -22,7 +23,7 @@ async function start(): Promise<void> {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => app.notice("Offline use is not available in this browser right now."));
 
   const recovery = new Recovery(app);
-  Object.assign(globalThis, { webstudio: { app, recovery } });
+  Object.assign(globalThis, { webstudio: { app, recovery, actions: actions(app) } });
   document.documentElement.dataset.ready = "true";
   const copies = await recovery.start();
   if (copies.length) await offer(app, recovery, copies);

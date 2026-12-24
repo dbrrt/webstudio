@@ -28,7 +28,7 @@
   });
 
   const about = (l: Layer) =>
-    [l.kind === "pixel" ? "" : sentence(l.kind), l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
+    [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : "") : sentence(l.kind), l.style ? "Styled" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
       l.mask ? (l.mask_enabled ? "Masked" : "Mask off") : ""].filter(Boolean).join(", ");
 
   function drop(e: DragEvent, on: Layer) {

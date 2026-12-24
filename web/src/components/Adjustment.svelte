@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { App } from "../app.svelte.ts";
+  import { fromHex, toHex, type Color } from "../color.ts";
   import type { Settings } from "../engine.ts";
   import Curves from "./Curves.svelte";
   import Slider from "./Slider.svelte";
@@ -9,6 +10,13 @@
   const SPECS: Record<string, Spec[]> = {
     levels: [["in_black", "Black point", 0, 254, 1], ["in_white", "White point", 1, 255, 1], ["gamma", "Midtones", 0.1, 5, 0.01], ["out_black", "Darkest output", 0, 255, 1], ["out_white", "Lightest output", 0, 255, 1]],
     hue_saturation: [["hue", "Hue", -180, 180, 1], ["saturation", "Saturation", -100, 100, 1], ["lightness", "Lightness", -100, 100, 1]],
+    exposure: [["stops", "Exposure", -5, 5, 0.05], ["offset", "Offset", -0.5, 0.5, 0.005], ["gamma", "Midtones", 0.1, 5, 0.01]],
+    vibrance: [["vibrance", "Vibrance", -100, 100, 1], ["saturation", "Saturation", -100, 100, 1]],
+    color_balance: (["low", "mid", "high"] as const).flatMap((part) => (["red", "green", "blue"] as const).map((c): Spec =>
+      [`${part}_${c}`, `${{ low: "Dark", mid: "Middle", high: "Light" }[part]} ${c}`, -100, 100, 1])),
+    black_white: [["red", "Red share", -200, 300, 1], ["green", "Green share", -200, 300, 1], ["blue", "Blue share", -200, 300, 1]],
+    posterize: [["levels", "Levels", 2, 64, 1]],
+    threshold: [["level", "Lightness", 1, 255, 1]],
     brightness_contrast: [["brightness", "Brightness", -100, 100, 1], ["contrast", "Contrast", -100, 100, 1]],
   };
   const kind = $derived(Object.keys(settings)[0]!);
@@ -25,6 +33,13 @@
 
 {#if "curves" in settings}
   <Curves {app} {id} points={settings.curves.points} />
+{:else if "gradient_map" in settings}
+  {#each [["from", "Color for black"], ["to", "Color for white"]] as const as [end, label] (end)}
+    <label class="row"><span>{label}</span><input type="color" value={toHex(settings.gradient_map[end] as Color)}
+      oninput={(e) => app.run("layer.set_adjustment", { id, settings: { gradient_map: { ...settings.gradient_map, [end]: fromHex(e.currentTarget.value) } } }, `map-${id}-${end}`)} /></label>
+  {/each}
+{:else if "invert" in settings}
+  <p class="note">This adjustment has no settings.</p>
 {:else}
   {#each SPECS[kind]! as [field, label, min, max, step] (field)}
     <Slider {label} value={values[field]!} {min} {max} {step} set={(v, key) => set(field, v, key)} />

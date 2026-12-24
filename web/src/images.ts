@@ -51,15 +51,6 @@ function readCanvas(bitmap: ImageBitmap): Pixels {
   return { data: new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
 }
 
-/** Puts pixels on a solid color, for formats without transparency. */
-export function flatten(px: Uint8ClampedArray, color: readonly [number, number, number]): void {
-  for (let i = 0; i < px.length; i += 4) {
-    const a = px[i + 3]! / 255;
-    for (let c = 0; c < 3; c++) px[i + c] = Math.round(px[i + c]! * a + color[c]! * (1 - a));
-    px[i + 3] = 255;
-  }
-}
-
 export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: "image/jpeg" | "image/webp", quality: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");

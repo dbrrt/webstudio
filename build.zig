@@ -8,7 +8,8 @@ pub fn build(b: *std.Build) void {
         .name = "engine",
         .root_module = b.createModule(.{
             .root_source_file = b.path("engine/src/abi.zig"),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            // Every supported browser has these; see the constitution for the versions.
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding, .cpu_features_add = std.Target.wasm.featureSet(&.{ .simd128, .bulk_memory, .nontrapping_fptoint, .sign_ext }) }),
             .optimize = .ReleaseFast,
             .strip = true,
         }),
@@ -52,6 +53,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    engine_tests.addAnonymousImport("test_font", .{ .root_source_file = b.path("web/public/fonts/LiberationSans-Regular.ttf") });
     const test_step = b.step("test", "Run every native test");
     for ([_]struct { []const u8, *std.Build.Module }{ .{ "engine", engine_tests }, .{ "server", server_module } }) |suite| {
         const t = b.addTest(.{ .name = suite[0], .root_module = suite[1] });

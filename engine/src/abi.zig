@@ -5,13 +5,15 @@ const doc = @import("document.zig");
 const Document = doc.Document;
 const commands = @import("commands.zig");
 const composite = @import("composite.zig");
+const font = @import("font.zig");
 const format = @import("format.zig");
+const jobs = @import("jobs.zig");
 const paint = @import("paint.zig");
-const png = @import("png.zig");
 const probe = @import("probe.zig");
 const psd = @import("psd.zig");
+const source = @import("source.zig");
+const Style = @import("style.zig").Style;
 const Session = @import("session.zig").Session;
-const transform = @import("transform.zig");
 
 const builtin = @import("builtin");
 const gpa = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.smp_allocator;
@@ -25,6 +27,8 @@ fn setResult(bytes: []u8) void {
 
 /// Closes every document. For tests.
 pub fn reset() void {
+    for (0..running.len) |i| ws_job_cancel(@intCast(i));
+    font.clear(gpa);
     session.deinit();
     session = .{ .gpa = gpa };
     setResult(&.{});
@@ -47,6 +51,8 @@ fn message(e: doc.Error) []const u8 {
         error.NothingToRedo => "There is nothing to redo.",
         error.BadFile => "This file is damaged or incomplete.",
         error.Unsupported => "This kind of file is not supported.",
+        error.Generated => "This layer is drawn from a shape or text. Turn it into pixels before changing them.",
+        error.NoFont => "This text uses a font that is not loaded. Add the font, or turn the text into pixels.",
         error.Busy => "Finish the current stroke first.",
     };
 }
@@ -64,7 +70,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 1;
+    return 2;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -106,6 +112,9 @@ const LayerState = struct {
     mask_fill: u8,
     mask_enabled: bool,
     adjustment: ?commands.Settings,
+    shape: ?source.Shape,
+    text: ?source.Text,
+    style: ?Style,
 };
 
 fn state() doc.Error!void {
@@ -133,7 +142,10 @@ fn state() doc.Error!void {
         .mask = n.mask != null,
         .mask_fill = if (n.mask) |m| m.fill else 255,
         .mask_enabled = n.mask_enabled,
-        .adjustment = if (n.adjustment) |*a| .from(a) else null,
+        .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
+        .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
+        .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
+        .style = n.style,
     };
     const items = o.entries.items;
     try json(.{ .documents = tabs, .active = .{
@@ -202,46 +214,56 @@ pub export fn ws_save(encoding: u32) u32 {
     return finish(save(encoding));
 }
 
-/// Flattens at the given scale. The caller owns the pixels.
-fn flatten(scale: f64, w: *u32, h: *u32) doc.Error![]u8 {
-    if (!(scale >= 0.01 and scale <= 4)) return error.InvalidParams;
-    const d = (try session.open()).current();
-    const dw: f64 = @floatFromInt(d.w);
-    const dh: f64 = @floatFromInt(d.h);
-    const ow: i32 = @intFromFloat(@max(1, @round(dw * scale)));
-    const oh: i32 = @intFromFloat(@max(1, @round(dh * scale)));
-    try doc.checkSize(ow, oh);
-    w.* = @intCast(ow);
-    h.* = @intCast(oh);
-    const full = try gpa.alloc(u8, @intCast(d.w * d.h * 4));
-    errdefer gpa.free(full);
-    try composite.render(gpa, d, d.canvas(), full);
-    if (ow == d.w and oh == d.h) return full;
-    var p: tile.Plane = .{ .bpp = 4 };
-    defer p.deinit(gpa);
-    try p.write(gpa, d.canvas(), full);
-    var q = try transform.resample(gpa, &p, .{ .a = @as(f64, @floatFromInt(ow)) / dw, .d = @as(f64, @floatFromInt(oh)) / dh });
-    defer q.deinit(gpa);
-    const out = try gpa.alloc(u8, @as(usize, w.*) * h.* * 4);
-    q.read(.{ .x = 0, .y = 0, .w = ow, .h = oh }, out);
-    gpa.free(full);
-    return out;
+/// One place for an export and one for a save, so that neither replaces the other.
+var running: [2]?*jobs.Job = .{ null, null };
+
+fn slot(kind: jobs.Kind) u32 {
+    return if (kind == .save) 1 else 0;
 }
 
-fn exportAs(scale: f64, as_png: bool) doc.Error!void {
-    var w: u32 = 0;
-    var h: u32 = 0;
-    const px = try flatten(scale, &w, &h);
-    if (!as_png) return setResult(px);
-    defer gpa.free(px);
-    setResult(try png.encode(gpa, w, h, px));
+fn jobStart(kind: u32, scale: f64, fill: u32) doc.Error!void {
+    if (kind >= std.meta.fields(jobs.Kind).len) return error.InvalidParams;
+    const k: jobs.Kind = @enumFromInt(kind);
+    ws_job_cancel(slot(k));
+    const color: ?[3]u8 = if (fill > 0xffffff) null else .{ @truncate(fill >> 16), @truncate(fill >> 8), @truncate(fill) };
+    running[slot(k)] = try .create(gpa, (try session.open()).current(), k, scale, color);
+}
+
+/// Starts work on a copy of the document. `fill` is 0xRRGGBB, or anything larger to keep transparency.
+export fn ws_job_start(kind: u32, scale: f64, fill: u32) u32 {
+    return finish(jobStart(kind, scale, fill));
+}
+
+/// Does a few milliseconds of work. Returns 0 when the result is ready, 1 after an error, 2 when there is more.
+export fn ws_job_step(which: u32) u32 {
+    const j = (if (which < running.len) running[which] else null) orelse return finish(error.InvalidParams);
+    const out = j.step() catch |e| {
+        ws_job_cancel(which);
+        return finish(e);
+    } orelse return 2;
+    ws_job_cancel(which);
+    setResult(out);
+    return 0;
+}
+
+export fn ws_job_progress(which: u32) f64 {
+    return if (which < running.len) (if (running[which]) |j| j.progress() else 1) else 1;
+}
+
+export fn ws_job_cancel(which: u32) void {
+    if (which >= running.len) return;
+    if (running[which]) |j| j.destroy();
+    running[which] = null;
+}
+
+fn exportPng(scale: f64) doc.Error!void {
+    const j: *jobs.Job = try .create(gpa, (try session.open()).current(), .png, scale, null);
+    defer j.destroy();
+    while (true) if (try j.step()) |out| return setResult(out);
 }
 
 pub export fn ws_export_png(scale: f64) u32 {
-    return finish(exportAs(scale, true));
-}
-export fn ws_export_rgba(scale: f64) u32 {
-    return finish(exportAs(scale, false));
+    return finish(exportPng(scale));
 }
 
 fn compositeArea(r: tile.Rect) doc.Error!void {
@@ -264,6 +286,8 @@ fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
         0 => &(try d.node(id)).pixels,
         1 => if ((try d.node(id)).mask) |*m| m else null,
         2 => if (d.selection) |*s| s else null,
+        3 => if ((try d.node(id)).drawn) |*s| &s.behind else null,
+        4 => if ((try d.node(id)).drawn) |*s| (if (s.face) |*f| f else null) else null,
         else => error.InvalidParams,
     };
 }
@@ -303,12 +327,21 @@ fn lut(id: u32) doc.Error!void {
     const a = (try (try session.visible()).node(id)).adjustment orelse return error.InvalidParams;
     const out = try gpa.alloc(u8, 768);
     const t = a.table();
-    for (0..3) |i| @memcpy(out[i * 256 ..][0..256], &t);
+    @memcpy(out, @as(*const [768]u8, @ptrCast(&t)));
     setResult(out);
 }
 
 export fn ws_lut(id: u32) u32 {
     return finish(lut(id));
+}
+
+fn addFont(bytes: []const u8) doc.Error!void {
+    try json(.{ .name = try font.add(gpa, bytes) });
+}
+
+/// Makes a TrueType font available to text, until the engine is unloaded.
+export fn ws_add_font(ptr: ?[*]const u8, len: usize) u32 {
+    return finish(addFont(slice(ptr, len)));
 }
 
 fn strokeBegin(bytes: []const u8) doc.Error!void {

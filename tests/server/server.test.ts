@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { connect as connectTcp } from "node:net";
 import { connect, type ClientHttp2Session } from "node:http2";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { Server } from "../browser/chrome.ts";
 
 const root = join(import.meta.dir, "../..");
@@ -118,7 +118,9 @@ afterAll(async () => {
 });
 
 test("every built file arrives whole, with its type and security headers", async () => {
-  for (const name of await readdir(dist)) {
+  for (const f of await readdir(dist, { recursive: true, withFileTypes: true })) {
+    if (!f.isFile()) continue;
+    const name = relative(dist, join(f.parentPath, f.name));
     const r = await fetch(server.url + name);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
@@ -126,6 +128,7 @@ test("every built file arrives whole, with its type and security headers", async
     expect(Buffer.from(await r.arrayBuffer()).equals(Buffer.from(await Bun.file(join(dist, name)).bytes()))).toBe(true);
   }
   expect((await fetch(server.url + "engine.wasm")).headers.get("content-type")).toBe("application/wasm");
+  expect((await fetch(server.url + "fonts/LiberationSans-Bold.ttf")).headers.get("content-type")).toBe("font/ttf");
   expect((await fetch(server.url + "?x=1")).headers.get("content-type")).toBe("text/html; charset=utf-8");
   expect((await fetch(server.url + "missing.js")).status).toBe(404);
   const head = await fetch(server.url + "engine.wasm", { method: "HEAD" });

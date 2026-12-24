@@ -1,6 +1,7 @@
 //! Adjustment settings and how they change a color.
 const std = @import("std");
-const Rgb = @import("blend.zig").Rgb;
+const bl = @import("blend.zig");
+const Rgb = bl.Rgb;
 
 pub const Point = struct { x: f32, y: f32 };
 
@@ -15,12 +16,66 @@ pub const HueSat = struct { hue: f32 = 0, saturation: f32 = 0, lightness: f32 = 
 /// Both in -100..100.
 pub const BrightnessContrast = struct { brightness: f32 = 0, contrast: f32 = 0 };
 
-pub const Kind = enum { levels, curves, hue_saturation, brightness_contrast };
+pub const Invert = struct {};
+/// Lightness from `level` up becomes white, and the rest black.
+pub const Threshold = struct { level: f32 = 128 };
+pub const Posterize = struct { levels: f32 = 4 };
+/// `stops` and `offset` act on linear light.
+pub const Exposure = struct { stops: f32 = 0, offset: f32 = 0, gamma: f32 = 1 };
+/// Both in -100..100. Vibrance spares colors that are already strong.
+pub const Vibrance = struct { vibrance: f32 = 0, saturation: f32 = 0 };
+/// All in -100..100, for dark, middle and light tones.
+pub const ColorBalance = struct {
+    low_red: f32 = 0,
+    low_green: f32 = 0,
+    low_blue: f32 = 0,
+    mid_red: f32 = 0,
+    mid_green: f32 = 0,
+    mid_blue: f32 = 0,
+    high_red: f32 = 0,
+    high_green: f32 = 0,
+    high_blue: f32 = 0,
+};
+/// The share of each channel in the gray, in percent.
+pub const BlackWhite = struct { red: f32 = 30, green: f32 = 59, blue: f32 = 11 };
+/// A stored color in 0..255. Not bytes, because the JSON writer turns bytes into text where it can.
+pub const Color = [3]u16;
+pub fn validColor(c: Color) bool {
+    return @max(c[0], c[1], c[2]) <= 255;
+}
+/// Colors for black and for white.
+pub const GradientMap = struct { from: Color = .{ 0, 0, 0 }, to: Color = .{ 255, 255, 255 } };
+
+/// Red, green and blue tables.
+pub const Table = [3][256]u8;
+
+pub const Kind = enum {
+    levels,
+    curves,
+    hue_saturation,
+    brightness_contrast,
+    invert,
+    threshold,
+    posterize,
+    exposure,
+    vibrance,
+    color_balance,
+    black_white,
+    gradient_map,
+};
 pub const Adjustment = union(Kind) {
     levels: Levels,
     curves: Curves,
     hue_saturation: HueSat,
     brightness_contrast: BrightnessContrast,
+    invert: Invert,
+    threshold: Threshold,
+    posterize: Posterize,
+    exposure: Exposure,
+    vibrance: Vibrance,
+    color_balance: ColorBalance,
+    black_white: BlackWhite,
+    gradient_map: GradientMap,
 
     pub fn valid(a: Adjustment) bool {
         const in = struct {
@@ -41,49 +96,106 @@ pub const Adjustment = union(Kind) {
             },
             .hue_saturation => |h| return in(h.hue, -180, 180) and in(h.saturation, -100, 100) and in(h.lightness, -100, 100),
             .brightness_contrast => |b| return in(b.brightness, -100, 100) and in(b.contrast, -100, 100),
+            .invert => return true,
+            .gradient_map => |v| return validColor(v.from) and validColor(v.to),
+            .threshold => |v| return in(v.level, 1, 255),
+            .posterize => |v| return in(v.levels, 2, 64) and @floor(v.levels) == v.levels,
+            .exposure => |v| return in(v.stops, -10, 10) and in(v.offset, -0.5, 0.5) and in(v.gamma, 0.1, 10),
+            .vibrance => |v| return in(v.vibrance, -100, 100) and in(v.saturation, -100, 100),
+            .color_balance => |v| {
+                inline for (std.meta.fields(ColorBalance)) |f| if (!in(@field(v, f.name), -100, 100)) return false;
+                return true;
+            },
+            .black_white => |v| return in(v.red, -200, 300) and in(v.green, -200, 300) and in(v.blue, -200, 300),
         }
     }
 
-    /// The tone table. Hue and saturation does not use one, so it gets the identity.
-    pub fn table(a: Adjustment) [256]u8 {
-        var out: [256]u8 = undefined;
-        for (&out, 0..) |*o, i| {
+    /// The tone tables. Adjustments that work on whole colors get the identity.
+    pub fn table(a: Adjustment) Table {
+        var out: Table = undefined;
+        for (0..256) |i| {
             const x: f32 = @floatFromInt(i);
-            const y = switch (a) {
+            const y: [3]f32 = switch (a) {
                 .levels => |l| blk: {
                     const t = std.math.clamp((x - l.in_black) / (l.in_white - l.in_black), 0, 1);
-                    break :blk l.out_black + std.math.pow(f32, t, 1 / l.gamma) * (l.out_white - l.out_black);
+                    break :blk @splat(l.out_black + std.math.pow(f32, t, 1 / l.gamma) * (l.out_white - l.out_black));
                 },
-                .curves => |c| curve(c.points[0..c.len], x),
+                .curves => |c| @splat(curve(c.points[0..c.len], x)),
                 .brightness_contrast => |b| blk: {
                     // Contrast is a slope around mid-gray, from 0 to 4.
                     const slope = if (b.contrast < 0) 1 + b.contrast / 100 else 1 + 3 * b.contrast / 100;
-                    break :blk (x + b.brightness * 1.275 - 127.5) * slope + 127.5;
+                    break :blk @splat((x + b.brightness * 1.275 - 127.5) * slope + 127.5);
                 },
-                .hue_saturation => x,
+                .invert => @splat(255 - x),
+                .threshold => |v| @splat(if (x >= v.level) 255 else 0),
+                .posterize => |v| @splat(@floor(x * v.levels / 256) * 255 / (v.levels - 1)),
+                .exposure => |v| blk: {
+                    const light = toLinear(x / 255) * std.math.pow(f32, 2, v.stops) + v.offset;
+                    break :blk @splat(255 * fromLinear(std.math.pow(f32, std.math.clamp(light, 0, 1), 1 / v.gamma)));
+                },
+                .color_balance => |v| blk: {
+                    const u = x / 255;
+                    const low = (1 - u) * (1 - u);
+                    const high = u * u;
+                    const mid = 1 - low - high;
+                    // At most a fifth of the range, so that the order of tones never changes.
+                    break :blk .{
+                        x + 0.51 * (low * v.low_red + mid * v.mid_red + high * v.high_red),
+                        x + 0.51 * (low * v.low_green + mid * v.mid_green + high * v.high_green),
+                        x + 0.51 * (low * v.low_blue + mid * v.mid_blue + high * v.high_blue),
+                    };
+                },
+                .gradient_map => |v| blk: {
+                    var c: [3]f32 = undefined;
+                    for (&c, v.from, v.to) |*o, p, q| o.* = @as(f32, @floatFromInt(p)) + (@as(f32, @floatFromInt(q)) - @as(f32, @floatFromInt(p))) * x / 255;
+                    break :blk c;
+                },
+                .hue_saturation, .vibrance, .black_white => @splat(x),
             };
-            o.* = @intFromFloat(@round(std.math.clamp(y, 0, 255)));
+            for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
         }
         return out;
     }
 
-    pub fn apply(a: Adjustment, lut: *const [256]u8, c: Rgb) Rgb {
-        switch (a) {
+    pub fn apply(a: Adjustment, tables: *const Table, c: Rgb) Rgb {
+        // Tables with jumps are read at the nearest entry. Between entries, a jump would become a slope.
+        const stepped = a == .threshold or a == .posterize;
+        const gray: f32 = switch (a) {
             .hue_saturation => |h| return hueSat(h, c),
-            else => {
-                var r: Rgb = undefined;
-                for (&r, c) |*o, v| {
-                    const f = std.math.clamp(v, 0, 1) * 255;
-                    const i: usize = @intFromFloat(f);
-                    const lo: f32 = @floatFromInt(lut[i]);
-                    const hi: f32 = @floatFromInt(lut[@min(i + 1, 255)]);
-                    o.* = (lo + (hi - lo) * (f - @floor(f))) / 255;
-                }
-                return r;
-            },
-        }
+            .vibrance => |v| return vibrance(v, c),
+            .threshold, .gradient_map => bl.lum(c),
+            .black_white => |v| (c[0] * v.red + c[1] * v.green + c[2] * v.blue) / 100,
+            else => return .{ look(&tables[0], c[0], stepped), look(&tables[1], c[1], stepped), look(&tables[2], c[2], stepped) },
+        };
+        return .{ look(&tables[0], gray, stepped), look(&tables[1], gray, stepped), look(&tables[2], gray, stepped) };
     }
 };
+
+fn look(lut: *const [256]u8, v: f32, stepped: bool) f32 {
+    const f = std.math.clamp(v, 0, 1) * 255;
+    if (stepped) return @as(f32, @floatFromInt(lut[@intFromFloat(@floor(f + 0.5))])) / 255;
+    const i: usize = @intFromFloat(f);
+    const lo: f32 = @floatFromInt(lut[i]);
+    const hi: f32 = @floatFromInt(lut[@min(i + 1, 255)]);
+    return (lo + (hi - lo) * (f - @floor(f))) / 255;
+}
+
+/// The sRGB transfer function (IEC 61966-2-1).
+fn toLinear(v: f32) f32 {
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+fn fromLinear(v: f32) f32 {
+    return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
+}
+
+fn vibrance(a: Vibrance, c: Rgb) Rgb {
+    const strong = @max(c[0], c[1], c[2]) - @min(c[0], c[1], c[2]);
+    const k = (1 + a.vibrance / 100 * (1 - strong)) * (1 + a.saturation / 100);
+    const l = bl.lum(c);
+    var r: Rgb = undefined;
+    for (&r, c) |*o, v| o.* = std.math.clamp(l + (v - l) * k, 0, 1);
+    return r;
+}
 
 /// Monotone cubic interpolation (Fritsch-Carlson), which never overshoots its points.
 fn curve(p: []const Point, x: f32) f32 {

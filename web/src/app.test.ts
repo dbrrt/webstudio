@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { zoomAt } from "./view.ts";
 import { crc32, assemble } from "./recovery.ts";
-import { flatten } from "./images.ts";
 
 test("zooming keeps the point under the pointer", () => {
   const a = { x: 12, y: -7, scale: 0.5 };
@@ -23,10 +22,4 @@ test("a recovered file lists its tiles", () => {
   const file = assemble(new Uint8Array([1, 2]), [{ gen: 7, data: new Uint8Array(65536) }]);
   expect(file.length).toBe(2 + 4 + 14 + 65536);
   expect([...file.slice(2, 12)]).toEqual([1, 0, 0, 0, 7, 0, 0, 0, 1, 0]);
-});
-
-test("flattening fills transparency", () => {
-  const px = new Uint8ClampedArray([0, 0, 0, 0, 100, 100, 100, 255]);
-  flatten(px, [255, 0, 10]);
-  expect([...px]).toEqual([255, 0, 10, 255, 100, 100, 100, 255]);
 });

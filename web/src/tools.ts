@@ -1,5 +1,6 @@
 /** Pointer input on the canvas. */
-import type { App, ToolName } from "./app.svelte.ts";
+import { DEFAULT_FONT, type App, type ToolName } from "./app.svelte.ts";
+import type { Effect, Shape } from "./engine.ts";
 import type { Icon } from "./icons.ts";
 
 /** In the order of the tool strip; a new group starts at each `apart`. */
@@ -14,9 +15,42 @@ export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon; ap
   { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
   { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
   { name: "fill", label: "Fill", key: "g", icon: "fill" },
+  { name: "gradient", label: "Gradient", key: "a", icon: "gradient" },
+  { name: "clone", label: "Clone", key: "s", icon: "clone", apart: true },
+  { name: "heal", label: "Heal", key: "j", icon: "heal" },
+  { name: "dodge", label: "Lighten", key: "k", icon: "dodge" },
+  { name: "burn", label: "Darken", key: "q", icon: "burn" },
+  { name: "blur", label: "Blur", key: "r", icon: "blur" },
+  { name: "sharpen", label: "Sharpen", key: "p", icon: "sharpen" },
+  { name: "text", label: "Text", key: "t", icon: "text", apart: true },
+  { name: "box", label: "Draw box", key: "u", icon: "box" },
+  { name: "oval", label: "Draw oval", key: "y", icon: "oval" },
+  { name: "line", label: "Draw line", key: "n", icon: "line" },
   { name: "hand", label: "Pan", key: "h", icon: "hand", apart: true },
 ];
 
+/** Tools that work along a stroke, and what each stroke does. */
+export const STROKES: Partial<Record<ToolName, Effect>> = {
+  brush: "paint", eraser: "paint", clone: "clone", heal: "heal", dodge: "dodge", burn: "burn", blur: "blur", sharpen: "sharpen",
+};
+const SHAPES = { box: "rectangle", oval: "ellipse", line: "line" } as const;
+
+/** The settings of a new shape with the current colors and options. */
+export function newShape(app: App, kind: Shape["kind"], width: number, height: number): Shape {
+  const { color, back, filled, outlined, outline, radius } = app.options;
+  const line = kind === "line";
+  return { kind, width, height, radius: kind === "rectangle" ? radius : 0, fill: line || !filled ? null : color, stroke: line ? color : outlined ? back : null, stroke_width: outline };
+}
+
+export async function addText(app: App, x: number, y: number): Promise<void> {
+  await app.loadFonts();
+  const { color, textSize: size } = app.options;
+  if (!app.doc || !app.run("layer.add_text", { x, y, text: { text: "Text", font: DEFAULT_FONT, size, color } })) return;
+  app.panels.properties = true;
+  app.editText++;
+}
+
+type Point = { x: number; y: number };
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };
 
 export class Tools {
@@ -85,13 +119,22 @@ export class Tools {
 
   #cursor(e: PointerEvent): void {
     const { app } = this;
-    if (this.#drag && app.tool !== "brush" && app.tool !== "eraser") return;
-    if (!app.doc || (app.tool !== "brush" && app.tool !== "eraser")) return this.overlay.replaceChildren();
-    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    c.setAttribute("cx", String(e.offsetX));
-    c.setAttribute("cy", String(e.offsetY));
-    c.setAttribute("r", String(Math.max(1, (app.options.size / 2) * (app.view.scale / app.dpr))));
-    this.overlay.replaceChildren(c);
+    if (this.#drag && !STROKES[app.tool]) return;
+    if (!app.doc || !STROKES[app.tool]) return this.overlay.replaceChildren();
+    const circle = (x: number, y: number, r: number) => {
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      for (const [k, v] of Object.entries({ cx: x, cy: y, r })) c.setAttribute(k, String(v));
+      return c;
+    };
+    const k = app.view.scale / app.dpr;
+    const marks = [circle(e.offsetX, e.offsetY, Math.max(1, (app.options.size / 2) * k))];
+    if (app.source && (app.tool === "clone" || app.tool === "heal")) {
+      // Shows where the pixels come from.
+      const p = this.#at(e);
+      const from = app.offset ? { x: p.x + app.offset[0], y: p.y + app.offset[1] } : app.source;
+      marks.push(circle((from.x - app.view.x) * k, (from.y - app.view.y) * k, 4));
+    }
+    this.overlay.replaceChildren(...marks);
   }
 
   #outline(points: { x: number; y: number }[], oval = false): void {
@@ -119,7 +162,15 @@ export class Tools {
     const pixel = { x: Math.floor(start.x), y: Math.floor(start.y) };
     if (tool === "hand") this.#drag = this.#pan(e);
     else if (tool === "move") this.#drag = this.#move(start);
-    else if (tool === "brush" || tool === "eraser") this.#drag = this.#stroke(e, tool === "eraser");
+    else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
+    else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
+    else if (tool === "gradient") this.#drag = this.#gradient(start);
+    else if (tool === "box" || tool === "oval" || tool === "line") this.#drag = this.#shape(start, SHAPES[tool]);
+    else if (tool === "text") {
+      // The browser gives the focus to the canvas after this event, and the text field needs it.
+      e.preventDefault();
+      void addText(app, pixel.x, pixel.y);
+    }
     else if (tool === "picker") {
       if (inside) this.#drag = this.#pick(e);
     } else if (tool === "fill") {
@@ -186,11 +237,75 @@ export class Tools {
     return { move: pick, end: () => {}, cancel: () => {} };
   }
 
-  #stroke(e: PointerEvent, erase: boolean): Drag | null {
+  #gradient(start: Point): Drag {
+    const { app } = this;
+    const { color, back, fade, gradient, opacity } = app.options;
+    let end = start;
+    return {
+      move: (e) => {
+        end = this.#at(e);
+        this.#outline([start, end]);
+      },
+      end: () => {
+        this.overlay.replaceChildren();
+        if (!app.layer) return app.notice("Choose a layer first.", "error");
+        if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < 1) return app.notice("Drag from where the gradient starts to where it ends.");
+        app.run("paint.gradient", {
+          brush: { layer: app.layer.id, target: app.target, color, opacity }, kind: gradient,
+          from: [start.x, start.y], to: [end.x, end.y], end: fade ? color : back, end_opacity: fade ? 0 : 1,
+        });
+      },
+      cancel: () => {},
+    };
+  }
+
+  #shape(start: Point, kind: Shape["kind"]): Drag {
+    const { app } = this;
+    const a = { x: Math.round(start.x), y: Math.round(start.y) };
+    let b = a;
+    return {
+      move: (e) => {
+        const p = this.#at(e);
+        let [w, h] = [Math.round(p.x) - a.x, Math.round(p.y) - a.y];
+        if (e.shiftKey) {
+          // Equal sides, or a line in steps of 45°.
+          const most = Math.max(Math.abs(w), Math.abs(h));
+          const flat = kind === "line" && Math.min(Math.abs(w), Math.abs(h)) < most * 0.414;
+          if (!flat) [w, h] = [Math.sign(w || 1) * most, Math.sign(h || 1) * most];
+          else if (Math.abs(w) > Math.abs(h)) h = 0;
+          else w = 0;
+        }
+        b = { x: a.x + w, y: a.y + h };
+        this.#outline(kind === "line" ? [a, b] : [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], kind === "ellipse");
+      },
+      end: () => {
+        this.overlay.replaceChildren();
+        const [w, h] = [b.x - a.x, b.y - a.y];
+        if (kind === "line" ? !w && !h : !w || !h) return app.notice("Drag to draw. To use numbers instead, choose “Add shape by numbers” in the Layer menu.");
+        if (kind === "line") app.run("layer.add_shape", { ...a, shape: newShape(app, kind, w, h) });
+        else app.run("layer.add_shape", { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), shape: newShape(app, kind, Math.abs(w), Math.abs(h)) });
+      },
+      cancel: () => {},
+    };
+  }
+
+  #stroke(e: PointerEvent, tool: ToolName, effect: Effect): Drag | null {
     const { app } = this;
     const o = app.options;
     if (!app.layer) {
       app.notice("Choose a layer first.", "error");
+      return null;
+    }
+    if (effect === "clone" || effect === "heal") {
+      if (!app.source) {
+        app.notice("First hold Alt and click where to copy from.");
+        return null;
+      }
+      const p = this.#at(e);
+      app.offset ??= [Math.round(app.source.x - p.x), Math.round(app.source.y - p.y)];
+    }
+    if (effect !== "paint" && app.target === "mask") {
+      app.notice("This tool works on pixels. Turn off “Paint mask” first.", "error");
       return null;
     }
     const point = (m: PointerEvent) => {
@@ -207,7 +322,7 @@ export class Tools {
     };
     try {
       app.engine.strokeBegin({
-        layer: app.layer.id, target: app.target, erase, color: o.color, size: o.size, hardness: o.hardness, opacity: o.opacity,
+        layer: app.layer.id, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: o.color, size: o.size, hardness: o.hardness, opacity: o.opacity,
         pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity,
       });
       point(e);

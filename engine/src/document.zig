@@ -5,6 +5,8 @@ const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const Mode = @import("blend.zig").Mode;
 const Adjustment = @import("adjust.zig").Adjustment;
+const Source = @import("source.zig").Source;
+const style = @import("style.zig");
 
 pub const max_side = 16384;
 pub const max_pixels = 100_000_000;
@@ -28,6 +30,8 @@ pub const Error = error{
     BadFile,
     Unsupported,
     Busy,
+    Generated,
+    NoFont,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -53,11 +57,18 @@ pub const Node = struct {
     mask: ?Plane = null,
     mask_enabled: bool = true,
     adjustment: ?Adjustment = null,
+    /// For shapes and text, what the pixels are drawn from.
+    source: ?Source = null,
+    style: ?style.Style = null,
+    /// Up to date with `style` and `pixels` after every command, and whenever a stroke is looked at.
+    drawn: ?style.Drawn = null,
 
     pub fn deinit(n: *Node, gpa: Allocator) void {
         gpa.free(n.name);
         n.pixels.deinit(gpa);
         if (n.mask) |*m| m.deinit(gpa);
+        if (n.source) |*s| s.deinit(gpa);
+        if (n.drawn) |*s| s.deinit(gpa);
     }
 
     pub fn clone(n: *const Node, gpa: Allocator) !Node {
@@ -66,7 +77,11 @@ pub const Node = struct {
         errdefer gpa.free(c.name);
         c.pixels = try n.pixels.clone(gpa);
         errdefer c.pixels.deinit(gpa);
-        if (n.mask) |*m| c.mask = try m.clone(gpa);
+        c.mask = if (n.mask) |*m| try m.clone(gpa) else null;
+        errdefer if (c.mask) |*m| m.deinit(gpa);
+        c.source = if (n.source) |s| try s.clone(gpa) else null;
+        errdefer if (c.source) |*s| s.deinit(gpa);
+        if (n.drawn) |*s| c.drawn = try s.clone(gpa);
         return c;
     }
 
@@ -163,6 +178,9 @@ pub const Document = struct {
             if (@abs(@as(i64, n.x)) > 1 << 20 or @abs(@as(i64, n.y)) > 1 << 20) return error.BadFile;
             if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
             if (n.adjustment) |a| if (!a.valid()) return error.BadFile;
+            if (n.kind != .pixel and (n.source != null or n.style != null)) return error.BadFile;
+            if (n.source) |*s| if (!s.valid()) return error.BadFile;
+            if (n.style) |s| if (!s.valid()) return error.BadFile;
             if (n.parent != 0 and (d.node(n.parent) catch return error.BadFile).kind != .group) return error.BadFile;
             if (d.depth(n.id) > max_depth) return error.BadFile;
         }

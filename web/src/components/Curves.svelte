@@ -10,7 +10,7 @@
   const at = $derived(Math.min(chosen, points.length - 1));
   const path = $derived.by(() => {
     void points; // the table changes with the points
-    return [...app.engine.lut(id)].map((y, x) => `${x ? "L" : "M"}${x} ${255 - y}`).join("");
+    return [...app.engine.lut(id).subarray(0, 256)].map((y, x) => `${x ? "L" : "M"}${x} ${255 - y}`).join("");
   });
 
   const set = (next: Point[], key = "") => app.run("layer.set_adjustment", { id, settings: { curves: { points: next } } }, key);

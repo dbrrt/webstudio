@@ -6,6 +6,7 @@ const tile = @import("tile.zig");
 const doc = @import("document.zig");
 const Document = doc.Document;
 const paint = @import("paint.zig");
+const style = @import("style.zig");
 
 pub const max_entries = 101;
 /// Undo history gives up its oldest entries above this much pixel data.
@@ -37,7 +38,12 @@ pub const Session = struct {
     docs: std.ArrayList(Open) = .empty,
     active: usize = 0,
     next_id: u32 = 1,
-    stroke: ?struct { stroke: paint.Stroke, doc: Document } = null,
+    stroke: ?struct {
+        stroke: paint.Stroke,
+        doc: Document,
+        /// Whether the layer's effects have to be drawn again before anyone looks.
+        stale: bool = false,
+    } = null,
 
     pub fn deinit(s: *Session) void {
         s.cancelStroke();
@@ -52,7 +58,12 @@ pub const Session = struct {
 
     /// What should be on screen, including a stroke in progress.
     pub fn visible(s: *Session) doc.Error!*Document {
-        if (s.stroke) |*k| return &k.doc;
+        if (s.stroke) |*k| {
+            // Many points can arrive between two frames, so effects follow only when they are seen.
+            if (k.stale) try style.update(s.gpa, try k.doc.node(k.stroke.brush.layer));
+            k.stale = false;
+            return &k.doc;
+        }
         return (try s.open()).current();
     }
 
@@ -146,12 +157,21 @@ pub const Session = struct {
 
     pub fn strokePoint(s: *Session, x: f32, y: f32, pressure: f32) !void {
         const k = &(s.stroke orelse return error.InvalidParams);
+        k.stale = true;
         try k.stroke.point(s.gpa, &k.doc, x, y, pressure);
     }
 
     pub fn endStroke(s: *Session) !void {
         const k = &(s.stroke orelse return error.InvalidParams);
-        const label = if (k.stroke.brush.erase) "Erase" else "Paint";
+        const label = k.stroke.label();
+        k.stroke.finish(s.gpa, &k.doc) catch |e| {
+            s.cancelStroke();
+            return e;
+        };
+        style.refresh(s.gpa, &k.doc) catch |e| {
+            s.cancelStroke();
+            return e;
+        };
         k.stroke.deinit(s.gpa);
         const d = k.doc;
         s.stroke = null;

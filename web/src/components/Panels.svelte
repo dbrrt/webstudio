@@ -7,7 +7,10 @@
   import Adjustment from "./Adjustment.svelte";
   import Layers from "./Layers.svelte";
   import Panel from "./Panel.svelte";
+  import ShapeSettings from "./ShapeSettings.svelte";
   import Slider from "./Slider.svelte";
+  import StyleSettings from "./StyleSettings.svelte";
+  import TextSettings from "./TextSettings.svelte";
   let { app, doc, action }: { app: App; doc: Doc; action: (id: string) => Action } = $props();
   const layer = $derived(app.layer);
 </script>
@@ -22,7 +25,7 @@
   </Panel>
   <Panel {app} name="properties">
     <div class="properties">
-      {#if layer?.mask || layer?.adjustment}
+      {#if layer?.mask || layer?.adjustment || layer?.kind === "pixel"}
         {#key layer.id}
           {#if layer.mask}
             <div class="row">
@@ -31,6 +34,9 @@
               <ActionButton {app} action={action("mask-delete")} text="Delete" />
             </div>
           {/if}
+          {#if layer.text}<TextSettings {app} id={layer.id} text={layer.text} />{/if}
+          {#if layer.shape}<ShapeSettings {app} id={layer.id} shape={layer.shape} />{/if}
+          {#if layer.kind === "pixel"}<StyleSettings {app} {layer} />{/if}
           {#if layer.adjustment}<Adjustment {app} id={layer.id} settings={layer.adjustment} />{/if}
         {/key}
       {:else}

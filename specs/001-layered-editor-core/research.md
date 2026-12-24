@@ -20,6 +20,8 @@
 ## GPU tolerance
 - **Decision**: At 100% zoom, every blend mode and adjustment may differ from the engine by at most 1
   step of 255 over opaque pixels, and by at most 2 where layers are semi-transparent.
+  Tables with jumps (threshold, posterize) turn a rounding difference into a visible one, so for these
+  under 1% of the pixels may differ by more than 2 steps.
 - **Rationale**: From 100% zoom up, textures hold the exact stored color. Zoomed-out views need
   premultiplied color to filter correctly, which loses precision where alpha is low; color dodge and
   burn were seen to drift by up to 10 steps there. Exports come from the engine and are not affected.
@@ -43,3 +45,11 @@
 - **Rationale**: It needs no dependency and uses the installed Chrome.
 - **Alternatives considered**: Playwright and Puppeteer. Firefox and Safari will need one of these
   or manual checks later.
+
+## Export and save without blocking
+- **Decision**: The engine cuts these jobs into steps on a snapshot, and the shell runs steps for 6 ms at
+  a time between frames.
+- **Rationale**: Snapshots share their tiles, so they are free. There is one copy of the document and no
+  second engine to keep in step.
+- **Alternatives considered**: A worker with its own engine (sends the whole document first, twice the
+  memory); shared memory (needs special headers, which static hosts often cannot set).

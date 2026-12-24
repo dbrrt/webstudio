@@ -5,9 +5,13 @@ const flate = std.compress.flate;
 const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const doc = @import("document.zig");
+const source = @import("source.zig");
+const style = @import("style.zig");
+const transform = @import("transform.zig");
 const Document = doc.Document;
 const Mode = @import("blend.zig").Mode;
-const Settings = @import("commands.zig").Settings;
+const commands = @import("commands.zig");
+const Settings = commands.Settings;
 const deflate = @import("png.zig").deflate;
 
 const magic = "WSTUDIO1";
@@ -30,6 +34,11 @@ const NodeInfo = struct {
     mask: ?PlaneInfo,
     mask_enabled: bool,
     adjustment: ?Settings,
+    // Added later, so older files do not have them.
+    matrix: ?transform.Matrix = null,
+    shape: ?source.Shape = null,
+    text: ?source.Text = null,
+    style: ?style.Style = null,
 };
 const Manifest = struct {
     width: i32,
@@ -62,57 +71,84 @@ fn describe(arena: Allocator, p: *const Plane, tiles: *Tiles) !PlaneInfo {
 /// `manifest` leaves the tiles out, for callers that store them separately.
 pub const Encoding = enum(u32) { compressed, raw, manifest };
 
-pub fn save(gpa: Allocator, d: *const Document, encoding: Encoding) ![]u8 {
-    const raw = encoding == .raw;
-    var arena_state = std.heap.ArenaAllocator.init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    var tiles: Tiles = .empty;
-    const infos = try arena.alloc(NodeInfo, d.nodes.items.len);
-    for (infos, d.nodes.items) |*o, *n| o.* = .{
-        .id = n.id,
-        .parent = n.parent,
-        .kind = n.kind,
-        .name = n.name,
-        .visible = n.visible,
-        .locked = n.locked,
-        .opacity = n.opacity,
-        .mode = n.mode,
-        .x = n.x,
-        .y = n.y,
-        .pixels = try describe(arena, &n.pixels, &tiles),
-        .mask = if (n.mask) |*m| try describe(arena, m, &tiles) else null,
-        .mask_enabled = n.mask_enabled,
-        .adjustment = if (n.adjustment) |*a| .from(a) else null,
-    };
-    const json = try std.json.Stringify.valueAlloc(arena, Manifest{
-        .width = d.w,
-        .height = d.h,
-        .active = d.active,
-        .next_id = d.next_id,
-        .selection = if (d.selection) |*s| try describe(arena, s, &tiles) else null,
-        .nodes = infos,
-    }, .{});
+/// Writes a file one tile at a time. `d` must stay unchanged until the end.
+pub const Writer = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    out: std.ArrayList(u8) = .empty,
+    tiles: Tiles = .empty,
+    at: usize = 0,
+    raw: bool,
 
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    try out.appendSlice(gpa, magic);
-    try put(gpa, &out, @intCast(json.len));
-    try put(gpa, &out, std.hash.Crc32.hash(json));
-    try out.appendSlice(gpa, json);
-    if (encoding == .manifest) return out.toOwnedSlice(gpa);
-    try put(gpa, &out, @intCast(tiles.count()));
-    for (tiles.values()) |t| {
-        const packed_ = if (raw) t.data else try deflate(gpa, t.data);
-        defer if (!raw) gpa.free(packed_);
-        try put(gpa, &out, t.gen);
-        try out.append(gpa, @intCast(t.data.len / (tile.size * tile.size)));
-        try out.append(gpa, if (raw) 0 else 1);
-        try put(gpa, &out, @intCast(packed_.len));
-        try put(gpa, &out, std.hash.Crc32.hash(packed_));
-        try out.appendSlice(gpa, packed_);
+    pub fn init(gpa: Allocator, d: *const Document, encoding: Encoding) !Writer {
+        var w: Writer = .{ .gpa = gpa, .arena = .init(gpa), .raw = encoding == .raw };
+        errdefer w.deinit();
+        const arena = w.arena.allocator();
+        const infos = try arena.alloc(NodeInfo, d.nodes.items.len);
+        for (infos, d.nodes.items) |*o, *n| o.* = .{
+            .id = n.id,
+            .parent = n.parent,
+            .kind = n.kind,
+            .name = n.name,
+            .visible = n.visible,
+            .locked = n.locked,
+            .opacity = n.opacity,
+            .mode = n.mode,
+            .x = n.x,
+            .y = n.y,
+            .pixels = try describe(arena, &n.pixels, &w.tiles),
+            .mask = if (n.mask) |*m| try describe(arena, m, &w.tiles) else null,
+            .mask_enabled = n.mask_enabled,
+            .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
+            .matrix = if (n.source) |s| s.matrix else null,
+            .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
+            .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
+            .style = n.style,
+        };
+        const json = try std.json.Stringify.valueAlloc(arena, Manifest{
+            .width = d.w,
+            .height = d.h,
+            .active = d.active,
+            .next_id = d.next_id,
+            .selection = if (d.selection) |*s| try describe(arena, s, &w.tiles) else null,
+            .nodes = infos,
+        }, .{});
+        try w.out.appendSlice(gpa, magic);
+        try put(gpa, &w.out, @intCast(json.len));
+        try put(gpa, &w.out, std.hash.Crc32.hash(json));
+        try w.out.appendSlice(gpa, json);
+        if (encoding == .manifest) w.at = w.tiles.count() else try put(gpa, &w.out, @intCast(w.tiles.count()));
+        return w;
     }
-    return out.toOwnedSlice(gpa);
+
+    pub fn deinit(w: *Writer) void {
+        w.out.deinit(w.gpa);
+        w.arena.deinit();
+    }
+
+    /// Returns whether there is more to write.
+    pub fn step(w: *Writer) !bool {
+        if (w.at >= w.tiles.count()) return false;
+        const gpa = w.gpa;
+        const t = w.tiles.values()[w.at];
+        const packed_ = if (w.raw) t.data else try deflate(gpa, t.data);
+        defer if (!w.raw) gpa.free(packed_);
+        try put(gpa, &w.out, t.gen);
+        try w.out.append(gpa, @intCast(t.data.len / (tile.size * tile.size)));
+        try w.out.append(gpa, if (w.raw) 0 else 1);
+        try put(gpa, &w.out, @intCast(packed_.len));
+        try put(gpa, &w.out, std.hash.Crc32.hash(packed_));
+        try w.out.appendSlice(gpa, packed_);
+        w.at += 1;
+        return w.at < w.tiles.count();
+    }
+};
+
+pub fn save(gpa: Allocator, d: *const Document, encoding: Encoding) ![]u8 {
+    var w: Writer = try .init(gpa, d, encoding);
+    defer w.deinit();
+    while (try w.step()) {}
+    return w.out.toOwnedSlice(gpa);
 }
 
 const Reader = struct {
@@ -215,9 +251,15 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         o.mask_enabled = n.mask_enabled;
         o.pixels = try restore(gpa, n.pixels, 4, &tiles);
         if (n.mask) |i| o.mask = try restore(gpa, i, 1, &tiles);
-        if (n.adjustment) |a| o.adjustment = a.parse() catch return error.BadFile;
+        if (n.adjustment) |a| o.adjustment = commands.parseSettings(a) catch return error.BadFile;
+        o.style = n.style;
+        if (n.shape != null and n.text != null) return error.BadFile;
+        const matrix = n.matrix orelse transform.Matrix{};
+        if (n.shape) |s| o.source = .{ .matrix = matrix, .what = .{ .shape = s } };
+        if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
     try d.validate();
+    try style.refresh(gpa, &d);
     return d;
 }

@@ -1,6 +1,6 @@
 /** Bundles the shell into dist/ and generates a service worker that caches this exact build. */
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { svelte } from "./svelte-plugin.ts";
 
 const root = join(import.meta.dir, "..");
@@ -15,7 +15,9 @@ if (!built.success) throw new AggregateError(built.logs);
 
 await cp(join(root, "node_modules/svelte/LICENSE.md"), join(dist, "licenses.txt"));
 
-const files = (await readdir(dist)).sort();
+await cp(join(root, "web/fonts-license.txt"), join(dist, "fonts/license.txt"));
+
+const files = (await readdir(dist, { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => relative(dist, join(f.parentPath, f.name)).replaceAll("\\", "/")).sort();
 const hash = new Bun.CryptoHasher("sha256");
 let size = 0;
 for (const f of files) {

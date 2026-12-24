@@ -9,7 +9,10 @@ const composite = @import("composite.zig");
 const doc = @import("document.zig");
 const format = @import("format.zig");
 const probe = @import("probe.zig");
+const font = @import("font.zig");
+const jobs = @import("jobs.zig");
 const psd = @import("psd.zig");
+const source = @import("source.zig");
 const transform = @import("transform.zig");
 const Session = @import("session.zig").Session;
 
@@ -232,14 +235,12 @@ test "selections limit painting and become reversible masks" {
 
 test "adjustments" {
     const identity = (adj.Adjustment{ .levels = .{} }).table();
-    for (identity, 0..) |v, i| try t.expectEqual(i, v);
+    for (identity[0], 0..) |v, i| try t.expectEqual(i, v);
     const l = (adj.Adjustment{ .levels = .{ .in_black = 50, .in_white = 200 } }).table();
-    try t.expectEqual(0, l[50]);
-    try t.expectEqual(128, l[125]);
-    try t.expectEqual(255, l[200]);
+    try t.expectEqual([3]u8{ 0, 128, 255 }, .{ l[0][50], l[1][125], l[2][200] });
     var c: adj.Curves = .{ .len = 3 };
     c.points[0..3].* = .{ .{ .x = 0, .y = 0 }, .{ .x = 128, .y = 200 }, .{ .x = 255, .y = 255 } };
-    const k = (adj.Adjustment{ .curves = c }).table();
+    const k = (adj.Adjustment{ .curves = c }).table()[0];
     try t.expectEqual(200, k[128]);
     for (1..256) |i| try t.expect(k[i] >= k[i - 1]);
     const h: adj.Adjustment = .{ .hue_saturation = .{ .hue = 120 } };
@@ -281,6 +282,17 @@ test "crop keeps the pixels outside" {
     try run(&s, "document.crop", .{ .x = 5, .y = 5, .width = 4, .height = 4 });
     try run(&s, "document.crop", .{ .x = -5, .y = -5, .width = 20, .height = 20 });
     try t.expectEqual([4]u8{ 1, 2, 3, 255 }, try pixel(&s, 19, 0));
+}
+
+test "crop to the selection" {
+    var s = try new(20, 20, .{ 1, 2, 3 });
+    defer s.deinit();
+    try t.expectError(error.NoSelection, run(&s, "document.crop_to_selection", .{}));
+    try run(&s, "select.rectangle", .{ .x = 5, .y = 6, .width = 7, .height = 8 });
+    try run(&s, "document.crop_to_selection", .{});
+    try t.expectEqual([2]i32{ 7, 8 }, .{ cur(&s).w, cur(&s).h });
+    try t.expectEqual(-5, cur(&s).nodes.items[0].x);
+    try t.expectEqual(null, cur(&s).selection);
 }
 
 fn rich() !Session {
@@ -493,4 +505,464 @@ test "file headers" {
     const j = try probe.probe("\xff\xd8\xff\xc0\x00\x11\x08\x01\x02\x03\x04\x03\xff\xd9");
     try t.expectEqual(0x304, j.width);
     try t.expectEqual(0x102, j.height);
+}
+
+fn finishJob(j: *jobs.Job, steps: ?*usize) ![]u8 {
+    var last: f64 = 0;
+    while (true) {
+        if (steps) |n| n.* += 1;
+        if (try j.step()) |out| return out;
+        const p = j.progress();
+        try t.expect(p >= last and p <= 1);
+        last = p;
+    }
+}
+
+test "jobs work on a snapshot in short steps" {
+    var s = try rich();
+    defer s.deinit();
+    const before = try image(&s);
+    defer gpa.free(before);
+    const j = try jobs.Job.create(gpa, cur(&s), .rgba, 1, null);
+    defer j.destroy();
+    _ = try j.step();
+    try run(&s, "layer.delete", .{ .id = 1 });
+    var steps: usize = 0;
+    const out = try finishJob(j, &steps);
+    defer gpa.free(out);
+    try t.expectEqualSlices(u8, before, out);
+    try t.expect(steps > 5);
+
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    const k = try jobs.Job.create(gpa, cur(&s), .save, 1, null);
+    defer k.destroy();
+    const saved = try finishJob(k, null);
+    defer gpa.free(saved);
+    try t.expectEqualSlices(u8, file, saved);
+}
+
+test "flattening for export fills transparency, and scaling keeps the size" {
+    var s = try new(20, 10, null);
+    defer s.deinit();
+    const j = try jobs.Job.create(gpa, cur(&s), .rgba, 0.5, .{ 255, 0, 10 });
+    defer j.destroy();
+    const out = try finishJob(j, null);
+    defer gpa.free(out);
+    try t.expectEqual(10 * 5 * 4, out.len);
+    try t.expectEqual([4]u8{ 255, 0, 10, 255 }, out[0..4].*);
+    try t.expectError(error.InvalidParams, jobs.Job.create(gpa, cur(&s), .png, 0, null));
+}
+
+fn tones(a: adj.Adjustment) adj.Table {
+    std.debug.assert(a.valid());
+    return a.table();
+}
+
+test "adjustments that map tones" {
+    const i = tones(.{ .invert = .{} });
+    try t.expectEqual([2]u8{ 255, 55 }, .{ i[0][0], i[2][200] });
+    const p = tones(.{ .posterize = .{ .levels = 4 } });
+    try t.expectEqual([4]u8{ 0, 85, 170, 255 }, .{ p[0][63], p[0][64], p[0][191], p[0][192] });
+    // One stop doubles the light: 0.5 of full light is 188 in sRGB.
+    const e = tones(.{ .exposure = .{ .stops = -1 } });
+    try t.expectEqual(188, e[1][255]);
+    for (tones(.{ .exposure = .{} })[0], 0..) |v, x| try t.expectEqual(x, v);
+    const b = tones(.{ .color_balance = .{ .mid_red = 100, .high_blue = -100 } });
+    try t.expect(b[0][128] > 145 and b[0][0] == 0 and b[0][255] == 255);
+    try t.expectEqual(128, b[1][128]);
+    try t.expectEqual(204, b[2][255]);
+    for (0..3) |c| for (1..256) |x| try t.expect(b[c][x] >= b[c][x - 1]);
+}
+
+test "adjustments that mix channels" {
+    const Case = struct { adj.Adjustment, bl.Rgb, bl.Rgb };
+    for ([_]Case{
+        .{ .{ .threshold = .{ .level = 128 } }, .{ 0.6, 0.6, 0.6 }, .{ 1, 1, 1 } },
+        .{ .{ .threshold = .{ .level = 128 } }, .{ 1, 0, 1 }, .{ 0, 0, 0 } },
+        .{ .{ .black_white = .{ .red = 100, .green = 0, .blue = 0 } }, .{ 0.8, 0.1, 0.4 }, .{ 0.8, 0.8, 0.8 } },
+        .{ .{ .gradient_map = .{ .from = .{ 255, 0, 0 }, .to = .{ 0, 0, 255 } } }, .{ 1, 1, 1 }, .{ 0, 0, 1 } },
+        .{ .{ .vibrance = .{ .saturation = -100 } }, .{ 1, 0, 0 }, .{ 0.3, 0.3, 0.3 } },
+        .{ .{ .vibrance = .{ .vibrance = 100 } }, .{ 1, 0, 0 }, .{ 1, 0, 0 } },
+    }) |c| {
+        const table = tones(c[0]);
+        const out = c[0].apply(&table, c[1]);
+        for (out, c[2]) |a, b| try t.expectApproxEqAbs(b, a, 0.003);
+    }
+    try t.expect(!(adj.Adjustment{ .posterize = .{ .levels = 1 } }).valid());
+    try t.expect(!(adj.Adjustment{ .exposure = .{ .gamma = std.math.nan(f32) } }).valid());
+}
+
+/// A 41 × 41 document with one white pixel in the middle of a transparent layer.
+fn dot() !Session {
+    var s = try new(41, 41, null);
+    errdefer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 20, .y = 20, .width = 1, .height = 1 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 255, 255 } });
+    try run(&s, "select.none", .{});
+    return s;
+}
+
+test "Gaussian blur spreads evenly and keeps the total" {
+    var s = try dot();
+    defer s.deinit();
+    try run(&s, "filter.gaussian_blur", .{ .layer = 1, .settings = .{ .radius = 1.5 } });
+    var sum: f64 = 0;
+    var spread: f64 = 0;
+    const p = &cur(&s).nodes.items[0].pixels;
+    var y: i32 = 0;
+    while (y < 41) : (y += 1) {
+        var x: i32 = 0;
+        while (x < 41) : (x += 1) {
+            const c = p.rgba(x, y);
+            if (c[3] > 0) try t.expect(c[0] >= 250); // color does not darken towards the edge
+            sum += @floatFromInt(c[3]);
+            spread += @as(f64, @floatFromInt(c[3])) * @as(f64, @floatFromInt((x - 20) * (x - 20)));
+        }
+    }
+    try t.expectApproxEqAbs(255, sum, 14);
+    try t.expectApproxEqAbs(1.5, @sqrt(spread / sum), 0.15);
+    try t.expectEqual(p.rgba(18, 20), p.rgba(20, 22));
+}
+
+test "blurring a layer that fills the canvas does not fade its edges" {
+    var s = try new(30, 30, .{ 10, 200, 90 });
+    defer s.deinit();
+    inline for (.{ .{ "filter.gaussian_blur", .{ .radius = 8 } }, .{ "filter.motion_blur", .{ .distance = 12, .angle = 30 } }, .{ "filter.median", .{ .radius = 3 } }, .{ "filter.sharpen", .{ .amount = 200 } }, .{ "filter.pixelate", .{ .size = 7 } } }) |f| {
+        try run(&s, f[0], .{ .layer = 1, .settings = f[1] });
+        for ([_][2]i32{ .{ 0, 0 }, .{ 29, 29 }, .{ 15, 0 } }) |q| try t.expectEqual([4]u8{ 10, 200, 90, 255 }, try pixel(&s, q[0], q[1]));
+    }
+}
+
+test "filters stay inside the selection and reach masks" {
+    var s = try new(40, 40, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 20, .height = 40 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 0, 0, 0 } });
+    try run(&s, "mask.add", .{ .id = 1 });
+    try run(&s, "filter.gaussian_blur", .{ .layer = 1, .settings = .{ .radius = 4 } });
+    try t.expect(cur(&s).nodes.items[0].pixels.rgba(19, 20)[0] > 60);
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, cur(&s).nodes.items[0].pixels.rgba(20, 20));
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.gaussian_blur", .{ .layer = 1, .target = "mask", .settings = .{ .radius = 4 } });
+    const edge = cur(&s).nodes.items[0].mask.?.byte(20, 20);
+    try t.expect(edge > 80 and edge < 170);
+}
+
+test "other filters" {
+    var s = try new(32, 32, .{ 100, 100, 100 });
+    defer s.deinit();
+    // Noise differs between pixels, repeats exactly, and is even.
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 20, .seed = 5 } });
+    const a = try image(&s);
+    defer gpa.free(a);
+    try s.undo();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 20, .seed = 5 } });
+    const b = try image(&s);
+    defer gpa.free(b);
+    try t.expectEqualSlices(u8, a, b);
+    var sum: u32 = 0;
+    for (0..32 * 32) |i| sum += a[i * 4];
+    try t.expectApproxEqAbs(100, @as(f32, @floatFromInt(sum)) / 1024, 3);
+    try t.expect(!std.mem.eql(u8, a[0..4], a[4..8]) or !std.mem.eql(u8, a[4..8], a[8..12]));
+    try t.expectEqual(a[0], a[1]); // gray by default
+    // A median removes a single odd pixel.
+    try s.undo();
+    try run(&s, "select.rectangle", .{ .x = 9, .y = 9, .width = 1, .height = 1 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 0, 0 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.median", .{ .layer = 1, .settings = .{ .radius = 1 } });
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 9, 9));
+    try s.undo();
+    try run(&s, "filter.pixelate", .{ .layer = 1, .settings = .{ .size = 5 } });
+    try t.expectEqual([4]u8{ 106, 96, 96, 255 }, try pixel(&s, 5, 5));
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 4, 5));
+    try s.undo();
+    try run(&s, "filter.find_edges", .{ .layer = 1 });
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 20, 20));
+    try t.expect((try pixel(&s, 8, 9))[0] < 200);
+    try s.undo();
+    try run(&s, "filter.emboss", .{ .layer = 1 });
+    try t.expectEqual([4]u8{ 128, 128, 128, 255 }, try pixel(&s, 20, 20));
+    try t.expectError(error.InvalidParams, run(&s, "filter.gaussian_blur", .{ .layer = 1, .settings = .{ .radius = -1 } }));
+    try run(&s, "layer.set", .{ .id = 1, .locked = true });
+    try t.expectError(error.LayerLocked, run(&s, "filter.emboss", .{ .layer = 1 }));
+}
+
+test "stored colors are written as numbers" {
+    var s = try new(4, 4, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .gradient_map = .{ .from = .{ 65, 66, 67 }, .to = .{ 0, 0, 0 } } } });
+    const text = try std.json.Stringify.valueAlloc(gpa, commands.settingsOf(&cur(&s).nodes.items[1].adjustment.?), .{});
+    defer gpa.free(text);
+    try t.expectEqualStrings("{\"gradient_map\":{\"from\":[65,66,67],\"to\":[0,0,0]}}", text);
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_adjustment", .{ .settings = .{ .gradient_map = .{ .from = .{ 256, 0, 0 } } } }));
+}
+
+test "a plain fill gives the same result as a fill through a full selection" {
+    inline for (.{ .{ .layer = 1, .color = .{ 9, 80, 200 } }, .{ .layer = 1, .erase = true }, .{ .layer = 1, .target = "mask", .color = .{ 9, 80, 200 } } }) |brush| {
+        var s = try new(300, 270, .{ 50, 60, 70 });
+        defer s.deinit();
+        try run(&s, "mask.add", .{ .id = 1 });
+        try run(&s, "layer.move", .{ .id = 1, .dx = 13, .dy = -300 });
+        try run(&s, "paint.fill", brush);
+        const a = try cur(&s).clone(gpa);
+        var plain = a;
+        defer plain.deinit(gpa);
+        try s.undo();
+        try run(&s, "select.all", .{});
+        try run(&s, "paint.fill", brush);
+        const n = &cur(&s).nodes.items[0];
+        const m = &plain.nodes.items[0];
+        const area: tile.Rect = .{ .x = -50, .y = -50, .w = 400, .h = 700 };
+        try t.expect(n.pixels.eql(&m.pixels, area));
+        try t.expect(n.mask.?.eql(&m.mask.?, area));
+    }
+}
+
+test "gradients" {
+    var s = try new(101, 11, null);
+    defer s.deinit();
+    const brush = .{ .layer = 1, .color = .{ 0, 0, 0 } };
+    try run(&s, "paint.gradient", .{ .brush = brush, .from = .{ 0, 5 }, .to = .{ 101, 5 }, .end = .{ 200, 100, 0 } });
+    try t.expectEqual([4]u8{ 100, 50, 0, 255 }, try pixel(&s, 50, 2));
+    try t.expect((try pixel(&s, 0, 0))[0] <= 1 and (try pixel(&s, 100, 0))[0] >= 199);
+    try s.undo();
+    try run(&s, "select.rectangle", .{ .x = 40, .y = 0, .width = 61, .height = 11 });
+    try run(&s, "paint.gradient", .{ .brush = brush, .kind = "radial", .from = .{ 50.5, 5.5 }, .to = .{ 60.5, 5.5 }, .end = .{ 0, 0, 0 }, .end_opacity = 0 });
+    try t.expectEqual([4]u8{ 0, 0, 0, 255 }, try pixel(&s, 50, 5));
+    try t.expectEqual(128, (try pixel(&s, 55, 5))[3]);
+    try t.expectEqual(0, (try pixel(&s, 80, 5))[3]);
+    try t.expectEqual(0, (try pixel(&s, 39, 5))[3]);
+    try t.expectError(error.InvalidParams, run(&s, "paint.gradient", .{ .brush = brush, .from = .{ 5, 5 }, .to = .{ 5, 5 }, .end = .{ 0, 0, 0 } }));
+}
+
+test "shape layers stay editable and sharp" {
+    var s = try new(100, 100, null);
+    defer s.deinit();
+    const red = .{ 255, 0, 0 };
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 20, .shape = .{ .kind = "rectangle", .width = 30, .height = 40, .fill = red, .stroke = .{ 0, 0, 255 }, .stroke_width = 3 } });
+    try t.expectEqual([4]u8{ 0, 0, 255, 255 }, try pixel(&s, 10, 20));
+    try t.expectEqual([4]u8{ 0, 0, 255, 255 }, try pixel(&s, 39, 59));
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&s, 13, 23));
+    try t.expectEqual(0, (try pixel(&s, 40, 30))[3]);
+    // Enlarging draws the shape again, so that its edges stay exact.
+    try run(&s, "layer.transform", .{ .id = 2, .scale_x = 2, .scale_y = 0.5 });
+    try t.expectEqual(0, (try pixel(&s, 40, 29))[3]);
+    try t.expectEqual(255, (try pixel(&s, 40, 30))[3]);
+    try t.expectError(error.Generated, run(&s, "paint.fill", .{ .layer = 2 }));
+    try run(&s, "layer.set_shape", .{ .id = 2, .shape = .{ .kind = "ellipse", .width = 40, .height = 40, .fill = red } });
+    try t.expectEqual(0, (try pixel(&s, 0, 31))[3]);
+    // An ellipse of 80 × 20 pixels after the transform, moved fully onto the canvas.
+    try run(&s, "layer.move", .{ .id = 2, .dx = 10, .dy = 0 });
+    var sum: f64 = 0;
+    const all = try image(&s);
+    defer gpa.free(all);
+    for (0..100 * 100) |i| sum += @floatFromInt(all[i * 4 + 3]);
+    try t.expectApproxEqRel(std.math.pi * 40 * 10, sum / 255, 0.01);
+    try run(&s, "layer.rasterize", .{ .id = 2 });
+    try t.expectEqual(null, cur(&s).nodes.items[1].source);
+    try run(&s, "paint.fill", .{ .layer = 2 });
+    try run(&s, "layer.add_shape", .{ .x = 0, .y = 50, .shape = .{ .kind = "line", .width = 100, .height = 0, .stroke = red, .stroke_width = 4 } });
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&s, 50, 51));
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_shape", .{ .shape = .{ .kind = "rectangle", .width = 0, .height = 5, .fill = red } }));
+}
+
+const sans = @embedFile("test_font");
+
+test "text layers" {
+    defer font.clear(gpa);
+    var s = try new(300, 120, null);
+    defer s.deinit();
+    const params = .{ .x = 10, .y = 10, .text = .{ .text = "Hi", .font = "Liberation Sans", .size = 64, .color = .{ 0, 0, 0 } } };
+    try t.expectError(error.NoFont, run(&s, "layer.add_text", params));
+    try t.expectEqualStrings("Liberation Sans", try font.add(gpa, sans));
+    try run(&s, "layer.add_text", params);
+    // The dot of the i ends at 1484 of 2048 units, and the baseline lies 1854 units below the top.
+    const one = transform.extent(cur(&s), 2).?;
+    try t.expectApproxEqAbs(10 + 64.0 * (1854.0 - 1484.0) / 2048.0, @as(f64, @floatFromInt(one.y)), 1.5);
+    try t.expectApproxEqAbs(64.0 * 1484.0 / 2048.0, @as(f64, @floatFromInt(one.h)), 2.5);
+    try run(&s, "layer.set_text", .{ .id = 2, .text = .{ .text = "Hi\nHi", .font = "Liberation Sans", .size = 32, .alignment = "center", .color = .{ 9, 9, 9 } } });
+    const two = transform.extent(cur(&s), 2).?;
+    try t.expect(two.h > one.h and two.x < 10);
+    try t.expectApproxEqAbs(10, @as(f64, @floatFromInt(two.x)) + @as(f64, @floatFromInt(two.w)) / 2, 2);
+    // The file keeps the text and its pixels, also where the font is missing.
+    const before = try image(&s);
+    defer gpa.free(before);
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    font.clear(gpa);
+    try s.addDocument(try format.load(gpa, file), "copy");
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+    try t.expectEqualStrings("Hi\nHi", cur(&s).nodes.items[1].source.?.what.text.text);
+    try t.expectError(error.NoFont, run(&s, "layer.transform", .{ .id = 2, .rotate = 10 }));
+    try run(&s, "layer.move", .{ .id = 2, .dx = 5, .dy = 5 });
+}
+
+test "damaged fonts are refused without crashing" {
+    defer font.clear(gpa);
+    const copy = try gpa.dupe(u8, sans);
+    defer gpa.free(copy);
+    try t.expectError(error.BadFile, font.add(gpa, sans[0..1000]));
+    try t.expectError(error.Unsupported, font.add(gpa, "OTTO" ++ "\x00" ** 100));
+    var rng = std.Random.DefaultPrng.init(11);
+    for (0..60) |_| {
+        // Hits the directory and small tables often, and the outlines sometimes.
+        var undo: [40]struct { usize, u8 } = undefined;
+        for (&undo) |*u| {
+            const at = rng.random().uintLessThan(usize, if (rng.random().boolean()) 2000 else copy.len);
+            u.* = .{ at, copy[at] };
+            copy[at] = rng.random().int(u8);
+        }
+        defer {
+            var i = undo.len;
+            while (i > 0) {
+                i -= 1;
+                copy[undo[i][0]] = undo[i][1];
+            }
+        }
+        font.clear(gpa);
+        const name = font.add(gpa, copy) catch continue;
+        const text: source.Text = .{ .text = "Åffi ½ q", .font = name, .size = 40 };
+        var p = source.render(gpa, .{ .what = .{ .text = text } }) catch continue;
+        p.deinit(gpa);
+    }
+}
+
+test "retouching" {
+    var s = try new(120, 60, .{ 100, 100, 100 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 60, .height = 60 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 160, 160, 160 } });
+    try run(&s, "select.rectangle", .{ .x = 85, .y = 25, .width = 6, .height = 6 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 0, 0 } });
+    try run(&s, "select.none", .{});
+    const stroke = struct {
+        fn f(q: *Session, comptime effect: []const u8, offset: [2]i32, at: [2]f32, opacity: f32) !void {
+            try run(q, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = effect, .offset = offset, .size = 20, .hardness = 1, .opacity = opacity }, .points = .{.{ at[0], at[1], 1 }} });
+        }
+    }.f;
+    // A copy takes the colors as they are; healing fits them to the surroundings.
+    try stroke(&s, "clone", .{ -60, 0 }, .{ 88, 28 }, 1);
+    try t.expectEqual([4]u8{ 160, 160, 160, 255 }, try pixel(&s, 88, 28));
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 100, 28));
+    try s.undo();
+    try stroke(&s, "heal", .{ -60, 0 }, .{ 88, 28 }, 1);
+    const healed = try pixel(&s, 88, 28);
+    for (healed[0..3]) |v| try t.expectApproxEqAbs(100, @as(f32, @floatFromInt(v)), 2);
+    try s.undo();
+    try stroke(&s, "dodge", .{ 0, 0 }, .{ 110, 50 }, 0.5);
+    try t.expect((try pixel(&s, 110, 50))[0] > 110);
+    try stroke(&s, "burn", .{ 0, 0 }, .{ 20, 50 }, 0.5);
+    try t.expect((try pixel(&s, 20, 50))[0] < 150);
+    try stroke(&s, "blur", .{ 0, 0 }, .{ 60, 30 }, 1);
+    const edge = (try pixel(&s, 60, 30))[0];
+    try t.expect(edge > 105 and edge < 155);
+    try s.undo();
+    try stroke(&s, "sharpen", .{ 0, 0 }, .{ 60, 30 }, 1);
+    try t.expect((try pixel(&s, 60, 30))[0] < 95 and (try pixel(&s, 59, 30))[0] > 165);
+    try t.expectError(error.InvalidParams, run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .target = "mask", .effect = "blur" }, .points = .{.{ 1, 1, 1 }} }));
+}
+
+test "layer styles follow the pixels" {
+    var s = try new(600, 100, null);
+    defer s.deinit();
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{
+        .shadow = .{ .color = .{ 0, 0, 0 }, .opacity = 0.5, .angle = 180, .distance = 20, .size = 0 },
+        .stroke = .{ .color = .{ 0, 255, 0 }, .width = 3 },
+        .overlay = .{ .color = .{ 0, 0, 255 }, .opacity = 1 },
+    } });
+    try run(&s, "select.rectangle", .{ .x = 200, .y = 40, .width = 50, .height = 20 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 0, 0 } });
+    try run(&s, "select.none", .{});
+    try t.expectEqual([4]u8{ 0, 0, 255, 255 }, try pixel(&s, 210, 50)); // overlay
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, cur(&s).nodes.items[0].pixels.rgba(210, 50)); // stored color
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 197, 50)); // outline
+    try t.expectEqual([4]u8{ 0, 0, 0, 0 }, try pixel(&s, 196, 50));
+    try t.expectEqual([4]u8{ 0, 0, 0, 128 }, try pixel(&s, 260, 50)); // shadow, in the next tile
+    try t.expectEqual([4]u8{ 0, 0, 0, 0 }, try pixel(&s, 270, 50));
+    // A stroke in progress updates the style, and ends the same as a replay.
+    const brush: @import("paint.zig").Brush = .{ .layer = 1, .size = 10 };
+    try s.beginStroke(brush);
+    for ([_]f32{ 300, 400, 500 }) |x| {
+        try s.strokePoint(x, 50, 1);
+        // Looking after every point must not change the result.
+        const seen = (try s.visible()).nodes.items[0].drawn.?.behind.rgba(@intFromFloat(x - 6), 50);
+        try t.expectEqual([4]u8{ 0, 255, 0, 255 }, seen);
+    }
+    try s.endStroke();
+    const live = try image(&s);
+    defer gpa.free(live);
+    try s.undo();
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 300, 50, 1 }, .{ 400, 50, 1 }, .{ 500, 50, 1 } } });
+    const replay = try image(&s);
+    defer gpa.free(replay);
+    try t.expectEqualSlices(u8, live, replay);
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 400, 43));
+    // It survives a file, and goes away without a trace.
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    try s.addDocument(try format.load(gpa, file), "copy");
+    const again = try image(&s);
+    defer gpa.free(again);
+    try t.expectEqualSlices(u8, live, again);
+    try run(&s, "layer.set_style", .{ .id = 1, .style = null });
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&s, 210, 50));
+    try t.expectEqual(0, (try pixel(&s, 197, 50))[3]);
+    try run(&s, "layer.group", .{ .id = 1 });
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_style", .{ .id = 2, .style = .{ .glow = .{ .size = 9 } } }));
+}
+
+test "a PSD export opens again with the same layers and look" {
+    var s = try new(300, 200, .{ 240, 240, 240 });
+    defer s.deinit();
+    try run(&s, "layer.add", .{});
+    try run(&s, "layer.set", .{ .id = 2, .name = "Blått ✓" });
+    try run(&s, "select.ellipse", .{ .x = 20, .y = 20, .width = 200, .height = 120 });
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 2, .color = .{ 200, 10, 60 } }, .from = .{ 20, 0 }, .to = .{ 220, 0 }, .end = .{ 0, 90, 200 }, .end_opacity = 0.3 });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set", .{ .id = 2, .mode = "multiply", .opacity = 0.6 });
+    try run(&s, "layer.move", .{ .id = 2, .dx = -40, .dy = 7 });
+    try run(&s, "layer.group", .{ .id = 2 });
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 150, .height = 200 });
+    try run(&s, "mask.add", .{ .id = 3 });
+    try run(&s, "layer.activate", .{ .id = 1 });
+    try run(&s, "layer.add_shape", .{ .x = 200, .y = 100, .shape = .{ .kind = "rectangle", .width = 60, .height = 50, .fill = .{ 0, 200, 0 } } });
+    try run(&s, "layer.set_style", .{ .id = 4, .style = .{ .shadow = .{ .distance = 8 }, .overlay = .{ .opacity = 1 } } });
+    try run(&s, "layer.set", .{ .id = 4, .opacity = 0.8 });
+    try run(&s, "layer.add", .{});
+    try run(&s, "layer.set", .{ .id = 5, .visible = false });
+    const before = try image(&s);
+    defer gpa.free(before);
+    var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+    defer j.destroy();
+    const file = while (true) if (try j.step()) |f| break f;
+    defer gpa.free(file);
+    var w: psd.Warnings = .{};
+    try s.addDocument(try psd.load(gpa, file, &w), "copy");
+    try t.expectEqual(0, w.len);
+    const after = try image(&s);
+    defer gpa.free(after);
+    for (before, after) |a, b| try t.expect(@abs(@as(i32, a) - b) <= 1);
+    const names = [_][]const u8{ "Background", "Box effects", "Box", "Layer 5", "Group", "Blått ✓" };
+    for (names) |name| {
+        for (cur(&s).nodes.items) |*n| {
+            if (std.mem.eql(u8, n.name, name)) break;
+        } else {
+            for (cur(&s).nodes.items) |*n| std.debug.print("{s}\n", .{n.name});
+            std.debug.print("missing {s}\n", .{name});
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Programs that ignore layers read the flattened image at the end.
+    const at = 26 + 4 + 4;
+    const skip = std.mem.readInt(u32, file[at..][0..4], .big);
+    const flat = try std.mem.concat(gpa, u8, &.{ file[0..at], "\x00\x00\x00\x00", file[at + 4 + skip ..] });
+    defer gpa.free(flat);
+    try s.addDocument(try psd.load(gpa, flat, &w), "flat");
+    const merged = try image(&s);
+    defer gpa.free(merged);
+    try t.expectEqualSlices(u8, before, merged);
 }

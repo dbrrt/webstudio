@@ -86,16 +86,22 @@ void main() {
 /** Combines a backdrop with a source image, or with an adjusted copy of itself. */
 export const COMBINE_FRAGMENT = `${HEAD}
 uniform sampler2D u_back, u_source, u_mask, u_lut;
-uniform int u_mode, u_kind; // kind 0 image, 1 tone table, 2 hue and saturation
+uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance
 uniform float u_opacity;
-uniform bool u_masked;
-uniform vec3 u_hsl;
+uniform bool u_masked, u_stepped;
+uniform vec3 u_params;
 out vec4 o;
 ${BLEND}
-float tone(float v) {
+float tone(float v, int c) {
   float f = clamp(v, 0.0, 1.0) * 255.0;
+  if (u_stepped) return texelFetch(u_lut, ivec2(int(f + 0.5), c), 0).r;
   int i = int(f);
-  return mix(texelFetch(u_lut, ivec2(i, 0), 0).r, texelFetch(u_lut, ivec2(min(i + 1, 255), 0), 0).r, fract(f));
+  return mix(texelFetch(u_lut, ivec2(i, c), 0).r, texelFetch(u_lut, ivec2(min(i + 1, 255), c), 0).r, fract(f));
+}
+vec3 tones(vec3 c) { return vec3(tone(c.r, 0), tone(c.g, 1), tone(c.b, 2)); }
+vec3 vibrance(vec3 c) {
+  float k = (1.0 + u_params.x * (1.0 - top(c) + low(c))) * (1.0 + u_params.y), l = lum(c);
+  return clamp(l + (c - l) * k, 0.0, 1.0);
 }
 vec3 hueSat(vec3 c) {
   float x = top(c), n = low(c), d = x - n, l = (x + n) / 2.0, s = 0.0, h = 0.0;
@@ -103,9 +109,9 @@ vec3 hueSat(vec3 c) {
     s = d / max(1e-6, 1.0 - abs(2.0 * l - 1.0));
     h = x == c.r ? (c.g - c.b) / d : x == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0;
   }
-  h = mod(h + u_hsl.x / 60.0, 6.0);
-  s = clamp(s * (1.0 + u_hsl.y / 100.0), 0.0, 1.0);
-  float k = u_hsl.z / 100.0;
+  h = mod(h + u_params.x / 60.0, 6.0);
+  s = clamp(s * (1.0 + u_params.y / 100.0), 0.0, 1.0);
+  float k = u_params.z / 100.0;
   l = k < 0.0 ? l * (1.0 + k) : l + (1.0 - l) * k;
   vec3 m = mod(h + vec3(0.0, 4.0, 2.0), 6.0);
   return l + (1.0 - abs(2.0 * l - 1.0)) * s * (clamp(abs(m - 3.0) - 1.0, 0.0, 1.0) - 0.5);
@@ -117,7 +123,7 @@ void main() {
   if (u_kind > 0) {
     if (b.a <= 0.0) { o = b; return; }
     vec3 c = b.rgb / b.a;
-    vec3 a = u_kind == 1 ? vec3(tone(c.r), tone(c.g), tone(c.b)) : hueSat(c);
+    vec3 a = u_kind == 1 ? tones(c) : u_kind == 2 ? hueSat(c) : u_kind == 3 ? tones(vec3(dot(c, u_params))) : vibrance(c);
     o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
     return;
   }

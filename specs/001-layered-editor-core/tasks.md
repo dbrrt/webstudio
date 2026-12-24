@@ -60,9 +60,10 @@ Tests are required by the constitution and come before the code they cover.
 
 ## Phase 9: Polish
 
-- [ ] T031 Accessibility review against WCAG 2.2 AA (labels, focus and shortcuts are in place, but not audited)
-- [ ] T032 Meet the frame budget for zooming and panning; see [performance.md](./performance.md)
-- [ ] T035 Move export, saving and large fills off the main thread, so that the interface stays responsive
+- [ ] T031 Accessibility review against WCAG 2.2 AA: automated checks pass; what is left is in [accessibility.md](./accessibility.md)
+- [x] T032 Meet the frame budget for zooming and panning; see [performance.md](./performance.md)
+- [x] T035 Keep the interface responsive during export and saving
+- [ ] T037 Run filters and large fills in steps too; they block for up to 5 seconds on 12 megapixels
 - [ ] T036 Open real PSD files from several programs (only constructed files have been tested)
 - [ ] T033 Checks in Firefox, Safari and Edge
 - [ ] T034 Usability trial for SC-006

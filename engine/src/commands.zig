@@ -7,46 +7,49 @@ const Document = doc.Document;
 const Session = @import("session.zig").Session;
 const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
+const filter = @import("filter.zig");
 const paint = @import("paint.zig");
 const select = @import("select.zig");
+const source = @import("source.zig");
+const style = @import("style.zig");
 const transform = @import("transform.zig");
 
 const None = struct {};
 const Id = struct { id: u32 };
 
-/// Adjustment settings as they appear in commands and files.
-pub const Settings = union(adj.Kind) {
-    levels: adj.Levels,
-    curves: struct { points: []const adj.Point },
-    hue_saturation: adj.HueSat,
-    brightness_contrast: adj.BrightnessContrast,
-
-    pub fn from(a: *const adj.Adjustment) Settings {
-        return switch (a.*) {
-            .levels => |v| .{ .levels = v },
-            .curves => |*v| .{ .curves = .{ .points = v.points[0..v.len] } },
-            .hue_saturation => |v| .{ .hue_saturation = v },
-            .brightness_contrast => |v| .{ .brightness_contrast = v },
-        };
+/// Adjustment settings as they appear in commands and files. Only curves are written differently there.
+pub const Settings = blk: {
+    const from = std.meta.fields(adj.Adjustment);
+    var names: [from.len][]const u8 = undefined;
+    var types: [from.len]type = undefined;
+    for (from, 0..) |f, i| {
+        names[i] = f.name;
+        types[i] = if (f.type == adj.Curves) struct { points: []const adj.Point } else f.type;
     }
-
-    pub fn parse(s: Settings) !adj.Adjustment {
-        const a: adj.Adjustment = switch (s) {
-            .levels => |v| .{ .levels = v },
-            .curves => |v| blk: {
-                var c: adj.Curves = .{};
-                if (v.points.len > c.points.len) return error.InvalidParams;
-                @memcpy(c.points[0..v.points.len], v.points);
-                c.len = @intCast(v.points.len);
-                break :blk .{ .curves = c };
-            },
-            .hue_saturation => |v| .{ .hue_saturation = v },
-            .brightness_contrast => |v| .{ .brightness_contrast = v },
-        };
-        if (!a.valid()) return error.InvalidParams;
-        return a;
-    }
+    break :blk @Union(.auto, adj.Kind, &names, &types, &@splat(.{}));
 };
+
+pub fn settingsOf(a: *const adj.Adjustment) Settings {
+    switch (a.*) {
+        .curves => |*v| return .{ .curves = .{ .points = v.points[0..v.len] } },
+        inline else => |v, kind| return @unionInit(Settings, @tagName(kind), v),
+    }
+}
+
+pub fn parseSettings(s: Settings) !adj.Adjustment {
+    const a: adj.Adjustment = switch (s) {
+        .curves => |v| blk: {
+            var c: adj.Curves = .{};
+            if (v.points.len > c.points.len) return error.InvalidParams;
+            @memcpy(c.points[0..v.points.len], v.points);
+            c.len = @intCast(v.points.len);
+            break :blk .{ .curves = c };
+        },
+        inline else => |v, kind| @unionInit(adj.Adjustment, @tagName(kind), v),
+    };
+    if (!a.valid()) return error.InvalidParams;
+    return a;
+}
 
 const NewDocument = struct { width: i32, height: i32, name: []const u8 = "Untitled", background: ?[3]u8 = null };
 const SetLayer = struct {
@@ -67,6 +70,11 @@ const Size = struct { width: i32, height: i32 };
 const AddAdjustment = struct { settings: Settings };
 const SetAdjustment = struct { id: u32, settings: Settings };
 const StrokeParams = struct { brush: paint.Brush, points: []const [3]f32 };
+const AddShape = struct { x: f64 = 0, y: f64 = 0, shape: source.Shape };
+const SetShape = struct { id: u32, shape: source.Shape };
+const AddText = struct { x: f64 = 0, y: f64 = 0, text: source.Text };
+const SetText = struct { id: u32, text: source.Text };
+const SetStyle = struct { id: u32, style: ?style.Style };
 const Bucket = struct { brush: paint.Brush, x: i32, y: i32, tolerance: u8 = 24, contiguous: bool = true };
 const Box = struct { x: f32, y: f32, width: f32, height: f32, combine: select.Combine = .replace };
 const Lasso = struct { points: []const select.Point, combine: select.Combine = .replace };
@@ -88,6 +96,7 @@ const registry = .{
     command("document.activate", "Switch document", activateDocument),
     command("document.close", "Close document", closeDocument),
     command("document.crop", "Crop", crop),
+    command("document.crop_to_selection", "Crop to selection", cropToSelection),
     command("document.resize_canvas", "Canvas size", resizeCanvas),
     command("document.resize_image", "Image size", resizeImage),
     command("history.undo", "Undo", undo),
@@ -104,11 +113,26 @@ const registry = .{
     command("layer.move", "Move", moveLayer),
     command("layer.transform", "Transform", transformLayer),
     command("layer.clear", "Clear pixels", clearPixels),
+    command("layer.rasterize", "Turn into pixels", rasterize),
+    command("layer.add_shape", "Add shape", addShape),
+    command("layer.set_shape", "Change shape", setShape),
+    command("layer.add_text", "Add text", addText),
+    command("layer.set_text", "Change text", setText),
+    command("layer.set_style", "Layer style", setStyle),
     command("mask.add", "Add mask", addMask),
     command("mask.delete", "Delete mask", deleteMask),
     command("paint.stroke", "Paint", stroke),
     command("paint.fill", "Fill", fill),
+    command("paint.gradient", "Gradient", gradient),
     command("paint.bucket", "Fill area", bucket),
+    command("filter.gaussian_blur", "Gaussian blur", apply(.gaussian_blur)),
+    command("filter.motion_blur", "Motion blur", apply(.motion_blur)),
+    command("filter.sharpen", "Sharpen", apply(.sharpen)),
+    command("filter.noise", "Add noise", apply(.noise)),
+    command("filter.median", "Median", apply(.median)),
+    command("filter.pixelate", "Pixelate", apply(.pixelate)),
+    command("filter.find_edges", "Find edges", apply(.find_edges)),
+    command("filter.emboss", "Emboss", apply(.emboss)),
     command("select.all", "Select all", selectAll),
     command("select.none", "Clear selection", selectNone),
     command("select.invert", "Invert selection", selectInvert),
@@ -139,7 +163,7 @@ pub fn run(s: *Session, json: []const u8) doc.Error!void {
             const params = if (c.Params == None) None{} else try parse(c.Params, arena, req.params);
             if (c.on_session) return c.run(s.gpa, s, params);
             var d = try (try s.open()).current().clone(s.gpa);
-            c.run(s.gpa, &d, params) catch |e| {
+            change(c, s.gpa, &d, params) catch |e| {
                 d.deinit(s.gpa);
                 return e;
             };
@@ -149,6 +173,11 @@ pub fn run(s: *Session, json: []const u8) doc.Error!void {
         }
     }
     return error.UnknownCommand;
+}
+
+fn change(comptime c: type, gpa: Allocator, d: *Document, params: c.Params) doc.Error!void {
+    try c.run(gpa, d, params);
+    try style.refresh(gpa, d);
 }
 
 pub fn parse(comptime T: type, arena: Allocator, v: std.json.Value) doc.Error!T {
@@ -203,6 +232,12 @@ fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
     d.h = p.height;
 }
 
+fn cropToSelection(gpa: Allocator, d: *Document, _: None) doc.Error!void {
+    const s = if (d.selection) |*p| transform.content(p) else null;
+    const r = (s orelse return error.NoSelection).intersect(d.canvas());
+    try crop(gpa, d, .{ .x = r.x, .y = r.y, .width = r.w, .height = r.h });
+}
+
 fn resizeCanvas(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
     try doc.checkSize(p.width, p.height);
     try crop(gpa, d, .{ .x = @divFloor(d.w - p.width, 2), .y = @divFloor(d.h - p.height, 2), .width = p.width, .height = p.height });
@@ -225,12 +260,20 @@ fn addLayer(gpa: Allocator, d: *Document, _: None) doc.Error!void {
 }
 
 fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void {
-    const a = try p.settings.parse();
+    const a = try parseSettings(p.settings);
     const n = try d.add(gpa, .adjustment, switch (a) {
         .levels => "Levels",
         .curves => "Curves",
         .hue_saturation => "Hue and saturation",
         .brightness_contrast => "Brightness and contrast",
+        .invert => "Invert",
+        .threshold => "Threshold",
+        .posterize => "Posterize",
+        .exposure => "Exposure",
+        .vibrance => "Vibrance",
+        .color_balance => "Color balance",
+        .black_white => "Black and white",
+        .gradient_map => "Gradient map",
     });
     n.adjustment = a;
     if (d.selection != null) try maskFromSelection(gpa, d, n);
@@ -240,7 +283,7 @@ fn setAdjustment(_: Allocator, d: *Document, p: SetAdjustment) doc.Error!void {
     const n = try d.node(p.id);
     if (n.kind != .adjustment) return error.InvalidParams;
     if (n.locked) return error.LayerLocked;
-    n.adjustment = try p.settings.parse();
+    n.adjustment = try parseSettings(p.settings);
 }
 
 fn activateLayer(_: Allocator, d: *Document, p: Id) doc.Error!void {
@@ -369,6 +412,68 @@ fn clearPixels(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     try paint.fill(gpa, d, .{ .layer = p.id, .erase = true }, null);
 }
 
+/// Adds a layer drawn from a description. `x` and `y` are where its origin goes.
+fn addSource(gpa: Allocator, d: *Document, name: []const u8, x: f64, y: f64, what: @FieldType(source.Source, "what")) doc.Error!void {
+    const s: source.Source = .{ .matrix = .{ .e = x, .f = y }, .what = what };
+    var px = try source.render(gpa, s);
+    errdefer px.deinit(gpa);
+    var owned = try s.clone(gpa);
+    errdefer owned.deinit(gpa);
+    const n = try d.add(gpa, .pixel, name);
+    n.pixels = px;
+    n.source = owned;
+}
+
+fn setSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.Source, "what")) doc.Error!void {
+    try editable(d, id);
+    const n = try d.node(id);
+    const old = if (n.source) |*s| s else return error.InvalidParams;
+    if (std.meta.activeTag(old.what) != std.meta.activeTag(what)) return error.InvalidParams;
+    const s: source.Source = .{ .matrix = old.matrix, .what = what };
+    var px = try source.render(gpa, s);
+    errdefer px.deinit(gpa);
+    const owned = try s.clone(gpa);
+    old.deinit(gpa);
+    old.* = owned;
+    n.pixels.deinit(gpa);
+    n.pixels = px;
+}
+
+fn addShape(gpa: Allocator, d: *Document, p: AddShape) doc.Error!void {
+    try addSource(gpa, d, switch (p.shape.kind) {
+        .rectangle => "Box",
+        .ellipse => "Oval",
+        .line => "Line",
+    }, p.x, p.y, .{ .shape = p.shape });
+}
+
+fn setShape(gpa: Allocator, d: *Document, p: SetShape) doc.Error!void {
+    try setSource(gpa, d, p.id, .{ .shape = p.shape });
+}
+
+fn addText(gpa: Allocator, d: *Document, p: AddText) doc.Error!void {
+    try addSource(gpa, d, "Text", p.x, p.y, .{ .text = p.text });
+}
+
+fn setText(gpa: Allocator, d: *Document, p: SetText) doc.Error!void {
+    try setSource(gpa, d, p.id, .{ .text = p.text });
+}
+
+fn rasterize(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    if (n.source) |*s| s.deinit(gpa) else return error.InvalidParams;
+    n.source = null;
+}
+
+fn setStyle(_: Allocator, d: *Document, p: SetStyle) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    if (n.kind != .pixel) return error.InvalidParams;
+    if (p.style) |s| if (!s.valid()) return error.InvalidParams;
+    n.style = p.style;
+}
+
 fn maskFromSelection(gpa: Allocator, d: *Document, n: *doc.Node) !void {
     // Masks share their layer's offset, so the selection is shifted into layer coordinates.
     var m: tile.Plane = .{ .bpp = 1, .fill = if (d.selection == null) 255 else 0 };
@@ -403,10 +508,15 @@ fn stroke(gpa: Allocator, d: *Document, p: StrokeParams) doc.Error!void {
     var s = try paint.Stroke.begin(gpa, d, p.brush);
     defer s.deinit(gpa);
     for (p.points) |q| try s.point(gpa, d, q[0], q[1], q[2]);
+    try s.finish(gpa, d);
 }
 
 fn fill(gpa: Allocator, d: *Document, p: paint.Brush) doc.Error!void {
     try paint.fill(gpa, d, p, null);
+}
+
+fn gradient(gpa: Allocator, d: *Document, p: paint.Gradient) doc.Error!void {
+    try paint.gradient(gpa, d, p);
 }
 
 fn bucket(gpa: Allocator, d: *Document, p: Bucket) doc.Error!void {
@@ -414,6 +524,18 @@ fn bucket(gpa: Allocator, d: *Document, p: Bucket) doc.Error!void {
     const shape = try select.similar(gpa, d, p.x, p.y, p.tolerance, p.contiguous);
     defer gpa.free(shape);
     try paint.fill(gpa, d, p.brush, shape);
+}
+
+fn ApplyFilter(comptime kind: filter.Kind) type {
+    return struct { layer: u32, target: paint.Target = .pixels, settings: @FieldType(filter.Filter, @tagName(kind)) = .{} };
+}
+
+fn apply(comptime kind: filter.Kind) fn (Allocator, *Document, ApplyFilter(kind)) doc.Error!void {
+    return struct {
+        fn run(gpa: Allocator, d: *Document, p: ApplyFilter(kind)) doc.Error!void {
+            try filter.apply(gpa, d, p.layer, p.target, @unionInit(filter.Filter, @tagName(kind), p.settings));
+        }
+    }.run;
 }
 
 fn selectAll(gpa: Allocator, d: *Document, _: None) doc.Error!void {

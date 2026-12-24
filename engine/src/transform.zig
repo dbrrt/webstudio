@@ -6,6 +6,7 @@ const Plane = tile.Plane;
 const Rect = tile.Rect;
 const doc = @import("document.zig");
 const Document = doc.Document;
+const source = @import("source.zig");
 
 /// Maps (x, y) to (a·x + c·y + e, b·x + d·y + f).
 pub const Matrix = struct {
@@ -16,8 +17,21 @@ pub const Matrix = struct {
     e: f64 = 0,
     f: f64 = 0,
 
-    fn map(m: Matrix, x: f64, y: f64) [2]f64 {
+    pub fn map(m: Matrix, x: f64, y: f64) [2]f64 {
         return .{ m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f };
+    }
+
+    /// The result of `m` followed by `next`.
+    pub fn then(m: Matrix, next: Matrix) Matrix {
+        const o = next.map(m.e, m.f);
+        return .{
+            .a = next.a * m.a + next.c * m.b,
+            .b = next.b * m.a + next.d * m.b,
+            .c = next.a * m.c + next.c * m.d,
+            .d = next.b * m.c + next.d * m.d,
+            .e = o[0],
+            .f = o[1],
+        };
     }
 
     fn inverse(m: Matrix) ?Matrix {
@@ -67,63 +81,96 @@ pub fn content(p: *const Plane) ?Rect {
     return .{ .x = lo[0], .y = lo[1], .w = hi[0] - lo[0] + 1, .h = hi[1] - lo[1] + 1 };
 }
 
-/// Resamples a plane. Bilinear, with several samples per pixel when shrinking or rotating.
+/// Reads a plane through a matrix. Bilinear, with several samples per pixel when shrinking or rotating.
+pub const Sampler = struct {
+    p: *const Plane,
+    inv: Matrix,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    /// Samples per pixel in each direction.
+    n: usize,
+    /// Where the result can differ from the fill value.
+    lo: [2]f64,
+    hi: [2]f64,
+
+    /// Returns null when the plane is empty.
+    pub fn init(p: *const Plane, m: Matrix) !?Sampler {
+        const src = content(p) orelse return null;
+        const inv = m.inverse() orelse return error.InvalidParams;
+        const x0: f64 = @floatFromInt(src.x);
+        const y0: f64 = @floatFromInt(src.y);
+        const x1 = x0 + @as(f64, @floatFromInt(src.w));
+        const y1 = y0 + @as(f64, @floatFromInt(src.h));
+        var lo: [2]f64 = @splat(std.math.inf(f64));
+        var hi: [2]f64 = @splat(-std.math.inf(f64));
+        for ([4][2]f64{ .{ x0, y0 }, .{ x1, y0 }, .{ x0, y1 }, .{ x1, y1 } }) |c| {
+            const q = m.map(c[0], c[1]);
+            for (0..2) |j| {
+                lo[j] = @min(lo[j], q[j]);
+                hi[j] = @max(hi[j], q[j]);
+            }
+        }
+        for (0..2) |j| if (!(lo[j] > -1e6 and hi[j] < 1e6)) return error.TooLarge;
+        if ((hi[0] - lo[0]) * (hi[1] - lo[1]) > 4 * doc.max_pixels) return error.TooLarge;
+        const shrink = @max(@sqrt(inv.a * inv.a + inv.b * inv.b), @sqrt(inv.c * inv.c + inv.d * inv.d));
+        const turned = (@abs(m.a) > 1e-9 or @abs(m.d) > 1e-9) and (@abs(m.b) > 1e-9 or @abs(m.c) > 1e-9);
+        return .{
+            .p = p,
+            .inv = inv,
+            .x0 = x0,
+            .y0 = y0,
+            .x1 = x1,
+            .y1 = y1,
+            .n = @intFromFloat(std.math.clamp(@ceil(shrink - 1e-6), @as(f64, if (turned) 3 else 1), 16)),
+            .lo = lo,
+            .hi = hi,
+        };
+    }
+
+    pub fn read(s: *const Sampler, r: Rect, out: []u8) void {
+        const p = s.p;
+        const n = s.n;
+        const total: f64 = @floatFromInt(n * n);
+        for (0..@intCast(r.h)) |yi| for (0..@intCast(r.w)) |xi| {
+            const bx: f64 = @floatFromInt(r.x + @as(i32, @intCast(xi)));
+            const by: f64 = @floatFromInt(r.y + @as(i32, @intCast(yi)));
+            var sum: [4]f64 = @splat(0);
+            for (0..n) |sy| for (0..n) |sx| {
+                const q = s.inv.map(
+                    bx + (@as(f64, @floatFromInt(sx)) + 0.5) / @as(f64, @floatFromInt(n)),
+                    by + (@as(f64, @floatFromInt(sy)) + 0.5) / @as(f64, @floatFromInt(n)),
+                );
+                if (q[0] < s.x0 or q[1] < s.y0 or q[0] >= s.x1 or q[1] >= s.y1) {
+                    if (p.bpp == 1) sum[0] += @floatFromInt(p.fill);
+                    continue;
+                }
+                // Clamping to the content keeps straight edges solid when enlarging.
+                const v = bilinear(p, std.math.clamp(q[0] - 0.5, s.x0, s.x1 - 1), std.math.clamp(q[1] - 0.5, s.y0, s.y1 - 1));
+                for (&sum, v) |*o, c| o.* += c;
+            };
+            const o = (yi * @as(usize, @intCast(r.w)) + xi) * p.bpp;
+            if (p.bpp == 1) {
+                out[o] = @intFromFloat(@round(sum[0] / total));
+            } else {
+                for (0..3) |i| out[o + i] = if (sum[3] > 0) @intFromFloat(@round(@min(255, sum[i] / sum[3]))) else 0;
+                out[o + 3] = @intFromFloat(@round(sum[3] / total * 255));
+            }
+        };
+    }
+};
+
 pub fn resample(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
     var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
     errdefer out.deinit(gpa);
-    const src = content(p) orelse return out;
-    const inv = m.inverse() orelse return error.InvalidParams;
-    const x0: f64 = @floatFromInt(src.x);
-    const y0: f64 = @floatFromInt(src.y);
-    const x1 = x0 + @as(f64, @floatFromInt(src.w));
-    const y1 = y0 + @as(f64, @floatFromInt(src.h));
-    var lo: [2]f64 = @splat(std.math.inf(f64));
-    var hi: [2]f64 = @splat(-std.math.inf(f64));
-    for ([4][2]f64{ .{ x0, y0 }, .{ x1, y0 }, .{ x0, y1 }, .{ x1, y1 } }) |c| {
-        const q = m.map(c[0], c[1]);
-        for (0..2) |j| {
-            lo[j] = @min(lo[j], q[j]);
-            hi[j] = @max(hi[j], q[j]);
-        }
-    }
-    for (0..2) |j| if (!(lo[j] > -1e6 and hi[j] < 1e6)) return error.TooLarge;
-    if ((hi[0] - lo[0]) * (hi[1] - lo[1]) > 4 * doc.max_pixels) return error.TooLarge;
-
-    const shrink = @max(@sqrt(inv.a * inv.a + inv.b * inv.b), @sqrt(inv.c * inv.c + inv.d * inv.d));
-    const turned = (@abs(m.a) > 1e-9 or @abs(m.d) > 1e-9) and (@abs(m.b) > 1e-9 or @abs(m.c) > 1e-9);
-    const n: usize = @intFromFloat(std.math.clamp(@ceil(shrink - 1e-6), @as(f64, if (turned) 3 else 1), 16));
-    const total: f64 = @floatFromInt(n * n);
-
-    var ty: i32 = @intFromFloat(@floor(lo[1] / tile.size));
-    while (@as(f64, @floatFromInt(ty * tile.size)) < hi[1]) : (ty += 1) {
-        var tx: i32 = @intFromFloat(@floor(lo[0] / tile.size));
-        while (@as(f64, @floatFromInt(tx * tile.size)) < hi[0]) : (tx += 1) {
+    const s = try Sampler.init(p, m) orelse return out;
+    var ty: i32 = @intFromFloat(@floor(s.lo[1] / tile.size));
+    while (@as(f64, @floatFromInt(ty * tile.size)) < s.hi[1]) : (ty += 1) {
+        var tx: i32 = @intFromFloat(@floor(s.lo[0] / tile.size));
+        while (@as(f64, @floatFromInt(tx * tile.size)) < s.hi[0]) : (tx += 1) {
             const t = try out.writable(gpa, .{ .x = tx, .y = ty });
-            for (0..tile.size) |yi| for (0..tile.size) |xi| {
-                const bx: f64 = @floatFromInt(tx * tile.size + @as(i32, @intCast(xi)));
-                const by: f64 = @floatFromInt(ty * tile.size + @as(i32, @intCast(yi)));
-                var sum: [4]f64 = @splat(0);
-                for (0..n) |sy| for (0..n) |sx| {
-                    const q = inv.map(
-                        bx + (@as(f64, @floatFromInt(sx)) + 0.5) / @as(f64, @floatFromInt(n)),
-                        by + (@as(f64, @floatFromInt(sy)) + 0.5) / @as(f64, @floatFromInt(n)),
-                    );
-                    if (q[0] < x0 or q[1] < y0 or q[0] >= x1 or q[1] >= y1) {
-                        if (p.bpp == 1) sum[0] += @floatFromInt(p.fill);
-                        continue;
-                    }
-                    // Clamping to the content keeps straight edges solid when enlarging.
-                    const s = bilinear(p, std.math.clamp(q[0] - 0.5, x0, x1 - 1), std.math.clamp(q[1] - 0.5, y0, y1 - 1));
-                    for (&sum, s) |*o, v| o.* += v;
-                };
-                const o = (yi * tile.size + xi) * p.bpp;
-                if (p.bpp == 1) {
-                    t.data[o] = @intFromFloat(@round(sum[0] / total));
-                } else {
-                    for (0..3) |i| t.data[o + i] = if (sum[3] > 0) @intFromFloat(@round(@min(255, sum[i] / sum[3]))) else 0;
-                    t.data[o + 3] = @intFromFloat(@round(sum[3] / total * 255));
-                }
-            };
+            s.read(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size }, t.data);
         }
     }
     out.trim(gpa);
@@ -163,7 +210,14 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
         const o = m.map(@floatFromInt(n.x), @floatFromInt(n.y));
         local.e = o[0];
         local.f = o[1];
-        var px = try resample(gpa, &n.pixels, local);
+        // Shapes and text are drawn again, which keeps them sharp.
+        var drawn: ?Matrix = null;
+        var px = if (n.source) |s| blk: {
+            var moved = s;
+            moved.matrix = s.matrix.then(local);
+            drawn = moved.matrix;
+            break :blk try source.render(gpa, moved);
+        } else try resample(gpa, &n.pixels, local);
         if (n.mask) |*mask| {
             const mk = resample(gpa, mask, local) catch |e| {
                 px.deinit(gpa);
@@ -174,6 +228,7 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
         }
         n.pixels.deinit(gpa);
         n.pixels = px;
+        if (drawn) |w| n.source.?.matrix = w;
         n.x = 0;
         n.y = 0;
     }

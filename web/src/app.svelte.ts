@@ -6,7 +6,12 @@ import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
 
-export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop";
+/** The first one is used for new text. */
+const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
+export const DEFAULT_FONT = "Liberation Sans";
+
+export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop"
+  | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
 
 export interface Options {
   color: Color;
@@ -20,12 +25,23 @@ export interface Options {
   tolerance: number;
   contiguous: boolean;
   combine: "replace" | "add" | "subtract" | "intersect";
+  gradient: "linear" | "radial";
+  /** Whether gradients end in the second color or in nothing. */
+  fade: boolean;
+  /** Shapes are filled with the main color and outlined with the second one. */
+  filled: boolean;
+  outlined: boolean;
+  outline: number;
+  textSize: number;
+  radius: number;
 }
 
 export interface Field {
   key: string;
   label: string;
   value: number | string | boolean;
+  /** Shows a color field for a value such as "#ff0000". */
+  color?: true;
   min?: number;
   max?: number;
   step?: number;
@@ -37,6 +53,8 @@ export interface Question {
   submit: string;
   fields: Field[];
   note?: string;
+  /** Called with every valid set of values while the form is open. */
+  change?: (v: Values) => void;
 }
 export type Dialog = { kind: "ask"; question: Question; answer: (v: Values | null) => void } | { kind: "export" } | { kind: "finder" };
 export interface Notice {
@@ -52,7 +70,10 @@ export class App {
   options: Options = $state({
     color: [38, 92, 140], back: [255, 255, 255], size: 40, hardness: 0.8, opacity: 1, pressureSize: true, pressureOpacity: false,
     tolerance: 24, contiguous: true, combine: "replace",
+    gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });
+  /** Whether shortcuts that only type a character work. */
+  typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */
   panels = $state({ color: true, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
@@ -60,11 +81,23 @@ export class App {
   dialog: Dialog | null = $state.raw(null);
   notices: Notice[] = $state.raw([]);
   #noticeId = 0;
+  /** Shortest time in milliseconds before a message goes away. Errors stay until they are dismissed. */
+  noticeTime = 6000;
   renderer!: Renderer;
   views = new SvelteMap<number, View>();
   saved = new SvelteMap<number, number>();
   /** Asks for the canvas to be drawn again. */
   onFrame: () => void = () => {};
+
+  /** Goes up to ask for the focus in the text field of the active layer. */
+  editText = $state(0);
+  /** Names of the fonts that text can use. */
+  fonts: string[] = $state.raw([]);
+  #fonts: Promise<void> | null = null;
+  /** Where the clone and heal tools take pixels from, in document coordinates. */
+  source: { x: number; y: number } | null = $state.raw(null);
+  /** From where these tools paint to where they take pixels, once the first stroke has started. */
+  offset: [number, number] | null = null;
 
   constructor(readonly engine: Engine) {}
 
@@ -93,8 +126,32 @@ export class App {
     return !!d && d.revision !== (this.saved.get(id) ?? 0);
   }
 
+  setSource(x: number, y: number): void {
+    this.source = { x: Math.round(x), y: Math.round(y) };
+    this.offset = null;
+  }
+
+  addFont(bytes: Uint8Array): string {
+    const name = this.engine.addFont(bytes);
+    if (!this.fonts.includes(name)) this.fonts = [...this.fonts, name].sort();
+    return name;
+  }
+
+  /** Loads the fonts that come with the application, the first time that text is used. */
+  loadFonts(): Promise<void> {
+    return (this.#fonts ??= Promise.all(FONTS.map(async (file) => {
+      const r = await fetch(`fonts/${file}`);
+      if (!r.ok) throw new Error("The fonts could not be loaded. Check your connection and try again.");
+      this.addFont(new Uint8Array(await r.arrayBuffer()));
+    })).then(() => {}, (e) => {
+      this.#fonts = null;
+      this.fail(e);
+    }));
+  }
+
   refresh(): void {
     this.state = this.engine.state();
+    if (!this.#fonts && this.doc?.layers.some((l) => l.text)) void this.loadFonts();
     if (!this.layer?.mask) this.editMask = false;
     if (this.doc && !this.views.has(this.doc.id)) {
       // The panels and tabs take room from the canvas, so they have to be in place before fitting.
@@ -107,7 +164,7 @@ export class App {
   notice(text: string, kind: "info" | "error" = "info"): void {
     const id = ++this.#noticeId;
     this.notices = [...this.notices, { id, text, kind }].slice(-3);
-    setTimeout(() => this.dismiss(id), Math.max(6000, text.length * 80));
+    if (kind === "info") setTimeout(() => this.dismiss(id), Math.max(this.noticeTime, this.noticeTime * text.length / 75));
   }
 
   dismiss(id: number): void {
@@ -136,6 +193,15 @@ export class App {
     }
   }
 
+  setTypedKeys(on: boolean): void {
+    this.typedKeys = on;
+    try {
+      localStorage.setItem("typed-keys", on ? "on" : "off");
+    } catch {
+      // Without storage the choice lasts until the page closes.
+    }
+  }
+
   setColors(color: Color, back: Color): void {
     Object.assign(this.options, { color, back });
   }
@@ -161,6 +227,10 @@ export class App {
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (/\.ttf$/i.test(file.name)) {
+          this.notice(`You can now use the font ${this.addFont(bytes)}.`);
+          continue;
+        }
         const name = file.name.replace(/\.[^.]*$/, "") || "Untitled";
         const info = this.engine.probe(bytes);
         if (info.format === "native" || info.format === "psd") {

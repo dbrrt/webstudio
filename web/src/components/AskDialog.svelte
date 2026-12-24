@@ -5,10 +5,15 @@
   let { question, done }: { question: Question; done: (v: Values | null) => void } = $props();
   const values: Values = $state(untrack(() => Object.fromEntries(question.fields.map((f) => [f.key, f.value]))));
   let accepted = false;
+  let form: HTMLFormElement;
+  $effect(() => {
+    const now = $state.snapshot(values);
+    if (question.change && form.checkValidity()) question.change(now);
+  });
 </script>
 
-<Modal label={question.title} onclose={() => done(accepted ? { ...values } : null)}>
-  <form method="dialog" onsubmit={() => (accepted = true)}>
+<Modal label={question.title} preview={!!question.change} onclose={() => done(accepted ? { ...values } : null)}>
+  <form method="dialog" bind:this={form} onsubmit={() => (accepted = true)}>
     <h2>{question.title}</h2>
     {#if question.note}<p class="note">{question.note}</p>{/if}
     {#each question.fields as f (f.key)}
@@ -19,6 +24,8 @@
           <input type="checkbox" checked={values[f.key] as boolean} onchange={(e) => (values[f.key] = e.currentTarget.checked)} />
         {:else if typeof f.value === "number"}
           <input type="number" required min={f.min} max={f.max} step={f.step ?? 1} bind:value={values[f.key]} />
+        {:else if f.color}
+          <input type="color" bind:value={values[f.key]} />
         {:else}
           <input type="text" required bind:value={values[f.key]} />
         {/if}

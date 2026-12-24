@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { actions, matches } from "../actions.ts";
+  import { actions, matches, typed } from "../actions.ts";
   import type { App, Values } from "../app.svelte.ts";
   import { Renderer } from "../renderer.ts";
   import { Tools } from "../tools.ts";
@@ -64,7 +64,7 @@
       else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
       return;
     }
-    const a = all.find((x) => x.keys && matches(e, x.keys));
+    const a = all.find((x) => x.keys && (app.typedKeys || !typed(x.keys)) && matches(e, x.keys));
     if (!a) return;
     e.preventDefault();
     if (a.needs && !app.doc) return;

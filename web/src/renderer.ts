@@ -1,4 +1,4 @@
-import { MODES, PLANE, type Doc, type Engine, type Layer, type Tile } from "./engine.ts";
+import { MODES, PLANE, type Doc, type Engine, type Layer, type Settings, type Tile } from "./engine.ts";
 import { COMBINE_FRAGMENT, FULL_VERTEX, PRESENT_FRAGMENT, TILE_FRAGMENT, TILE_VERTEX } from "./shaders.ts";
 
 const SIZE = 256;
@@ -31,6 +31,10 @@ interface Piece {
   ptr: number;
 }
 
+const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
+/** The planes that show a pixel layer: its effects, then its pixels, which a color overlay replaces. */
+const planes = (l: Layer): number[] => [...(l.style ? [PLANE.behind] : []), l.style?.overlay ? PLANE.face : PLANE.pixels];
+
 interface Target {
   fbo: WebGLFramebuffer;
   tex: WebGLTexture;
@@ -39,6 +43,15 @@ interface Target {
 interface Program {
   id: WebGLProgram;
   at: (name: string) => WebGLUniformLocation | null;
+}
+
+/** How the shader applies an adjustment, and its settings; see `Adjustment.apply` in the engine. */
+function adjusting(a: Settings): [kind: number, params: number[]] {
+  if ("hue_saturation" in a) return [2, [a.hue_saturation.hue, a.hue_saturation.saturation, a.hue_saturation.lightness]];
+  if ("black_white" in a) return [3, [a.black_white.red / 100, a.black_white.green / 100, a.black_white.blue / 100]];
+  if ("threshold" in a || "gradient_map" in a) return [3, [0.3, 0.59, 0.11]];
+  if ("vibrance" in a) return [4, [a.vibrance.vibrance / 100, a.vibrance.saturation / 100, 0]];
+  return [1, [0, 0, 0]];
 }
 
 export class Renderer {
@@ -243,7 +256,7 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_2D, hit.tex);
       return;
     }
-    const bytes = plane === PLANE.pixels ? 4 : 1;
+    const bytes = colored(plane) ? 4 : 1;
     const data = lod > 0 ? this.engine.coarse(id, plane, lod, t.x, t.y) : this.engine.bytes(t.ptr, SIZE * SIZE * bytes);
     const tex = this.#texture();
     // Averaged pieces are premultiplied already.
@@ -277,7 +290,7 @@ export class Renderer {
     gl.uniform1i(p.at("u_mask"), 1);
     gl.uniform1i(p.at("u_back"), 2);
     gl.uniform1i(p.at("u_mode"), mode);
-    gl.uniform1i(p.at("u_straight"), lod === EXACT && plane === PLANE.pixels ? 1 : 0);
+    gl.uniform1i(p.at("u_straight"), lod === EXACT && colored(plane) ? 1 : 0);
     this.#bind(1, this.#blank);
     this.#bind(2, back?.tex ?? this.#blank);
     if (layer && mode === 0) gl.enable(gl.BLEND);
@@ -315,7 +328,7 @@ export class Renderer {
       const data = this.engine.lut(layer.id);
       gl.activeTexture(gl.TEXTURE3);
       tex = this.#texture();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 1, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 3, 0, gl.RED, gl.UNSIGNED_BYTE, data);
       if (this.#luts.size > 64) {
         for (const old of this.#luts.values()) gl.deleteTexture(old);
         this.#luts.clear();
@@ -347,13 +360,18 @@ export class Renderer {
       if (skip || !layer.visible || layer.opacity <= 0) continue;
       const masked = layer.mask && layer.mask_enabled;
       if (layer.kind === "pixel") {
+        const [face, behind] = planes(layer).reverse() as [number, number?];
+        if (behind !== undefined) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
+          this.#tiles(layer.id, behind, layer.x, layer.y, view, { ...layer, mode: "normal" });
+        }
         let below: Target | undefined;
         if (layer.mode !== "normal") {
           below = back;
           back = this.#copy(below);
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
-        this.#tiles(layer.id, PLANE.pixels, layer.x, layer.y, view, layer, below);
+        this.#tiles(layer.id, face, layer.x, layer.y, view, layer, below);
         if (below) this.#free.push(below);
         continue;
       }
@@ -374,13 +392,12 @@ export class Renderer {
       this.#bind(3, lut ?? back.tex);
       for (const [i, name] of ["u_back", "u_source", "u_mask", "u_lut"].entries()) gl.uniform1i(p.at(name), i);
       gl.uniform1i(p.at("u_mode"), MODES.indexOf(layer.mode));
-      gl.uniform1i(p.at("u_kind"), a ? ("hue_saturation" in a ? 2 : 1) : 0);
+      const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
+      gl.uniform1i(p.at("u_kind"), kind);
+      gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
+      gl.uniform1i(p.at("u_stepped"), a && ("threshold" in a || "posterize" in a) ? 1 : 0);
       gl.uniform1f(p.at("u_opacity"), layer.opacity);
       gl.uniform1i(p.at("u_masked"), masked ? 1 : 0);
-      if (a && "hue_saturation" in a) {
-        const h = a.hue_saturation;
-        gl.uniform3f(p.at("u_hsl"), h.hue, h.saturation, h.lightness);
-      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       for (const t of [back, source, mask]) if (t) this.#free.push(t);
       back = out;
@@ -440,7 +457,7 @@ export class Renderer {
       });
     for (const l of doc.layers) {
       if (hidden.has(l.id)) continue;
-      if (l.kind === "pixel" && !plane(l.id, PLANE.pixels, l.x, l.y, 0)) return false;
+      if (l.kind === "pixel" && !planes(l).every((p) => plane(l.id, p, l.x, l.y, 0))) return false;
       if (l.mask && l.mask_enabled && !plane(l.id, PLANE.mask, l.x, l.y, l.mask_fill)) return false;
     }
     return !doc.selection || plane(0, PLANE.selection, 0, 0, 0);

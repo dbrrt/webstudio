@@ -86,6 +86,11 @@ const modes = std.StaticStringMap(Mode).initComptime(.{
     .{ "hue ", .hue },         .{ "sat ", .saturation }, .{ "colr", .color },      .{ "lum ", .luminosity },
 });
 
+pub fn modeKey(m: Mode) []const u8 {
+    for (modes.values(), modes.keys()) |v, k| if (v == m) return k;
+    unreachable;
+}
+
 const lost = std.StaticStringMap([]const u8).initComptime(.{
     .{ "TySh", "Text was opened as pixels and cannot be edited as text." },
     .{ "lfx2", "Layer effects were left out." },

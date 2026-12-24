@@ -129,3 +129,48 @@ test("works offline, and sends nothing about the images", async () => {
     expect(r.url).not.toContain("holiday");
   }
 });
+
+test("the interface keeps running during an export, which ignores later changes", async () => {
+  await fresh(2400, 1800, [40, 90, 160]);
+  for (let i = 0; i < 3; i++) await command("layer.duplicate", { id: 1 });
+  const r = await page.run(async () => {
+    const { app } = (globalThis as any).webstudio;
+    let [last, longest, done] = [performance.now(), 0, false];
+    const watch = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (!done) setTimeout(watch, 0);
+    };
+    watch();
+    const seen: number[] = [];
+    const began = performance.now();
+    const work = app.engine.job("png", { progress: (p: number) => seen.push(p) });
+    await new Promise((f) => setTimeout(f, 30));
+    for (const l of app.engine.state().active.layers) app.engine.command("layer.set", { id: l.id, visible: false });
+    const file = await work;
+    const total = performance.now() - began;
+    done = true;
+    app.refresh();
+    const bitmap = await createImageBitmap(new Blob([file]));
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d")!;
+    ctx.drawImage(bitmap, -2399, -1799);
+    return { longest, total, size: [bitmap.width, bitmap.height], corner: [...ctx.getImageData(0, 0, 1, 1).data], steps: seen.length };
+  });
+  console.log("export in the background:", r);
+  expect(r.size).toEqual([2400, 1800]);
+  expect(r.corner).toEqual([40, 90, 160, 255]);
+  expect(r.steps).toBeGreaterThan(5);
+  expect(r.longest).toBeLessThan(r.total / 3);
+});
+
+test("a newer export replaces an older one", async () => {
+  await fresh(600, 600);
+  const r = await page.run(async () => {
+    const { app } = (globalThis as any).webstudio;
+    const first = app.engine.job("png").then(() => "finished", (e: any) => e.code);
+    const second = app.engine.job("rgba", { scale: 0.5, fill: [1, 2, 3] });
+    return [await first, (await second).length];
+  });
+  expect(r).toEqual(["Canceled", 300 * 300 * 4]);
+});

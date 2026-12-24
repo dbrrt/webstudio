@@ -53,10 +53,11 @@ export const notices = () => page.run(() => [...document.querySelectorAll("#noti
 /**
  * The largest difference between the GPU and the engine over mid-gray, in 8-bit steps, after each
  * command. A command is undone before the next one. Nothing is drawn on screen in between, because
- * software rendering makes that slow.
+ * software rendering makes that slow. With `share`, returns the part of the pixels that differ by more
+ * than 2 steps instead.
  */
-export const differences = (commands: [string, object][]) =>
-  page.run((list) => {
+export const differences = (commands: [string, object][], share = false) =>
+  page.run((list, share) => {
     const { app } = (globalThis as any).webstudio;
     return list.map(([name, params]) => {
       if (name) app.engine.command(name, params);
@@ -64,14 +65,17 @@ export const differences = (commands: [string, object][]) =>
       const gpu = app.renderer.readOverGray(doc);
       const cpu = app.engine.composite(0, 0, doc.width, doc.height);
       if (name) app.engine.command("history.undo");
-      let worst = 0;
+      let [worst, many] = [0, 0];
       for (let i = 0; i < cpu.length; i += 4) {
         const a = cpu[i + 3] / 255;
-        for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(gpu[i + c] - (cpu[i + c] * a + 127.5 * (1 - a))));
+        let off = 0;
+        for (let c = 0; c < 3; c++) off = Math.max(off, Math.abs(gpu[i + c] - (cpu[i + c] * a + 127.5 * (1 - a))));
+        worst = Math.max(worst, off);
+        if (off > 2) many++;
       }
-      return Number(worst.toFixed(2));
+      return Number((share ? many / (cpu.length / 4) : worst).toFixed(4));
     });
-  }, commands);
+  }, commands, share);
 
 export const difference = async () => (await differences([["", {}]]))[0]!;
 

@@ -97,7 +97,7 @@ fn mime(path: []const u8) []const u8 {
     const types = .{
         .{ ".html", "text/html; charset=utf-8" }, .{ ".js", "text/javascript; charset=utf-8" },
         .{ ".css", "text/css; charset=utf-8" },   .{ ".wasm", "application/wasm" },
-        .{ ".svg", "image/svg+xml" },             .{ ".webmanifest", "application/manifest+json" },
+        .{ ".ttf", "font/ttf" },                 .{ ".svg", "image/svg+xml" },             .{ ".webmanifest", "application/manifest+json" },
     };
     inline for (types) |t| if (std.mem.endsWith(u8, path, t[0])) return t[1];
     return "application/octet-stream";

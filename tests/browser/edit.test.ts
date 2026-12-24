@@ -82,15 +82,27 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { curves: { points: [{ x: 0, y: 30 }, { x: 90, y: 160 }, { x: 255, y: 220 }] } },
     { hue_saturation: { hue: 75, saturation: 40, lightness: -20 } },
     { brightness_contrast: { brightness: 15, contrast: 35 } },
+    { invert: {} },
+    { exposure: { stops: 0.7, offset: -0.01, gamma: 1.2 } },
+    { vibrance: { vibrance: 70, saturation: -20 } },
+    { color_balance: { low_red: 40, mid_green: -60, high_blue: 80 } },
+    { black_white: { red: 60, green: 20, blue: 30 } },
+    { gradient_map: { from: [40, 0, 90], to: [255, 230, 120] } },
   ];
+  // At the jump of a table, any rounding decides between two far apart values. Those are checked on
+  // solid colors, and for the share of pixels that differ.
+  const stepped = [{ threshold: { level: 120 } }, { posterize: { levels: 5 } }];
   const compare = () => differences(all.map((settings) => ["layer.add_adjustment", { settings }]));
   const soft = await compare();
+  const share = await differences(stepped.map((settings) => ["layer.add_adjustment", { settings }]), true);
   await command("layer.duplicate", { id: 1 });
   await command("paint.fill", { layer: 1, color: [70, 130, 90] });
   await command("layer.delete", { id: 2 });
   await command("paint.stroke", { brush: { layer: 1, color: [240, 200, 30], size: 200, hardness: 0 }, points: [[20, 20, 1], [280, 240, 1]] });
   const solid = await compare();
   console.log("largest difference by adjustment, in 8-bit steps:", { soft, solid });
+  console.log("share of pixels that differ for tables with jumps:", share);
+  for (const w of share) expect(w).toBeLessThan(0.01);
   for (const w of soft) expect(w).toBeLessThanOrEqual(SOFT);
   for (const w of solid) expect(w).toBeLessThanOrEqual(SOLID);
   for (let i = 0; i < 4; i++) await command("history.undo");
