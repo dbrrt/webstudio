@@ -28,7 +28,7 @@ pub const Brush = struct {
     /// Where `clone` and `heal` take pixels from, relative to where they put them.
     offset: [2]i32 = .{ 0, 0 },
 
-    fn valid(b: Brush) bool {
+    pub fn valid(b: Brush) bool {
         if (b.effect != .paint and (b.erase or b.target == .mask)) return false;
         for (b.offset) |v| if (@abs(@as(i64, v)) > 1 << 17) return false;
         return b.size >= 1 and b.size <= 2000 and b.hardness >= 0 and b.hardness <= 1 and b.opacity >= 0 and b.opacity <= 1;
@@ -210,26 +210,19 @@ pub const Stroke = struct {
     }
 };
 
-/// Fills the part of a layer inside the canvas with one solid color, or clears it.
-fn flood(gpa: Allocator, d: *const Document, p: *Plane, offset: [2]i32, b: Brush) !void {
-    const canvas: Rect = .{ .x = -offset[0], .y = -offset[1], .w = d.w, .h = d.h };
+/// Fills `r`, a part of one tile in the layer's own coordinates, with one solid color, or clears it.
+fn flood(gpa: Allocator, p: *Plane, r: Rect, b: Brush) !void {
     const c = b.color;
     const value: [4]u8 = if (p.bpp == 1) @splat(if (b.erase) 0 else gray(c)) else .{ c[0], c[1], c[2], 255 };
-    var ty = @divFloor(canvas.y, tile.size);
-    while (ty * tile.size < canvas.y + canvas.h) : (ty += 1) {
-        var tx = @divFloor(canvas.x, tile.size);
-        while (tx * tile.size < canvas.x + canvas.w) : (tx += 1) {
-            if (b.erase and p.bpp == 4 and !p.tiles.contains(.{ .x = tx, .y = ty })) continue;
-            const t = try p.writable(gpa, .{ .x = tx, .y = ty });
-            const r = canvas.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
-            for (0..@intCast(r.h)) |y| {
-                const row = t.data[((@as(usize, @intCast(r.y - ty * tile.size)) + y) * tile.size + @as(usize, @intCast(r.x - tx * tile.size))) * p.bpp ..][0 .. @as(usize, @intCast(r.w)) * p.bpp];
-                if (p.bpp == 1) @memset(row, value[0]) else if (b.erase) {
-                    // Erasing keeps the color, as the eraser does.
-                    for (std.mem.bytesAsSlice([4]u8, row)) |*q| q[3] = 0;
-                } else @memset(std.mem.bytesAsSlice([4]u8, row), value);
-            }
-        }
+    const key: tile.Key = .{ .x = @divFloor(r.x, tile.size), .y = @divFloor(r.y, tile.size) };
+    if (b.erase and p.bpp == 4 and !p.tiles.contains(key)) return;
+    const t = try p.writable(gpa, key);
+    for (0..@intCast(r.h)) |y| {
+        const row = t.data[((@as(usize, @intCast(r.y - key.y * tile.size)) + y) * tile.size + @as(usize, @intCast(r.x - key.x * tile.size))) * p.bpp ..][0 .. @as(usize, @intCast(r.w)) * p.bpp];
+        if (p.bpp == 1) @memset(row, value[0]) else if (b.erase) {
+            // Erasing keeps the color, as the eraser does.
+            for (std.mem.bytesAsSlice([4]u8, row)) |*q| q[3] = 0;
+        } else @memset(std.mem.bytesAsSlice([4]u8, row), value);
     }
 }
 
@@ -281,28 +274,69 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
     if (any) try p.write(gpa, local, px[0 .. n * bpp]);
 }
 
-/// Fills the selection, or the part of it given by `shape`, which covers the whole document.
-pub fn fill(gpa: Allocator, d: *Document, b: Brush, shape: ?[]const u8) !void {
-    if (!b.valid()) return error.InvalidParams;
-    const p = try target(d, b.layer, b.target);
-    const n = try d.node(b.layer);
-    if (shape == null and d.selection == null and b.opacity == 1) return flood(gpa, d, p, .{ n.x, n.y }, b);
-    var cov: ?Plane = null;
-    defer if (cov) |*c| c.deinit(gpa);
-    if (shape) |s| {
-        cov = .{ .bpp = 1 };
-        try cov.?.write(gpa, d.canvas(), s);
-    }
-    var base = try p.clone(gpa);
-    defer base.deinit(gpa);
-    var y: i32 = 0;
-    while (y < d.h) : (y += tile.size) {
-        var x: i32 = 0;
-        while (x < d.w) : (x += tile.size) {
-            const r = d.canvas().intersect(.{ .x = x, .y = y, .w = tile.size, .h = tile.size });
-            try cover(gpa, d, p, &base, .{ n.x, n.y }, r, if (cov) |*c| c else null, b, null);
+/// A fill or gradient at work, in steps of a few milliseconds.
+pub const Fill = struct {
+    brush: Brush,
+    shade: ?Gradient,
+    /// The layer as it was.
+    base: Plane,
+    /// Limits the fill further than the selection does.
+    shape: ?Plane = null,
+    /// The next part, in the layer's own coordinates.
+    x: i32,
+    y: i32,
+
+    const rows = 64;
+
+    /// Fills the selection, or the part of it given by `shape`, which covers the whole document.
+    pub fn init(gpa: Allocator, d: *Document, b: Brush, shape: ?[]const u8, shade: ?Gradient) !Fill {
+        if (!b.valid()) return error.InvalidParams;
+        if (shade) |*g| if (!g.valid()) return error.InvalidParams;
+        const p = try target(d, b.layer, b.target);
+        const n = try d.node(b.layer);
+        var f: Fill = .{ .brush = b, .shade = shade, .base = try p.clone(gpa), .x = -n.x, .y = -n.y };
+        errdefer f.deinit(gpa);
+        if (shape) |s| {
+            f.shape = .{ .bpp = 1 };
+            try f.shape.?.write(gpa, d.canvas(), s);
         }
+        return f;
     }
+
+    pub fn deinit(f: *Fill, gpa: Allocator) void {
+        f.base.deinit(gpa);
+        if (f.shape) |*s| s.deinit(gpa);
+    }
+
+    pub fn progress(f: *const Fill, d: *Document) f64 {
+        const n = d.node(f.brush.layer) catch return 1;
+        return @as(f64, @floatFromInt(f.y + n.y)) / @as(f64, @floatFromInt(d.h));
+    }
+
+    /// Returns whether everything is filled.
+    pub fn step(f: *Fill, gpa: Allocator, d: *Document) !bool {
+        const b = f.brush;
+        const p = try target(d, b.layer, b.target);
+        const n = try d.node(b.layer);
+        const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
+        // Parts follow the layer's tiles, so that each step touches only one of them.
+        const r = canvas.intersect(.{ .x = @divFloor(f.x, tile.size) * tile.size, .y = @divFloor(f.y, rows) * rows, .w = tile.size, .h = rows });
+        if (f.shape == null and f.shade == null and d.selection == null and b.opacity == 1) try flood(gpa, p, r, b) else {
+            const on: Rect = .{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h };
+            try cover(gpa, d, p, &f.base, .{ n.x, n.y }, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null);
+        }
+        f.x = r.x + r.w;
+        if (f.x < canvas.x + canvas.w) return false;
+        f.x = canvas.x;
+        f.y = r.y + r.h;
+        return f.y >= canvas.y + canvas.h;
+    }
+};
+
+pub fn fill(gpa: Allocator, d: *Document, b: Brush, shape: ?[]const u8) !void {
+    var f: Fill = try .init(gpa, d, b, shape, null);
+    defer f.deinit(gpa);
+    while (!try f.step(gpa, d)) {}
 }
 
 /// A change from the brush's color to another one, across the selection.
@@ -314,6 +348,12 @@ pub const Gradient = struct {
     to: [2]f32,
     end: [3]u8,
     end_opacity: f32 = 1,
+
+    fn valid(g: *const Gradient) bool {
+        for (g.from ++ g.to) |v| if (!(@abs(v) < 1e6)) return false;
+        const far = @abs(g.to[0] - g.from[0]) + @abs(g.to[1] - g.from[1]);
+        return g.brush.effect == .paint and !g.brush.erase and far >= 0.01 and g.end_opacity >= 0 and g.end_opacity <= 1;
+    }
 
     fn at(g: *const Gradient, x: i32, y: i32) struct { color: [3]u8, opacity: f32 } {
         const dx = g.to[0] - g.from[0];
@@ -333,25 +373,6 @@ pub const Gradient = struct {
         return .{ .color = c, .opacity = 1 + (g.end_opacity - 1) * t };
     }
 };
-
-pub fn gradient(gpa: Allocator, d: *Document, g: Gradient) !void {
-    const b = g.brush;
-    for (g.from ++ g.to) |v| if (!(@abs(v) < 1e6)) return error.InvalidParams;
-    const far = @abs(g.to[0] - g.from[0]) + @abs(g.to[1] - g.from[1]);
-    if (!b.valid() or b.effect != .paint or b.erase or !(far >= 0.01) or !(g.end_opacity >= 0 and g.end_opacity <= 1)) return error.InvalidParams;
-    const p = try target(d, b.layer, b.target);
-    const n = try d.node(b.layer);
-    var base = try p.clone(gpa);
-    defer base.deinit(gpa);
-    var y: i32 = 0;
-    while (y < d.h) : (y += tile.size) {
-        var x: i32 = 0;
-        while (x < d.w) : (x += tile.size) {
-            const r = d.canvas().intersect(.{ .x = x, .y = y, .w = tile.size, .h = tile.size });
-            try cover(gpa, d, p, &base, .{ n.x, n.y }, r, null, b, &g);
-        }
-    }
-}
 
 /// The full effect of a retouching brush on the area `r` of `base`, which `px` already holds.
 fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u8, out: []u8, b: Brush) !void {

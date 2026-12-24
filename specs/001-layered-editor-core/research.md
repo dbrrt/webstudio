@@ -46,6 +46,14 @@
 - **Alternatives considered**: Playwright and Puppeteer. Firefox and Safari will need one of these
   or manual checks later.
 
+## Long changes without blocking
+- **Decision**: Filters, fills and the drawing of layer effects keep their position between calls. A
+  command in steps works on its own copy and is recorded at the end. Running a command at once uses the
+  same steps, so both ways give the same pixels. Other changes are refused until it is finished.
+- **Rationale**: Undo, replay and failures stay as they were, because nobody sees an unfinished document.
+- **Alternatives considered**: Queuing later changes (they would act on an image the person has not seen);
+  a worker (see below).
+
 ## Export and save without blocking
 - **Decision**: The engine cuts these jobs into steps on a snapshot, and the shell runs steps for 6 ms at
   a time between frames.

@@ -33,6 +33,9 @@ export const fresh = (width: number, height: number, background: number[] | null
 export const command = (name: string, params: object = {}) =>
   page.run((n, p) => (globalThis as any).webstudio.app.run(n, p) as boolean, name, params);
 
+/** Waits for a change that is made in steps. */
+export const finished = () => page.wait("the change to finish", () => !(globalThis as any).webstudio.app.engine.changing);
+
 export const active = () => page.run(() => (globalThis as any).webstudio.app.engine.state().active);
 
 export const pixel = (x: number, y: number): Promise<number[]> =>

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, difference, differences, fresh, notices, page, pixel, SOFT, SOLID, tool, useBrowser } from "./helpers.ts";
+import { active, command, difference, finished, differences, fresh, notices, page, pixel, SOFT, SOLID, tool, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
@@ -46,6 +46,7 @@ test("picking and filling a color", async () => {
   await command("select.rectangle", { x: 0, y: 0, width: 200, height: 300 });
   await page.run(() => ((globalThis as any).webstudio.app.options.color = [250, 0, 0]));
   await page.key("F", 8);
+  await finished();
   expect(await pixel(199, 10)).toEqual([250, 0, 0, 255]);
   expect(await pixel(200, 10)).toEqual([12, 34, 56, 255]);
 });

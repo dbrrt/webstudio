@@ -139,6 +139,10 @@ interface Exports {
   ws_result_ptr(): number;
   ws_result_len(): number;
   ws_command(ptr: number, len: number): number;
+  ws_change_start(ptr: number, len: number): number;
+  ws_change_step(): number;
+  ws_change_progress(): number;
+  ws_change_cancel(): void;
   ws_commands(): number;
   ws_state(): number;
   ws_probe(ptr: number, len: number): number;
@@ -167,6 +171,8 @@ export class Engine {
   structure = 0;
   /** Identifies the latest export and the latest save. */
   #jobs: object[] = [];
+  /** Identifies the change in progress. */
+  #change: object | null = null;
   #x: Exports;
 
   private constructor(exports: Exports) {
@@ -176,7 +182,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 2) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 3) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -226,6 +232,41 @@ export class Engine {
   command(name: string, params: object = {}, coalesce = ""): void {
     this.#changed();
     this.#check(this.#with([JSON.stringify({ name, params, coalesce })], this.#x.ws_command));
+  }
+
+  /**
+   * Makes a change like `command`, but in short steps between which the interface runs. The document
+   * stays as it is until the end. With `replace`, the change starts from the state before the newest one
+   * and takes its place. Returns false when it was canceled.
+   */
+  async change(name: string, params: object = {}, { replace = false, progress }: { replace?: boolean; progress?: (part: number) => void } = {}): Promise<boolean> {
+    let status = this.#with([JSON.stringify({ name, params, replace })], this.#x.ws_change_start);
+    if (status === 1) this.#check(status);
+    const mine = (this.#change = {});
+    // Short changes finish at once, so that nothing else can come in between.
+    for (let time = 30; ; time = 6) {
+      const end = performance.now() + time;
+      while (status === 2 && performance.now() < end) status = this.#x.ws_change_step();
+      if (status !== 2) {
+        this.#change = null;
+        this.#check(status);
+        this.#changed();
+        return true;
+      }
+      progress?.(this.#x.ws_change_progress());
+      await pause();
+      if (this.#change !== mine) return false;
+    }
+  }
+
+  get changing(): boolean {
+    return this.#change !== null;
+  }
+
+  /** Ends the change in progress, if there is one. The document stays as it was. */
+  cancelChange(): void {
+    this.#change = null;
+    this.#x.ws_change_cancel();
   }
 
   commands(): { name: string; title: string }[] {

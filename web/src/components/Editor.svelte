@@ -14,6 +14,7 @@
   import ToolOptions from "./ToolOptions.svelte";
   import ToolStrip from "./ToolStrip.svelte";
   import TopBar from "./TopBar.svelte";
+  import Working from "./Working.svelte";
   let { app }: { app: App } = $props();
 
   // svelte-ignore state_referenced_locally (the app never changes)
@@ -110,6 +111,9 @@
     </section>
   {/if}
   <div id="notices">
+    {#if app.working && app.dialog?.kind !== "ask"}
+      <div class="notice"><Working {app} /><button type="button" onclick={() => app.cancelChange()}>Cancel</button></div>
+    {/if}
     {#each app.notices as n (n.id)}
       <div class={["notice", { error: n.kind === "error" }]} role={n.kind === "error" ? "alert" : "status"}>
         <span>{n.text}</span><button type="button" onclick={() => app.dismiss(n.id)}>Dismiss</button>
@@ -122,7 +126,7 @@
   <StatusBar {app} doc={app.doc} {action} />
 {/if}
 {#if app.dialog?.kind === "ask"}
-  <AskDialog question={app.dialog.question} done={answered} />
+  <AskDialog {app} question={app.dialog.question} done={answered} />
 {:else if app.dialog?.kind === "export"}
   <ExportDialog {app} done={() => (app.dialog = null)} />
 {:else if app.dialog?.kind === "finder"}

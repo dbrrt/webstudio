@@ -97,51 +97,126 @@ pub fn polygon(gpa: Allocator, d: *const Document, pts: []const Point) ![]u8 {
     return buf;
 }
 
-/// Pixels of the composited image that resemble the one at (x, y).
-pub fn similar(gpa: Allocator, d: *const Document, x: i32, y: i32, tolerance: u8, contiguous: bool) ![]u8 {
-    if (x < 0 or y < 0 or x >= d.w or y >= d.h) return error.InvalidParams;
-    const w: usize = @intCast(d.w);
-    const n = len(d);
-    const img = try gpa.alloc(u8, n * 4);
-    defer gpa.free(img);
-    try composite.render(gpa, d, d.canvas(), img);
-    const buf = try gpa.alloc(u8, n);
-    errdefer gpa.free(buf);
-    const start = @as(usize, @intCast(y)) * w + @as(usize, @intCast(x));
-    const ref = img[start * 4 ..][0..4].*;
-    for (buf, 0..) |*o, i| {
-        const p = img[i * 4 ..][0..4];
-        var ok = true;
-        for (p, ref) |a, b| ok = ok and @abs(@as(i16, a) - b) <= tolerance;
-        o.* = if (ok) 255 else 0;
+/// Finds the pixels of the composited image that resemble one of them, in steps of a few milliseconds.
+pub const Search = struct {
+    tolerance: u8,
+    contiguous: bool,
+    start: usize,
+    img: []u8,
+    /// The result, once finished.
+    buf: []u8,
+    stack: std.ArrayList(u32) = .empty,
+    stage: enum { compose, compare, spread, clean } = .compose,
+    at: usize = 0,
+
+    const portion = 1 << 17;
+
+    pub fn init(gpa: Allocator, d: *const Document, x: i32, y: i32, tolerance: u8, contiguous: bool) !Search {
+        if (x < 0 or y < 0 or x >= d.w or y >= d.h) return error.InvalidParams;
+        const img = try gpa.alloc(u8, len(d) * 4);
+        errdefer gpa.free(img);
+        return .{
+            .tolerance = tolerance,
+            .contiguous = contiguous,
+            .start = @as(usize, @intCast(y)) * @as(usize, @intCast(d.w)) + @as(usize, @intCast(x)),
+            .img = img,
+            .buf = try gpa.alloc(u8, len(d)),
+        };
     }
-    if (!contiguous) return buf;
-    // Mark reached pixels as 1, then turn marks into full coverage.
-    var stack: std.ArrayList(u32) = .empty;
-    defer stack.deinit(gpa);
-    try stack.append(gpa, @intCast(start));
-    while (stack.pop()) |at| {
-        if (buf[at] != 255) continue;
-        const left = at - at % w;
-        var a: usize = at;
-        while (a > left and buf[a - 1] == 255) a -= 1;
-        var b: usize = at;
-        while (b + 1 < left + w and buf[b + 1] == 255) b += 1;
-        @memset(buf[a .. b + 1], 1);
-        for ([2]bool{ left >= w, left + w < n }, 0..) |inside, side| {
-            if (!inside) continue;
-            var open = false;
-            for (a..b + 1) |i| {
-                const j = if (side == 0) i - w else i + w;
-                if (buf[j] == 255) {
-                    if (!open) try stack.append(gpa, @intCast(j));
-                    open = true;
-                } else open = false;
-            }
+
+    pub fn deinit(s: *Search, gpa: Allocator) void {
+        gpa.free(s.img);
+        gpa.free(s.buf);
+        s.stack.deinit(gpa);
+    }
+
+    pub fn progress(s: *const Search) f64 {
+        const done = @as(f64, @floatFromInt(s.at)) / @as(f64, @floatFromInt(s.buf.len));
+        return switch (s.stage) {
+            .compose => done / 2,
+            .compare => 0.5 + done / 4,
+            .spread => 0.75,
+            .clean => 0.9 + done / 10,
+        };
+    }
+
+    /// Returns whether the result is ready.
+    pub fn step(s: *Search, gpa: Allocator, d: *const Document) !bool {
+        const w: usize = @intCast(d.w);
+        const n = s.buf.len;
+        const from = s.at;
+        s.at = @min(n, from + portion);
+        switch (s.stage) {
+            .compose => {
+                const y = from / w;
+                const rows = @min(@max(1, portion / w), @as(usize, @intCast(d.h)) - y);
+                s.at = from + rows * w;
+                try composite.render(gpa, d, .{ .x = 0, .y = @intCast(y), .w = d.w, .h = @intCast(rows) }, s.img[from * 4 .. s.at * 4]);
+                if (s.at < n) return false;
+                s.stage = .compare;
+            },
+            .compare => {
+                const ref = s.img[s.start * 4 ..][0..4].*;
+                for (s.buf[from..s.at], from..) |*o, i| {
+                    const p = s.img[i * 4 ..][0..4];
+                    var ok = true;
+                    for (p, ref) |a, b| ok = ok and @abs(@as(i16, a) - b) <= s.tolerance;
+                    o.* = if (ok) 255 else 0;
+                }
+                if (s.at < n) return false;
+                if (!s.contiguous) return true;
+                try s.stack.append(gpa, @intCast(s.start));
+                s.stage = .spread;
+            },
+            .spread => {
+                if (try s.spread(gpa, w)) return false;
+                s.stage = .clean;
+            },
+            .clean => {
+                for (s.buf[from..s.at]) |*o| o.* = if (o.* == 1) 255 else 0;
+                return s.at == n;
+            },
         }
+        s.at = 0;
+        return false;
     }
-    for (buf) |*o| o.* = if (o.* == 1) 255 else 0;
-    return buf;
+
+    /// Marks reached pixels as 1, which `clean` turns into full coverage. Returns whether there is more.
+    fn spread(s: *Search, gpa: Allocator, w: usize) !bool {
+        const buf = s.buf;
+        var count: usize = 0;
+        while (s.stack.pop()) |at| {
+            if (buf[at] != 255) continue;
+            const left = at - at % w;
+            var a: usize = at;
+            while (a > left and buf[a - 1] == 255) a -= 1;
+            var b: usize = at;
+            while (b + 1 < left + w and buf[b + 1] == 255) b += 1;
+            @memset(buf[a .. b + 1], 1);
+            for ([2]bool{ left >= w, left + w < buf.len }, 0..) |inside, side| {
+                if (!inside) continue;
+                var open = false;
+                for (a..b + 1) |i| {
+                    const j = if (side == 0) i - w else i + w;
+                    if (buf[j] == 255) {
+                        if (!open) try s.stack.append(gpa, @intCast(j));
+                        open = true;
+                    } else open = false;
+                }
+            }
+            count += b + 1 - a;
+            if (count > portion) return true;
+        }
+        return false;
+    }
+};
+
+pub fn similar(gpa: Allocator, d: *const Document, x: i32, y: i32, tolerance: u8, contiguous: bool) ![]u8 {
+    var s: Search = try .init(gpa, d, x, y, tolerance, contiguous);
+    defer s.deinit(gpa);
+    while (!try s.step(gpa, d)) {}
+    defer s.buf = &.{};
+    return s.buf;
 }
 
 /// Three box blurs, which approximate a Gaussian. Outside the document counts as unselected.

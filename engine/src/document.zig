@@ -30,6 +30,7 @@ pub const Error = error{
     BadFile,
     Unsupported,
     Busy,
+    Working,
     Generated,
     NoFont,
 };

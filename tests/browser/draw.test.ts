@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, difference, differences, fresh, notices, page, pixel, SOFT, SOLID, tool, useBrowser } from "./helpers.ts";
+import { active, command, difference, differences, finished, fresh, notices, page, pixel, SOFT, SOLID, tool, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
@@ -17,6 +17,7 @@ test("a gradient follows the drag, and a form does the same without a pointer", 
   await set({ color: [0, 0, 0], back: [255, 0, 0], opacity: 1, fade: false, gradient: "linear" });
   await tool("Gradient");
   await drag([20, 50], [180, 50]);
+  await finished();
   expect((await active()).undo).toBe("Gradient");
   const middle = await pixel(100, 10);
   expect(middle[0]).toBeGreaterThan(115);

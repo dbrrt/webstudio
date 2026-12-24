@@ -5,6 +5,7 @@ const tile = @import("tile.zig");
 const doc = @import("document.zig");
 const Document = doc.Document;
 const Session = @import("session.zig").Session;
+const Work = @import("session.zig").Work;
 const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
 const filter = @import("filter.zig");
@@ -87,6 +88,7 @@ fn command(comptime name: []const u8, comptime title: []const u8, comptime func:
         const label = title;
         const run = func;
         const Params = @typeInfo(@TypeOf(func)).@"fn".params[2].type.?;
+        const in_steps = @typeInfo(@typeInfo(@TypeOf(func)).@"fn".return_type.?).error_union.payload == Work;
         const on_session = @typeInfo(@TypeOf(func)).@"fn".params[1].type.? == *Session;
     };
 }
@@ -150,34 +152,47 @@ pub const list = blk: {
     break :blk out;
 };
 
-const Request = struct { name: []const u8, params: std.json.Value = .null, coalesce: []const u8 = "" };
+/// With `replace`, the command starts from the state before the newest one and takes its place.
+const Request = struct { name: []const u8, params: std.json.Value = .null, coalesce: []const u8 = "", replace: bool = false };
 
 pub fn run(s: *Session, json: []const u8) doc.Error!void {
+    if (try start(s, json)) while (!try s.stepChange()) {};
+}
+
+/// Starts a command that the session then finishes in steps. Returns false when it is finished already.
+pub fn start(s: *Session, json: []const u8) doc.Error!bool {
     var arena_state = std.heap.ArenaAllocator.init(s.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const req = parse(Request, arena, std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) catch |e| return paramError(e)) catch |e| return e;
-    if (s.stroke != null) return error.Busy;
+    try s.idle();
     inline for (registry) |c| {
         if (std.mem.eql(u8, c.id, req.name)) {
             const params = if (c.Params == None) None{} else try parse(c.Params, arena, req.params);
-            if (c.on_session) return c.run(s.gpa, s, params);
-            var d = try (try s.open()).current().clone(s.gpa);
-            change(c, s.gpa, &d, params) catch |e| {
-                d.deinit(s.gpa);
-                return e;
+            if (c.on_session) {
+                try c.run(s.gpa, s, params);
+                return false;
+            }
+            const o = try s.open();
+            if (req.replace and o.pos == 0) return error.NothingToUndo;
+            var d = try o.entries.items[o.pos - @intFromBool(req.replace)].doc.clone(s.gpa);
+            const work: Work = work: {
+                errdefer d.deinit(s.gpa);
+                if (c.in_steps) break :work try c.run(s.gpa, &d, params);
+                try c.run(s.gpa, &d, params);
+                break :work .none;
             };
-            var key: u64 = 0;
-            if (req.coalesce.len > 0) key = std.hash.Wyhash.hash(1, req.coalesce) | 1;
-            return s.commit(d, c.label, key);
+            s.change = .{
+                .doc = d,
+                .label = c.label,
+                .coalesce = if (req.coalesce.len > 0) std.hash.Wyhash.hash(1, req.coalesce) | 1 else 0,
+                .replace = req.replace,
+                .work = work,
+            };
+            return true;
         }
     }
     return error.UnknownCommand;
-}
-
-fn change(comptime c: type, gpa: Allocator, d: *Document, params: c.Params) doc.Error!void {
-    try c.run(gpa, d, params);
-    try style.refresh(gpa, d);
 }
 
 pub fn parse(comptime T: type, arena: Allocator, v: std.json.Value) doc.Error!T {
@@ -408,8 +423,8 @@ fn transformLayer(gpa: Allocator, d: *Document, p: Transform) doc.Error!void {
     try transform.nodes(gpa, d, p.id, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
 }
 
-fn clearPixels(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
-    try paint.fill(gpa, d, .{ .layer = p.id, .erase = true }, null);
+fn clearPixels(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
+    return .{ .fill = try .init(gpa, d, .{ .layer = p.id, .erase = true }, null, null) };
 }
 
 /// Adds a layer drawn from a description. `x` and `y` are where its origin goes.
@@ -511,29 +526,29 @@ fn stroke(gpa: Allocator, d: *Document, p: StrokeParams) doc.Error!void {
     try s.finish(gpa, d);
 }
 
-fn fill(gpa: Allocator, d: *Document, p: paint.Brush) doc.Error!void {
-    try paint.fill(gpa, d, p, null);
+fn fill(gpa: Allocator, d: *Document, p: paint.Brush) doc.Error!Work {
+    return .{ .fill = try .init(gpa, d, p, null, null) };
 }
 
-fn gradient(gpa: Allocator, d: *Document, p: paint.Gradient) doc.Error!void {
-    try paint.gradient(gpa, d, p);
+fn gradient(gpa: Allocator, d: *Document, p: paint.Gradient) doc.Error!Work {
+    return .{ .fill = try .init(gpa, d, p.brush, null, p) };
 }
 
-fn bucket(gpa: Allocator, d: *Document, p: Bucket) doc.Error!void {
+fn bucket(gpa: Allocator, d: *Document, p: Bucket) doc.Error!Work {
+    if (!p.brush.valid()) return error.InvalidParams;
     _ = try paint.target(d, p.brush.layer, p.brush.target);
-    const shape = try select.similar(gpa, d, p.x, p.y, p.tolerance, p.contiguous);
-    defer gpa.free(shape);
-    try paint.fill(gpa, d, p.brush, shape);
+    return .{ .bucket = .{ .search = try .init(gpa, d, p.x, p.y, p.tolerance, p.contiguous), .brush = p.brush } };
 }
 
 fn ApplyFilter(comptime kind: filter.Kind) type {
     return struct { layer: u32, target: paint.Target = .pixels, settings: @FieldType(filter.Filter, @tagName(kind)) = .{} };
 }
 
-fn apply(comptime kind: filter.Kind) fn (Allocator, *Document, ApplyFilter(kind)) doc.Error!void {
+fn apply(comptime kind: filter.Kind) fn (Allocator, *Document, ApplyFilter(kind)) doc.Error!Work {
     return struct {
-        fn run(gpa: Allocator, d: *Document, p: ApplyFilter(kind)) doc.Error!void {
-            try filter.apply(gpa, d, p.layer, p.target, @unionInit(filter.Filter, @tagName(kind), p.settings));
+        fn run(gpa: Allocator, d: *Document, p: ApplyFilter(kind)) doc.Error!Work {
+            const r = try filter.Run.init(gpa, d, p.layer, p.target, @unionInit(filter.Filter, @tagName(kind), p.settings));
+            return if (r) |v| .{ .filter = v } else .none;
         }
     }.run;
 }

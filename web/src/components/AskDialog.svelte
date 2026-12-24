@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { Question, Values } from "../app.svelte.ts";
+  import type { App, Question, Values } from "../app.svelte.ts";
   import Modal from "./Modal.svelte";
-  let { question, done }: { question: Question; done: (v: Values | null) => void } = $props();
+  import Working from "./Working.svelte";
+  let { app, question, done }: { app: App; question: Question; done: (v: Values | null) => void } = $props();
   const values: Values = $state(untrack(() => Object.fromEntries(question.fields.map((f) => [f.key, f.value]))));
   let accepted = false;
   let form: HTMLFormElement;
@@ -31,6 +32,7 @@
         {/if}
       </label>
     {/each}
+    {#if question.change}<div class="wait">{#if app.working}<Working {app} />{/if}</div>{/if}
     <div class="buttons">
       <button type="button" onclick={(e) => e.currentTarget.closest("dialog")!.close()}>Cancel</button>
       <button type="submit" class="primary">{question.submit}</button>

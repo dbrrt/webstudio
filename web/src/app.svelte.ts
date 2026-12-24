@@ -86,6 +86,8 @@ export class App {
   renderer!: Renderer;
   views = new SvelteMap<number, View>();
   saved = new SvelteMap<number, number>();
+  /** The change being made in steps, once it takes long enough to be worth showing. */
+  working: { title: string; part: number } | null = $state.raw(null);
   /** Asks for the canvas to be drawn again. */
   onFrame: () => void = () => {};
 
@@ -99,7 +101,12 @@ export class App {
   /** From where these tools paint to where they take pixels, once the first stroke has started. */
   offset: [number, number] | null = null;
 
-  constructor(readonly engine: Engine) {}
+  /** What each engine command is called. */
+  readonly titles: Map<string, string>;
+
+  constructor(readonly engine: Engine) {
+    this.titles = new Map(engine.commands().map((c) => [c.name, c.title]));
+  }
 
   get doc(): Doc | null {
     return this.state.active;
@@ -191,6 +198,37 @@ export class App {
       this.fail(e);
       return false;
     }
+  }
+
+  /**
+   * Runs an engine command that can take long, while the interface keeps working. Returns whether the
+   * change was made, so not when it failed or was canceled.
+   */
+  async change(name: string, params: object = {}, replace = false): Promise<boolean> {
+    const start = performance.now();
+    const title = this.titles.get(name) ?? name;
+    try {
+      const done = await this.engine.change(name, params, { replace, progress: (part) => {
+        // Nothing flashes up for short work, and screen readers do not hear every step.
+        const shown = Math.floor(part * 20) * 5;
+        if (performance.now() - start > 250 && (this.working?.part !== shown || this.working.title !== title)) this.working = { title, part: shown };
+      } });
+      if (!done) return false;
+      this.working = null;
+      this.refresh();
+      return true;
+    } catch (e) {
+      // A change that was refused leaves the one in progress alone.
+      if (!(e instanceof EngineError && e.code === "Working")) this.working = null;
+      this.fail(e);
+      return false;
+    }
+  }
+
+  /** Ends the change in progress, which leaves the document as it was. */
+  cancelChange(): void {
+    this.engine.cancelChange();
+    this.working = null;
   }
 
   setTypedKeys(on: boolean): void {

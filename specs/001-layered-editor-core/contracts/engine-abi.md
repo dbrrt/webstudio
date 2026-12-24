@@ -1,4 +1,4 @@
-# Contract: Engine ABI, version 2
+# Contract: Engine ABI, version 3
 
 The module exports `memory` and has no imports. Pointers are byte offsets. Text is UTF-8. A status of
 0 is success; otherwise the result buffer holds `{"error": code, "message": text}`. The result buffer
@@ -6,10 +6,12 @@ is valid until the next call. Memory may grow in any call, so views must be recr
 
 | Export | Purpose |
 |--------|---------|
-| `ws_abi_version() u32` | Must equal 2 |
+| `ws_abi_version() u32` | Must equal 3 |
 | `ws_alloc(len) ptr`, `ws_free(ptr, len)` | Input buffers; `ws_alloc` returns 0 on failure |
 | `ws_result_ptr()`, `ws_result_len()` | Result of the previous call |
-| `ws_command(ptr, len)` | Runs `{"name", "params", "coalesce"?}` |
+| `ws_command(ptr, len)` | Runs `{"name", "params", "coalesce"?, "replace"?}` to the end |
+| `ws_change_start(ptr, len)`, `ws_change_step()` | Run the same command in steps: 0 finished and recorded; 1 error, which ends the change; 2 call `ws_change_step` again |
+| `ws_change_progress()`, `ws_change_cancel()` | Part done, 0 to 1; ends the change and leaves the document as it was |
 | `ws_commands()` | Registry as JSON |
 | `ws_state()` | Documents, layers, history and selection as JSON |
 | `ws_probe(ptr, len)` | Detects format and dimensions, and enforces size limits |
@@ -27,4 +29,9 @@ is valid until the next call. Memory may grow in any call, so views must be recr
 | `ws_lut(node)` | 768 bytes: red, green and blue tables of an adjustment |
 | `ws_stroke_begin(ptr, len)`, `ws_stroke_point(x, y, pressure)`, `ws_stroke_end(commit)` | Live strokes |
 
-Commands with the same non-empty `coalesce` value, run in succession, share one history entry.
+Commands with the same non-empty `coalesce` value, run in succession, share one history entry. With `replace`, a command starts from the state before the newest one and takes
+its place.
+
+A change in steps works on its own copy, so the document stays as it was until the last step. In the
+meantime everything else that changes a document fails with `Working`; reading, exporting and saving
+work. Commands without long work do it all in `ws_change_start`, except for drawing layer effects.

@@ -5,7 +5,9 @@ const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
 const doc = @import("document.zig");
 const Document = doc.Document;
+const filter = @import("filter.zig");
 const paint = @import("paint.zig");
+const select = @import("select.zig");
 const style = @import("style.zig");
 
 pub const max_entries = 101;
@@ -33,6 +35,82 @@ pub const Open = struct {
     }
 };
 
+/// The part of a command that takes long enough to be cut into steps.
+pub const Work = union(enum) {
+    none,
+    filter: filter.Run,
+    fill: paint.Fill,
+    /// A fill of the area that a search is still looking for.
+    bucket: struct { search: select.Search, brush: paint.Brush },
+
+    fn deinit(w: *Work, gpa: Allocator) void {
+        switch (w.*) {
+            .none => {},
+            .bucket => |*b| b.search.deinit(gpa),
+            inline else => |*v| v.deinit(gpa),
+        }
+    }
+
+    fn progress(w: *const Work, d: *Document) f64 {
+        return switch (w.*) {
+            .none => 1,
+            .filter => |*f| f.progress(),
+            // The search takes a small part of the time.
+            .fill => |*f| if (f.shape != null) 0.2 + 0.8 * f.progress(d) else f.progress(d),
+            .bucket => |*b| 0.2 * b.search.progress(),
+        };
+    }
+
+    fn step(w: *Work, gpa: Allocator, d: *Document) doc.Error!bool {
+        switch (w.*) {
+            .none => return true,
+            .filter => |*f| return f.step(gpa, d),
+            .fill => |*f| return f.step(gpa, d),
+            .bucket => |*b| {
+                if (!try b.search.step(gpa, d)) return false;
+                const next: Work = .{ .fill = try .init(gpa, d, b.brush, b.search.buf, null) };
+                w.deinit(gpa);
+                w.* = next;
+                return false;
+            },
+        }
+    }
+};
+
+/// A command at work on its own copy of the document, which nobody sees until it is finished.
+pub const Change = struct {
+    doc: Document,
+    label: []const u8,
+    coalesce: u64,
+    /// Whether this replaces the newest state instead of following it.
+    replace: bool,
+    work: Work,
+    effects: ?style.Refresh = null,
+
+    pub fn deinit(c: *Change, gpa: Allocator) void {
+        c.work.deinit(gpa);
+        if (c.effects) |*e| e.deinit(gpa);
+        c.doc.deinit(gpa);
+    }
+
+    /// From 0 to 1.
+    pub fn progress(c: *Change) f64 {
+        const styled = for (c.doc.nodes.items) |*n| {
+            if (n.style != null) break true;
+        } else false;
+        if (c.effects) |*e| return if (styled) 0.5 + e.progress(&c.doc) / 2 else 1;
+        const part = c.work.progress(&c.doc);
+        return if (styled) part / 2 else part;
+    }
+
+    /// Returns whether the copy is finished.
+    pub fn step(c: *Change, gpa: Allocator) doc.Error!bool {
+        if (c.effects) |*e| return e.step(gpa, &c.doc);
+        if (try c.work.step(gpa, &c.doc)) c.effects = .{};
+        return false;
+    }
+};
+
 pub const Session = struct {
     gpa: Allocator,
     docs: std.ArrayList(Open) = .empty,
@@ -44,9 +122,12 @@ pub const Session = struct {
         /// Whether the layer's effects have to be drawn again before anyone looks.
         stale: bool = false,
     } = null,
+    /// A change that is made in steps. Until it is finished, nothing else can change.
+    change: ?Change = null,
 
     pub fn deinit(s: *Session) void {
         s.cancelStroke();
+        s.cancelChange();
         for (s.docs.items) |*d| d.deinit(s.gpa);
         s.docs.deinit(s.gpa);
     }
@@ -54,6 +135,12 @@ pub const Session = struct {
     pub fn open(s: *Session) doc.Error!*Open {
         if (s.docs.items.len == 0) return error.NoDocument;
         return &s.docs.items[s.active];
+    }
+
+    /// Fails while something else is being changed.
+    pub fn idle(s: *const Session) doc.Error!void {
+        if (s.stroke != null) return error.Busy;
+        if (s.change != null) return error.Working;
     }
 
     /// What should be on screen, including a stroke in progress.
@@ -71,7 +158,7 @@ pub const Session = struct {
     pub fn addDocument(s: *Session, d: Document, name: []const u8) !void {
         var owned = d;
         errdefer owned.deinit(s.gpa);
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         var o: Open = .{ .id = s.next_id, .name = try s.gpa.dupe(u8, name) };
         errdefer s.gpa.free(o.name);
         try o.entries.ensureTotalCapacity(s.gpa, 1);
@@ -84,7 +171,7 @@ pub const Session = struct {
     }
 
     pub fn close(s: *Session, id: u32) !void {
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         for (s.docs.items, 0..) |*o, i| if (o.id == id) {
             o.deinit(s.gpa);
             _ = s.docs.orderedRemove(i);
@@ -95,7 +182,7 @@ pub const Session = struct {
     }
 
     pub fn activate(s: *Session, id: u32) !void {
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         for (s.docs.items, 0..) |o, i| if (o.id == id) {
             s.active = i;
             return;
@@ -130,7 +217,7 @@ pub const Session = struct {
     }
 
     pub fn undo(s: *Session) !void {
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         const o = try s.open();
         if (o.pos == 0) return error.NothingToUndo;
         o.entries.items[o.pos].coalesce = 0;
@@ -140,7 +227,7 @@ pub const Session = struct {
     }
 
     pub fn redo(s: *Session) !void {
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         const o = try s.open();
         if (o.pos + 1 >= o.entries.items.len) return error.NothingToRedo;
         o.pos += 1;
@@ -149,7 +236,7 @@ pub const Session = struct {
     }
 
     pub fn beginStroke(s: *Session, brush: paint.Brush) !void {
-        if (s.stroke != null) return error.Busy;
+        try s.idle();
         var d = try (try s.open()).current().clone(s.gpa);
         errdefer d.deinit(s.gpa);
         s.stroke = .{ .stroke = try .begin(s.gpa, &d, brush), .doc = d };
@@ -184,5 +271,31 @@ pub const Session = struct {
             k.doc.deinit(s.gpa);
             s.stroke = null;
         }
+    }
+
+    /// Works on the change for a few milliseconds. Returns whether it is finished and recorded.
+    pub fn stepChange(s: *Session) doc.Error!bool {
+        const c = &(s.change orelse return error.InvalidParams);
+        errdefer s.cancelChange();
+        if (!try c.step(s.gpa)) return false;
+        try s.finishChange();
+        return true;
+    }
+
+    fn finishChange(s: *Session) !void {
+        const c = &s.change.?;
+        c.work.deinit(s.gpa);
+        c.effects.?.deinit(s.gpa);
+        const done = c.*;
+        s.change = null;
+        const o = try s.open();
+        // Recording drops everything after the current state, so stepping back replaces it.
+        if (done.replace) o.pos -= 1;
+        try s.commit(done.doc, done.label, done.coalesce);
+    }
+
+    pub fn cancelChange(s: *Session) void {
+        if (s.change) |*c| c.deinit(s.gpa);
+        s.change = null;
     }
 };

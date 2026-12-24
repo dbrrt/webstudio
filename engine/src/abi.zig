@@ -54,6 +54,7 @@ fn message(e: doc.Error) []const u8 {
         error.Generated => "This layer is drawn from a shape or text. Turn it into pixels before changing them.",
         error.NoFont => "This text uses a font that is not loaded. Add the font, or turn the text into pixels.",
         error.Busy => "Finish the current stroke first.",
+        error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
 }
 
@@ -70,7 +71,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 2;
+    return 3;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -87,6 +88,27 @@ pub export fn ws_result_len() usize {
 
 pub export fn ws_command(ptr: ?[*]const u8, len: usize) u32 {
     return finish(commands.run(&session, slice(ptr, len)));
+}
+
+/// Starts a command that is made in steps. Returns 0 when it is finished already, 1 after an error, 2 when there is more.
+export fn ws_change_start(ptr: ?[*]const u8, len: usize) u32 {
+    const more = commands.start(&session, slice(ptr, len)) catch |e| return finish(e);
+    return if (more) 2 else 0;
+}
+
+/// Does a few milliseconds of work, with the same results as `ws_change_start`. An error ends the change.
+export fn ws_change_step() u32 {
+    const done = session.stepChange() catch |e| return finish(e);
+    return if (done) 0 else 2;
+}
+
+export fn ws_change_progress() f64 {
+    return if (session.change) |*c| c.progress() else 1;
+}
+
+/// Ends the change in progress, if there is one. The document stays as it was.
+export fn ws_change_cancel() void {
+    session.cancelChange();
 }
 
 fn json(v: anytype) doc.Error!void {
@@ -169,7 +191,7 @@ export fn ws_probe(ptr: ?[*]const u8, len: usize) u32 {
 }
 
 fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool) doc.Error!void {
-    if (session.stroke != null) return error.Busy;
+    try session.idle();
     var d: Document = if (as_document) .{ .w = w, .h = h } else try (try session.open()).current().clone(gpa);
     {
         errdefer d.deinit(gpa);

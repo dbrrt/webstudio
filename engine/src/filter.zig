@@ -126,32 +126,81 @@ fn blurLine(b: Box, line: []V, spare: []V, clamp: bool) void {
     // Three passes leave the result in `spare`.
 }
 
-/// Blurs a dense image in place.
-pub fn blur(gpa: Allocator, px: []Px, w: usize, h: usize, sigma: f32, clamp: bool) !void {
-    const b = Box.of(sigma);
+/// About how many pixels one step of longer work covers.
+pub const portion = 1 << 16;
+
+/// Moves a position in `total` rows of `width` pixels on by one step, and returns the rows to do.
+pub fn advance(at: *usize, total: usize, width: usize) [2]usize {
+    const from = at.*;
+    at.* = @min(total, from + @max(1, portion / @max(1, width)));
+    return .{ from, at.* };
+}
+
+/// Blurs a dense image in place, a few lines at a time.
+pub const Blur = struct {
+    px: []Px,
+    w: usize,
+    h: usize,
+    b: Box,
+    clamp: bool,
+    lines: []V,
+    y: usize = 0,
+    x: usize = 0,
+
     const batch = 16;
-    const lines = try gpa.alloc(V, @max(2 * w, (batch + 1) * h));
-    defer gpa.free(lines);
-    const half = lines.len / 2;
-    for (0..h) |y| {
-        const row = px[y * w ..][0..w];
-        for (lines[0..w], row) |*o, p| o.* = @as(@Vector(4, u16), p);
-        blurLine(b, lines[0..w], lines[half..][0..w], clamp);
-        for (row, lines[half..][0..w]) |*o, v| o.* = @as(@Vector(4, u16), @intCast(v));
+
+    pub fn init(gpa: Allocator, px: []Px, w: usize, h: usize, sigma: f32, clamp: bool) !Blur {
+        return .{ .px = px, .w = w, .h = h, .b = .of(sigma), .clamp = clamp, .lines = try gpa.alloc(V, @max(2 * w, (batch + 1) * h)) };
     }
-    // Columns are read several at a time, because neighbours in a row share a cache line.
-    var x: usize = 0;
-    while (x < w) : (x += batch) {
+
+    pub fn deinit(s: *Blur, gpa: Allocator) void {
+        gpa.free(s.lines);
+    }
+
+    pub fn progress(s: *const Blur) f64 {
+        return (ratio(s.y, s.h) + ratio(s.x, s.w)) / 2;
+    }
+
+    /// Returns whether the image is finished.
+    pub fn step(s: *Blur) bool {
+        const w = s.w;
+        const h = s.h;
+        const lines = s.lines;
+        if (s.y < h) {
+            const half = lines.len / 2;
+            const rows = advance(&s.y, h, w);
+            for (rows[0]..rows[1]) |y| {
+                const row = s.px[y * w ..][0..w];
+                for (lines[0..w], row) |*o, p| o.* = @as(@Vector(4, u16), p);
+                blurLine(s.b, lines[0..w], lines[half..][0..w], s.clamp);
+                for (row, lines[half..][0..w]) |*o, v| o.* = @as(@Vector(4, u16), @intCast(v));
+            }
+            return false;
+        }
+        // Columns are read several at a time, because neighbours in a row share a cache line.
+        const x = s.x;
         const n = @min(batch, w - x);
         for (0..h) |y| for (0..n) |i| {
-            lines[(i + 1) * h + y] = @as(@Vector(4, u16), px[y * w + x + i]);
+            lines[(i + 1) * h + y] = @as(@Vector(4, u16), s.px[y * w + x + i]);
         };
         // Each result goes where the previous column was.
-        for (0..n) |i| blurLine(b, lines[(i + 1) * h ..][0..h], lines[i * h ..][0..h], clamp);
+        for (0..n) |i| blurLine(s.b, lines[(i + 1) * h ..][0..h], lines[i * h ..][0..h], s.clamp);
         for (0..h) |y| for (0..n) |i| {
-            px[y * w + x + i] = @as(@Vector(4, u16), @intCast(lines[i * h + y]));
+            s.px[y * w + x + i] = @as(@Vector(4, u16), @intCast(lines[i * h + y]));
         };
+        s.x += n;
+        return s.x == w;
     }
+};
+
+pub fn blur(gpa: Allocator, px: []Px, w: usize, h: usize, sigma: f32, clamp: bool) !void {
+    var b: Blur = try .init(gpa, px, w, h, sigma, clamp);
+    defer b.deinit(gpa);
+    while (!b.step()) {}
+}
+
+pub fn ratio(at: usize, of: usize) f64 {
+    return if (of == 0) 1 else @as(f64, @floatFromInt(at)) / @as(f64, @floatFromInt(of));
 }
 
 /// The pixels a filter reads.
@@ -186,115 +235,212 @@ fn grow(r: Rect, by: i32) Rect {
     return .{ .x = r.x - by, .y = r.y - by, .w = r.w + 2 * by, .h = r.h + 2 * by };
 }
 
-pub fn apply(gpa: Allocator, d: *Document, id: u32, which: paint.Target, f: Filter) doc.Error!void {
-    if (!f.valid()) return error.InvalidParams;
-    const p = try paint.target(d, id, which);
-    const n = try d.node(id);
-    // Everything below is in the layer's own coordinates.
-    const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
-    const content = if (which == .mask) canvas else transform.content(p) orelse return;
-    const inside = canvas.intersect(content);
-    const full = inside.w == canvas.w and inside.h == canvas.h;
-    const spreads = f == .gaussian_blur or f == .motion_blur or f == .pixelate;
-    var area = if (full or !spreads) content else grow(content, f.reach());
-    if (d.selection) |*s| {
-        var r = transform.content(s) orelse return;
-        r.x -= n.x;
-        r.y -= n.y;
-        area = area.intersect(r);
-    }
-    if (area.empty()) return;
-    var from = grow(area, f.reach());
-    if (full) from = from.intersect(content);
-    if (@as(i64, from.w) * from.h > doc.max_pixels) return error.TooLarge;
+/// A filter at work on one layer, in steps of a few milliseconds.
+pub const Run = struct {
+    layer: u32,
+    which: paint.Target,
+    f: Filter,
+    /// What changes, in the layer's own coordinates like everything else here.
+    area: Rect,
+    src: Source,
+    stage: enum { read, prepare, write } = .read,
+    /// The next row or block of the current stage.
+    at: usize = 0,
+    /// The next part to write.
+    x: i32,
+    y: i32,
+    blur: ?Blur = null,
+    taps: std.ArrayList(Tap) = .empty,
 
-    const w: usize = @intCast(from.w);
-    var src: Source = .{ .r = from, .px = try gpa.alloc(Px, w * @as(usize, @intCast(from.h))), .clamp = full };
-    defer gpa.free(src.px);
-    const bpp: usize = p.bpp;
-    {
+    /// Returns null when there is nothing to change.
+    pub fn init(gpa: Allocator, d: *Document, id: u32, which: paint.Target, f: Filter) doc.Error!?Run {
+        if (!f.valid()) return error.InvalidParams;
+        const p = try paint.target(d, id, which);
+        const n = try d.node(id);
+        const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
+        const content = if (which == .mask) canvas else transform.content(p) orelse return null;
+        const inside = canvas.intersect(content);
+        const full = inside.w == canvas.w and inside.h == canvas.h;
+        const spreads = f == .gaussian_blur or f == .motion_blur or f == .pixelate;
+        var area = if (full or !spreads) content else grow(content, f.reach());
+        if (d.selection) |*s| {
+            var r = transform.content(s) orelse return null;
+            r.x -= n.x;
+            r.y -= n.y;
+            area = area.intersect(r);
+        }
+        if (area.empty()) return null;
+        var from = grow(area, f.reach());
+        if (full) from = from.intersect(content);
+        if (@as(i64, from.w) * from.h > doc.max_pixels) return error.TooLarge;
+        return .{
+            .layer = id,
+            .which = which,
+            .f = f,
+            .area = area,
+            .x = area.x,
+            .y = area.y,
+            .src = .{ .r = from, .px = try gpa.alloc(Px, @as(usize, @intCast(from.w)) * @as(usize, @intCast(from.h))), .clamp = full },
+        };
+    }
+
+    pub fn deinit(r: *Run, gpa: Allocator) void {
+        gpa.free(r.src.px);
+        if (r.blur) |*b| b.deinit(gpa);
+        r.taps.deinit(gpa);
+    }
+
+    pub fn progress(r: *const Run) f64 {
+        return switch (r.stage) {
+            .read => 0.05 * ratio(r.at, @intCast(r.src.r.h)),
+            .prepare => 0.05 + if (r.blur) |*b| 0.75 * b.progress() else 0,
+            .write => blk: {
+                const from: f64 = if (r.blur != null) 0.8 else 0.05;
+                break :blk from + (1 - from) * ratio(@intCast(@max(0, r.y - r.area.y)), @intCast(r.area.h));
+            },
+        };
+    }
+
+    /// Returns whether the filter is finished.
+    pub fn step(r: *Run, gpa: Allocator, d: *Document) doc.Error!bool {
+        const p = try paint.target(d, r.layer, r.which);
+        const n = try d.node(r.layer);
+        switch (r.stage) {
+            .read => {
+                try r.read(gpa, p);
+                if (r.at < r.src.r.h) return false;
+                r.at = 0;
+                r.stage = .prepare;
+            },
+            .prepare => {
+                if (!try r.prepare(gpa, n)) return false;
+                r.stage = .write;
+            },
+            .write => {
+                // One loop per kind, so that the kind is not looked up for every pixel.
+                switch (r.f) {
+                    inline else => |settings, kind| try write(kind, gpa, d, n, p, r.piece(), settings, &r.src, r.taps.items),
+                }
+                if (r.next()) return false;
+                if (r.which == .pixels) p.trim(gpa);
+                return true;
+            },
+        }
+        return false;
+    }
+
+    fn read(r: *Run, gpa: Allocator, p: *const Plane) !void {
+        const from = r.src.r;
+        const w: usize = @intCast(from.w);
+        const bpp: usize = p.bpp;
         const row = try gpa.alloc(u8, w * bpp);
         defer gpa.free(row);
-        for (0..@intCast(from.h)) |y| {
+        const rows = advance(&r.at, @intCast(from.h), w);
+        for (rows[0]..rows[1]) |y| {
             p.read(.{ .x = from.x, .y = from.y + @as(i32, @intCast(y)), .w = from.w, .h = 1 }, row);
-            for (src.px[y * w ..][0..w], 0..) |*o, x| {
+            for (r.src.px[y * w ..][0..w], 0..) |*o, x| {
                 const v = row[x * bpp];
                 o.* = load(if (bpp == 1) .{ v, v, v, 255 } else row[x * 4 ..][0..4].*);
+                // The histogram counts straight colors.
+                if (r.f == .median) {
+                    const c = unload(o.*);
+                    o.* = .{ c[0], c[1], c[2], c[3] };
+                }
             }
         }
     }
-    switch (f) {
-        .gaussian_blur => |v| try blur(gpa, src.px, w, @intCast(from.h), v.radius, full),
-        .sharpen => |v| try blur(gpa, src.px, w, @intCast(from.h), v.radius, full),
-        .pixelate => |v| {
-            var y = @divFloor(area.y + n.y, v.size) * v.size - n.y;
-            while (y < area.y + area.h) : (y += v.size) {
-                var x = @divFloor(area.x + n.x, v.size) * v.size - n.x;
-                while (x < area.x + area.w) : (x += v.size) even(&src, .{ .x = x, .y = y, .w = v.size, .h = v.size });
-            }
-        },
-        // The histogram counts straight colors.
-        .median => for (src.px) |*o| {
-            const c = unload(o.*);
-            o.* = .{ c[0], c[1], c[2], c[3] };
-        },
-        else => {},
-    }
-    var steps: std.ArrayList(Step) = .empty;
-    defer steps.deinit(gpa);
-    if (f == .motion_blur) {
-        const v = f.motion_blur;
-        const a = std.math.degreesToRadians(v.angle);
-        const taps: usize = @intFromFloat(@ceil(v.distance));
-        for (0..taps) |i| {
-            const s = @as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(taps - 1)) / 2;
-            const x: i32 = @intFromFloat(@round(s * @cos(a)));
-            const y: i32 = @intFromFloat(@round(-s * @sin(a)));
-            try steps.append(gpa, .{ .x = x, .y = y, .offset = @as(isize, y) * from.w + x });
+
+    /// Does what has to happen before the first pixel is written. Returns whether that is all.
+    fn prepare(r: *Run, gpa: Allocator, n: *const doc.Node) !bool {
+        const src = &r.src;
+        switch (r.f) {
+            .gaussian_blur, .sharpen => {
+                const radius = switch (r.f) {
+                    inline .gaussian_blur, .sharpen => |v| v.radius,
+                    else => unreachable,
+                };
+                if (r.blur == null) r.blur = try .init(gpa, src.px, @intCast(src.r.w), @intCast(src.r.h), radius, src.clamp);
+                return r.blur.?.step();
+            },
+            .pixelate => |v| {
+                const x0 = @divFloor(r.area.x + n.x, v.size) * v.size - n.x;
+                const y0 = @divFloor(r.area.y + n.y, v.size) * v.size - n.y;
+                const across: usize = @intCast(@divFloor(r.area.x + r.area.w - 1 - x0, v.size) + 1);
+                const down: usize = @intCast(@divFloor(r.area.y + r.area.h - 1 - y0, v.size) + 1);
+                const blocks = advance(&r.at, across * down, @intCast(v.size * v.size));
+                for (blocks[0]..blocks[1]) |i|
+                    even(src, .{ .x = x0 + @as(i32, @intCast(i % across)) * v.size, .y = y0 + @as(i32, @intCast(i / across)) * v.size, .w = v.size, .h = v.size });
+                return blocks[1] == across * down;
+            },
+            .motion_blur => |v| {
+                const a = std.math.degreesToRadians(v.angle);
+                const count: usize = @intFromFloat(@ceil(v.distance));
+                for (0..count) |i| {
+                    const s = @as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(count - 1)) / 2;
+                    const x: i32 = @intFromFloat(@round(s * @cos(a)));
+                    const y: i32 = @intFromFloat(@round(-s * @sin(a)));
+                    try r.taps.append(gpa, .{ .x = x, .y = y, .offset = @as(isize, y) * src.r.w + x });
+                }
+                return true;
+            },
+            else => return true,
         }
     }
-    // One loop per kind, so that the kind is not looked up for every pixel.
-    switch (f) {
-        inline else => |settings, kind| try write(kind, gpa, d, n, p, area, settings, &src, steps.items),
+
+    /// The next part to write: some rows of one tile.
+    fn piece(r: *const Run) Rect {
+        const rows: i32 = switch (r.f) {
+            .motion_blur => |v| if (v.distance > 40) 16 else 64,
+            .median => |v| if (v.radius > 4) 8 else 32,
+            else => 128,
+        };
+        return r.area.intersect(.{
+            .x = @divFloor(r.x, tile.size) * tile.size,
+            .y = @divFloor(r.y, rows) * rows,
+            .w = tile.size,
+            .h = rows,
+        });
     }
-    if (which == .pixels) p.trim(gpa);
-}
+
+    fn next(r: *Run) bool {
+        const c = r.piece();
+        r.x = c.x + c.w;
+        if (r.x < r.area.x + r.area.w) return true;
+        r.x = r.area.x;
+        r.y = c.y + c.h;
+        return r.y < r.area.y + r.area.h;
+    }
+};
 
 /// One sample of a motion blur, relative to the pixel.
-const Step = struct { x: i32, y: i32, offset: isize };
+const Tap = struct { x: i32, y: i32, offset: isize };
 
-fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.Node, p: *Plane, area: Rect, settings: anytype, src: *const Source, steps: []const Step) !void {
+/// Writes the result in `r`, which lies within one tile.
+fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.Node, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap) !void {
     const bpp: usize = p.bpp;
     const work = try gpa.create(struct { px: [tile.size * tile.size * 4]u8, sel: [tile.size * tile.size]u8 });
     defer gpa.destroy(work);
-    var ty = @divFloor(area.y, tile.size);
-    while (ty * tile.size < area.y + area.h) : (ty += 1) {
-        var tx = @divFloor(area.x, tile.size);
-        while (tx * tile.size < area.x + area.w) : (tx += 1) {
-            const r = area.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
-            const count: usize = @intCast(r.w * r.h);
-            p.read(r, work.px[0 .. count * bpp]);
-            if (d.selection) |*s| {
-                s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, work.sel[0..count]);
-                if (std.mem.allEqual(u8, work.sel[0..count], 0)) continue;
-            } else @memset(work.sel[0..count], 255);
-            var hist: Histogram = .{};
-            for (0..@intCast(r.h)) |yi| for (0..@intCast(r.w)) |xi| {
-                const i = yi * @as(usize, @intCast(r.w)) + xi;
-                const x = r.x + @as(i32, @intCast(xi));
-                const y = r.y + @as(i32, @intCast(yi));
-                if (kind == .median) hist.move(src, x, y, settings.radius, xi == 0);
-                const k = work.sel[i];
-                if (k == 0) continue;
-                const v = work.px[i * bpp];
-                const old: [4]u8 = if (bpp == 1) .{ v, v, v, 255 } else work.px[i * 4 ..][0..4].*;
-                const new = result(kind, settings, src, steps, &hist, old, x, y, n.x, n.y);
-                const out = if (k == 255) unload(new) else mix(load(old), new, k);
-                if (bpp == 1) work.px[i] = out[0] else work.px[i * 4 ..][0..4].* = out;
-            };
-            try p.write(gpa, r, work.px[0 .. count * bpp]);
-        }
-    }
+    const count: usize = @intCast(r.w * r.h);
+    p.read(r, work.px[0 .. count * bpp]);
+    if (d.selection) |*s| {
+        s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, work.sel[0..count]);
+        if (std.mem.allEqual(u8, work.sel[0..count], 0)) return;
+    } else @memset(work.sel[0..count], 255);
+    var hist: Histogram = .{};
+    for (0..@intCast(r.h)) |yi| for (0..@intCast(r.w)) |xi| {
+        const i = yi * @as(usize, @intCast(r.w)) + xi;
+        const x = r.x + @as(i32, @intCast(xi));
+        const y = r.y + @as(i32, @intCast(yi));
+        if (kind == .median) hist.move(src, x, y, settings.radius, xi == 0);
+        const k = work.sel[i];
+        if (k == 0) continue;
+        const v = work.px[i * bpp];
+        const old: [4]u8 = if (bpp == 1) .{ v, v, v, 255 } else work.px[i * 4 ..][0..4].*;
+        const new = result(kind, settings, src, taps, &hist, old, x, y, n.x, n.y);
+        const out = if (k == 255) unload(new) else mix(load(old), new, k);
+        if (bpp == 1) work.px[i] = out[0] else work.px[i * 4 ..][0..4].* = out;
+    };
+    try p.write(gpa, r, work.px[0 .. count * bpp]);
 }
 
 pub fn unload(p: Px) [4]u8 {
@@ -314,16 +460,16 @@ fn colored(c: [3]f32, old: [4]u8) Px {
     return load(.{ byte(c[0]), byte(c[1]), byte(c[2]), old[3] });
 }
 
-inline fn result(comptime kind: Kind, v: anytype, src: *const Source, steps: []const Step, hist: *const Histogram, old: [4]u8, x: i32, y: i32, ox: i32, oy: i32) Px {
+inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []const Tap, hist: *const Histogram, old: [4]u8, x: i32, y: i32, ox: i32, oy: i32) Px {
     switch (kind) {
         .gaussian_blur, .pixelate => return src.px[src.index(x, y)],
         .motion_blur => {
-            const n: u32 = @intCast(steps.len);
+            const n: u32 = @intCast(taps.len);
             var sum: V = @splat(n / 2);
             if (src.holds(x, y, @intFromFloat(@ceil(v.distance / 2) + 1))) {
                 const at: isize = @intCast(src.index(x, y));
-                for (steps) |q| sum += @as(@Vector(4, u16), src.px[@intCast(at + q.offset)]);
-            } else for (steps) |q| sum += @as(@Vector(4, u16), src.at(x + q.x, y + q.y));
+                for (taps) |q| sum += @as(@Vector(4, u16), src.px[@intCast(at + q.offset)]);
+            } else for (taps) |q| sum += @as(@Vector(4, u16), src.at(x + q.x, y + q.y));
             return @as(@Vector(4, u16), @intCast(sum / @as(V, @splat(n))));
         },
         .sharpen => {

@@ -20,25 +20,36 @@ Times include waiting for the GPU to finish. The budget is 16.7 ms at the 95th p
 
 After a zoom, the sharp image is prepared over about 80 frames. The longest of them took 66 to 76 ms.
 
-## Work that blocks the interface
+## Filters, fills and gradients
 
-WebAssembly on a 4000 × 3000 layer, in milliseconds, one run each. The interface waits during these.
+These run in steps, show their progress and can be canceled. Measured in Chrome on a 4000 × 3000 layer,
+with software drawing, while other programs kept the computer busy; the total times are therefore 2 to 3
+times longer than on an idle one. The longest wait is the longest time in which the interface could not
+react. The first 30 ms of a change are one piece, so that short changes finish at once.
 
-| Action | Time | Action | Time |
-|--------|------|--------|------|
-| Fill, solid / half opaque | 54 / 469 | Sharpen | 1725 |
-| Fill of similar colors | 629 | Add noise | 1017 |
-| Gradient | 1214 | Reduce specks, 2 / 10 px | 2246 / 4884 |
-| Gaussian blur, 4 / 100 px | 1140 / 1080 | Pixelate | 718 |
-| Motion blur, 20 / 200 px | 980 / 3480 | Find edges / Emboss | 1741 / 983 |
-| Shadow on a 3000 × 2500 oval | 705 | Same, 100 px soft and with outline | 1632 |
+| Action | Total | Longest wait | Next longest |
+|--------|-------|--------------|--------------|
+| Gaussian blur, 4 px | 1874 to 2656 ms | 42 ms | 13 ms |
+| Motion blur, 200 px | 5654 ms | 36 ms | 15 ms |
+| Reduce specks, 10 px | 11073 ms | 43 ms | 13 ms |
+| Gradient | 910 ms | 31 ms | 8 ms |
+| Fill, half opaque | 668 ms | 32 ms | 8 ms |
+| Fill of similar colors | 1465 ms | 35 ms | 15 ms |
+
+Showing the result afterwards took another 52 ms. Run in turns with the version before, the new one
+needs between 38% less time (reduce specks) and 15% more (Gaussian blur); a plain solid fill went from
+76 to 104 ms.
+
+## Work that still blocks the interface
+
+On the same size of layer: selecting similar colors, and changing the layer effects of a very large layer
+(0.7 s for a shadow on a 3000 × 2500 oval, 1.6 s for a 100 px soft one with an outline). The engine can
+already draw effects in steps; the sliders in the panel do not use that yet.
 
 One point of a 60 px stroke on a layer with a 12 px shadow takes 4.1 ms at the 95th percentile.
 
 ## Export and save
 
 These run in steps of about 6 ms, and the interface stays usable. Exporting 2400 × 1800 pixels with 4
-layers took 652 ms with a longest interruption of 18.8 ms. The compressed download is 732 KB of the 5 MB
+layers took 652 ms with a longest interruption of 18.8 ms. The compressed download is 735 KB of the 5 MB
 allowed, 413 KB of it for the two fonts.
-
-Next step: run filters in steps as well.

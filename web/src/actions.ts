@@ -87,29 +87,41 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
 
 /** Shows a form whose values take effect on the image while it is open. */
 async function withPreview(app: App, question: Question, command: string, params: (v: Values) => object): Promise<void> {
+  // The values on screen, and those being worked on.
   let shown = "";
+  let next = "";
+  let open = true;
   let timer = 0;
-  const clear = () => {
-    if (shown) app.run("history.undo");
-    shown = "";
-  };
-  const show = (v: Values) => {
-    if (shown === JSON.stringify(v)) return;
-    clear();
-    if (app.run(command, params(v))) shown = JSON.stringify(v);
+  const show = async (v: Values) => {
+    const key = JSON.stringify(v);
+    if (key === (next || shown)) return;
+    if (next) app.cancelChange();
+    next = key;
+    // The preview on screen stays until the new one takes its place.
+    const done = key === shown || (await app.change(command, params(v), !!shown));
+    if (next !== key) return;
+    next = "";
+    if (done) shown = key;
+    // Canceling after the form was accepted takes the last preview away as well.
+    else if (!open && shown) app.run("history.undo");
   };
   const v = await app.ask({ ...question, change: (now) => {
     clearTimeout(timer);
     timer = window.setTimeout(() => show(now), 150);
   } });
   clearTimeout(timer);
-  if (v) show(v);
-  else clear();
+  open = false;
+  if (v) await show(v);
+  else {
+    if (next) app.cancelChange();
+    next = "";
+    if (shown) app.run("history.undo");
+  }
 }
 
 async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
   const on = { layer: app.layer!.id, target: app.target };
-  if (!f.fields.length) return void app.run(`filter.${f.id}`, on);
+  if (!f.fields.length) return void (await app.change(`filter.${f.id}`, on));
   const extra = f.id === "noise" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
   await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (v) => ({ ...on, settings: { ...v, ...extra } }));
 }
@@ -256,6 +268,7 @@ function step(app: App, by: 1 | -1): void {
 export function actions(app: App): Action[] {
   const id = () => app.layer!.id;
   const run = (command: string, params: () => object = () => ({})) => () => app.run(command, params());
+  const change = (command: string, params: () => object) => () => app.change(command, params());
   const brush = (color: Color) => ({ layer: id(), target: app.target, color, opacity: app.options.opacity });
   return [
     { id: "find", title: "Find an action", keys: "Mod+K", run: () => (app.dialog = { kind: "finder" }) },
@@ -265,7 +278,7 @@ export function actions(app: App): Action[] {
     { id: "save", title: "Save document", keys: "Mod+S", needs: "document", run: () => save(app) },
     { id: "export", title: "Export image", asks: true, keys: "Mod+E", needs: "document", run: () => (app.dialog = { kind: "export" }) },
     { id: "close", title: "Close document", needs: "document", run: () => closeDocument(app, app.doc!.id) },
-    { id: "undo", title: "Undo", keys: "Mod+Z", needs: "undo", run: run("history.undo") },
+    { id: "undo", title: "Undo", keys: "Mod+Z", needs: "undo", run: () => (app.engine.changing ? app.cancelChange() : app.run("history.undo")) },
     { id: "redo", title: "Redo", keys: "Mod+Shift+Z", needs: "redo", run: run("history.redo") },
     { id: "image-size", title: "Image size", asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: "Canvas size", asks: true, needs: "document", run: () => resize(app, false) },
@@ -312,8 +325,8 @@ export function actions(app: App): Action[] {
       const v = await app.ask({ title: "Move layer", submit: "Move", fields: [{ key: "dx", label: "Right (px)", value: 0 }, { key: "dy", label: "Down (px)", value: 0 }] });
       if (v) app.run("layer.move", { id: target, dx: v.dx, dy: v.dy });
     } },
-    { id: "fill", title: "Fill with the current color", keys: "Shift+F", needs: "layer", run: run("paint.fill", () => brush(app.options.color)) },
-    { id: "fill-back", title: "Fill with the second color", needs: "layer", run: run("paint.fill", () => brush(app.options.back)) },
+    { id: "fill", title: "Fill with the current color", keys: "Shift+F", needs: "layer", run: change("paint.fill", () => brush(app.options.color)) },
+    { id: "fill-back", title: "Fill with the second color", needs: "layer", run: change("paint.fill", () => brush(app.options.back)) },
     { id: "gradient", title: "Gradient over the layer", asks: true, needs: "layer", run: () => gradientExact(app) },
     { id: "clone-source", title: "Set where to copy from", asks: true, needs: "document", run: async () => {
       const v = await app.ask({ title: "Where clone and heal copy from", submit: "Set", fields: [{ key: "x", label: "From the left (px)", value: app.source?.x ?? 0 }, { key: "y", label: "From the top (px)", value: app.source?.y ?? 0 }] });
@@ -322,7 +335,7 @@ export function actions(app: App): Action[] {
     { id: "typed-keys", title: "Shortcuts without Ctrl or Command", on: () => app.typedKeys, run: () => app.setTypedKeys(!app.typedKeys) },
     { id: "colors-swap", title: "Swap colors", keys: "X", run: () => app.setColors(app.options.back, app.options.color) },
     { id: "colors-reset", title: "Reset colors to black and white", keys: "D", run: () => app.setColors([0, 0, 0], [255, 255, 255]) },
-    { id: "clear", title: "Clear pixels", keys: "Delete", needs: "layer", run: run("layer.clear", () => ({ id: id() })) },
+    { id: "clear", title: "Clear pixels", keys: "Delete", needs: "layer", run: change("layer.clear", () => ({ id: id() })) },
     { id: "mask-add", title: "Add mask", needs: "layer", run: run("mask.add", () => ({ id: id() })) },
     { id: "mask-delete", title: "Delete mask", needs: "mask", run: run("mask.delete", () => ({ id: id() })) },
     { id: "mask-toggle", title: "Turn mask on or off", needs: "mask", run: run("layer.set", () => ({ id: id(), mask_enabled: !app.layer!.mask_enabled })) },

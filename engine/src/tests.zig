@@ -966,3 +966,73 @@ test "a PSD export opens again with the same layers and look" {
     defer gpa.free(merged);
     try t.expectEqualSlices(u8, before, merged);
 }
+
+fn begin(s: *Session, name: []const u8, params: anytype, replace: bool) !bool {
+    const json = try std.json.Stringify.valueAlloc(t.allocator, .{ .name = name, .params = params, .replace = replace }, .{});
+    defer t.allocator.free(json);
+    return commands.start(s, json);
+}
+
+test "a change in steps is only seen when it is finished, and can be canceled at any point" {
+    var s: Session = .{ .gpa = t.allocator };
+    defer s.deinit();
+    try run(&s, "document.create", .{ .width = 600, .height = 500, .background = .{ 255, 255, 255 } });
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 300, .height = 500 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 0, 0, 0 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{ .shadow = .{ .size = 20 }, .stroke = .{ .width = 4 } } });
+    const list = .{
+        .{ "filter.gaussian_blur", .{ .layer = 1, .settings = .{ .radius = 9 } } },
+        .{ "filter.median", .{ .layer = 1 } },
+        .{ "filter.pixelate", .{ .layer = 1 } },
+        .{ "filter.motion_blur", .{ .layer = 1 } },
+        .{ "paint.gradient", .{ .brush = .{ .layer = 1 }, .from = .{ 0, 0 }, .to = .{ 600, 0 }, .end = .{ 255, 0, 0 } } },
+        .{ "paint.bucket", .{ .brush = .{ .layer = 1, .color = .{ 0, 0, 255 } }, .x = 10, .y = 10 } },
+    };
+    inline for (list) |c| {
+        const before = (try s.open()).revision;
+        // Counts the steps once, then stops after each part of them.
+        try t.expect(try begin(&s, c[0], c[1], false));
+        var steps: usize = 1;
+        var last: f64 = 0;
+        while (!try s.stepChange()) : (steps += 1) {
+            const now = s.change.?.progress();
+            try t.expect(now >= last and now <= 1);
+            last = now;
+            try t.expectEqual(before, (try s.open()).revision);
+        }
+        try t.expect(steps > 5);
+        try t.expectEqual(before + 1, (try s.open()).revision);
+        try run(&s, "history.undo", .{});
+        for ([_]usize{ 0, 1, steps / 4, steps / 2, steps - 1 }) |stop| {
+            try t.expect(try begin(&s, c[0], c[1], false));
+            for (0..stop) |_| try t.expect(!try s.stepChange());
+            try t.expectError(error.Working, run(&s, "layer.add", .{}));
+            try t.expectError(error.Working, s.undo());
+            try t.expectError(error.Working, s.beginStroke(.{ .layer = 1 }));
+            s.cancelChange();
+            try t.expectEqual(before + 2, (try s.open()).revision);
+        }
+        // Later commands count from here.
+        try run(&s, "history.redo", .{});
+        try run(&s, "history.undo", .{});
+    }
+}
+
+test "a change can take the place of the newest state" {
+    var s: Session = .{ .gpa = t.allocator };
+    defer s.deinit();
+    try run(&s, "document.create", .{ .width = 20, .height = 10, .background = .{ 200, 200, 200 } });
+    const o = try s.open();
+    try t.expectError(error.NothingToUndo, begin(&s, "paint.fill", .{ .layer = 1 }, true));
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 0, 0, 0 }, .opacity = 0.5 });
+    try t.expect(try begin(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 255, 255 }, .opacity = 0.5 }, true));
+    // Until it is finished, the earlier state stays.
+    try t.expectEqual(100, o.current().nodes.items[0].pixels.rgba(3, 3)[0]);
+    while (!try s.stepChange()) {}
+    try t.expectEqual(1, o.pos);
+    try t.expectEqual(2, o.entries.items.len);
+    try t.expectEqual(228, o.current().nodes.items[0].pixels.rgba(3, 3)[0]);
+    try run(&s, "history.undo", .{});
+    try t.expectEqual(200, o.current().nodes.items[0].pixels.rgba(3, 3)[0]);
+}

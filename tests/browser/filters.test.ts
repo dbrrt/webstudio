@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, fresh, page, pixel, useBrowser } from "./helpers.ts";
+import { active, command, finished, fresh, notices, page, pixel, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
@@ -45,6 +45,62 @@ test("cancelling a filter restores the image", async () => {
 test("filters without settings run at once", async () => {
   await halves();
   await act("filter-find_edges");
+  await finished();
   expect((await pixel(100, 50))[0]).toBeLessThan(20);
   expect((await pixel(50, 50))[0]).toBe(255);
+});
+
+/** Starts a filter that takes seconds, and waits until its progress shows. */
+async function slow(): Promise<void> {
+  await fresh(2400, 1800);
+  await command("paint.gradient", { brush: { layer: 1 }, from: [0, 0], to: [2400, 0], end: [255, 255, 255] });
+  await page.run(() => void (globalThis as any).webstudio.app.change("filter.median", { layer: 1, settings: { radius: 20 } }));
+  await page.wait("the progress", () => !!document.querySelector("#notices progress"));
+}
+
+test("the interface works during a long filter, and changes wait for it", async () => {
+  await slow();
+  // Moving the view works, and nothing of the filter is visible yet.
+  const x = await page.run(() => (globalThis as any).webstudio.app.view.x);
+  await page.run(() => document.querySelector<HTMLElement>("#canvas")!.focus());
+  await page.key("ArrowRight");
+  expect(await page.run(() => (globalThis as any).webstudio.app.view.x)).toBeGreaterThan(x);
+  expect((await active()).undo).toBe("Gradient");
+  expect(await command("layer.add")).toBe(false);
+  expect(await notices()).toContain("Another change is still being made");
+  expect(await page.run(() => (globalThis as any).webstudio.app.engine.changing)).toBe(true);
+  await page.run(() => [...document.querySelectorAll<HTMLElement>("#notices button")].find((b) => b.textContent === "Cancel")!.click());
+  expect(await page.run(() => !!document.querySelector("#notices progress"))).toBe(false);
+  expect((await active()).undo).toBe("Gradient");
+  expect(await command("layer.add")).toBe(true);
+});
+
+test("Escape and undo cancel a long filter", async () => {
+  for (const cancel of [() => page.key("Escape"), () => act("undo")]) {
+    await slow();
+    await cancel();
+    expect(await page.run(() => (globalThis as any).webstudio.app.engine.changing)).toBe(false);
+    expect((await active()).undo).toBe("Gradient");
+  }
+});
+
+test("canceling after the form was accepted leaves no preview behind", async () => {
+  await fresh(2400, 1800);
+  await command("paint.gradient", { brush: { layer: 1 }, from: [0, 0], to: [2400, 0], end: [255, 255, 255] });
+  await act("filter-pixelate");
+  await page.wait("the preview", () => (globalThis as any).webstudio.app.doc.undo === "Pixelate");
+  await page.run(() => {
+    const f = document.querySelector<HTMLInputElement>("dialog input")!;
+    f.value = "2";
+    f.dispatchEvent(new Event("input", { bubbles: true }));
+    f.form!.requestSubmit();
+    const { app } = (globalThis as any).webstudio;
+    const timer = setInterval(() => {
+      if (!app.engine.changing) return;
+      clearInterval(timer);
+      app.cancelChange();
+    });
+  });
+  await page.wait("the preview to go", () => (globalThis as any).webstudio.app.doc.undo === "Gradient");
+  expect(await page.run(() => (globalThis as any).webstudio.app.engine.changing)).toBe(false);
 });

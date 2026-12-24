@@ -66,6 +66,9 @@ pub fn content(p: *const Plane) ?Rect {
     var hi: [2]i32 = @splat(std.math.minInt(i32));
     var it = p.tiles.iterator();
     while (it.next()) |e| {
+        const at = [2]i32{ e.key_ptr.x * tile.size, e.key_ptr.y * tile.size };
+        // A tile inside what is already known cannot add to it.
+        if (at[0] >= lo[0] and at[1] >= lo[1] and at[0] + tile.size - 1 <= hi[0] and at[1] + tile.size - 1 <= hi[1]) continue;
         for (0..tile.size) |y| for (0..tile.size) |x| {
             const i = (y * tile.size + x) * p.bpp;
             const v = if (p.bpp == 4) e.value_ptr.*.data[i + 3] else e.value_ptr.*.data[i];

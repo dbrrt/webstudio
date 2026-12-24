@@ -73,6 +73,8 @@ export class Tools {
     canvas.addEventListener("pointerleave", () => !this.#drag && this.overlay.replaceChildren());
     canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
     window.addEventListener("keydown", (e) => {
+      // An open form has its own use for this key.
+      if (e.key === "Escape" && !this.#drag && !app.dialog && app.engine.changing) app.cancelChange();
       if (e.key === "Escape") this.cancel();
       if (e.key === " " && document.activeElement === canvas) {
         this.#space = true;
@@ -161,6 +163,7 @@ export class Tools {
     const inside = start.x >= 0 && start.y >= 0 && start.x < app.doc.width && start.y < app.doc.height;
     const pixel = { x: Math.floor(start.x), y: Math.floor(start.y) };
     if (tool === "hand") this.#drag = this.#pan(e);
+    else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
     else if (tool === "move") this.#drag = this.#move(start);
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
@@ -176,7 +179,7 @@ export class Tools {
     } else if (tool === "fill") {
       if (inside && app.layer) {
         const brush = { layer: app.layer.id, target: app.target, color: app.options.color, opacity: app.options.opacity };
-        app.run("paint.bucket", { brush, ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous });
+        void app.change("paint.bucket", { brush, ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous });
       }
     } else if (tool === "similar") {
       if (inside) app.run("select.similar", { ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous, combine: this.#combine(e) });
@@ -250,7 +253,7 @@ export class Tools {
         this.overlay.replaceChildren();
         if (!app.layer) return app.notice("Choose a layer first.", "error");
         if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < 1) return app.notice("Drag from where the gradient starts to where it ends.");
-        app.run("paint.gradient", {
+        void app.change("paint.gradient", {
           brush: { layer: app.layer.id, target: app.target, color, opacity }, kind: gradient,
           from: [start.x, start.y], to: [end.x, end.y], end: fade ? color : back, end_opacity: fade ? 0 : 1,
         });

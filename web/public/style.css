@@ -110,6 +110,10 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; backgro
 
 #notices { position: absolute; inset: 12px 12px auto; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
 .notice { pointer-events: auto; display: flex; align-items: center; gap: 12px; max-width: 560px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.working { display: grid; gap: 4px; min-width: 200px; font-variant-numeric: tabular-nums; }
+.working progress { width: 100%; height: 6px; accent-color: var(--accent); }
+/* Keeps its height, so that the buttons below do not move. */
+.wait { min-height: 32px; }
 .notice.error { border-color: var(--bad); }
 
 dialog { width: min(400px, calc(100vw - 32px)); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; }

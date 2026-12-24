@@ -27,7 +27,8 @@ while setting the values.
 - **FR-002**: Filters MUST respect the selection, and work on masks.
 - **FR-003**: A filter MUST NOT darken the edges of a layer that fills the canvas.
 - **FR-004**: Noise MUST be the same when its command is replayed.
+- **FR-005**: A long filter MUST leave the interface usable, show its progress, and be possible to cancel.
 
 ## Out of scope
 
-Filters that stay editable, and filters that run without blocking the interface (T037 in feature 001).
+Filters that stay editable.
