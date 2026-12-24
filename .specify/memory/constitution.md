@@ -1,14 +1,3 @@
-<!--
-Sync Impact Report (remove before committing)
-- Version change: template → 1.0.0 (initial ratification)
-- Principles added: I. Browser-Only and Local-First; II. Zig Engine, Thin Shell;
-  III. WebGL Rendering Checked Against a Reference; IV. One Command Registry;
-  V. Non-Destructive Editing and File Fidelity; VI. Test-First (NON-NEGOTIABLE);
-  VII. Original Work and Clean Provenance
-- Sections added: Technical Constraints and Budgets; Development Workflow and Quality Gates
-- Sections removed: none
-- Deferred TODOs: none
--->
 # WebStudio Constitution
 
 WebStudio is an original layered image editor that runs entirely in the browser.
@@ -92,6 +81,8 @@ not. Recording provenance as work happens is far cheaper than reconstructing it.
 
 - **Toolchain**: The Zig and Bun versions MUST be pinned in the repository. The baselines are Zig
   0.16.0 and Bun 1.3.14.
+- **Browser shell framework**: Interface components MUST be written in Svelte 5 with TypeScript. Input
+  handling, WebGL and engine access stay in plain TypeScript modules without components.
 - **Browser shell tooling**: Bun MUST be used for package management, scripts, bundling and shell unit
   tests. npm, pnpm and yarn MUST NOT be used, and `bun.lock` MUST be the only JavaScript lockfile.
   Bun is a development tool only: it MUST NOT be needed to run WebStudio, and any server component

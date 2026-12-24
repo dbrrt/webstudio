@@ -1,0 +1,131 @@
+import { expect, test } from "bun:test";
+import { active, command, difference, differences, fresh, notices, page, pixel, SOFT, SOLID, tool, useBrowser } from "./helpers.ts";
+
+useBrowser();
+
+test("painting and erasing by dragging, with one undo per stroke", async () => {
+  await fresh(400, 300, null);
+  await page.run(() => Object.assign((globalThis as any).webstudio.app.options, { size: 20, hardness: 1, color: [200, 30, 60] }));
+  await tool("Paint");
+  await page.drag([[50, 150], [200, 150], [350, 150]]);
+  for (let x = 50; x <= 350; x += 25) expect(await pixel(x, 150)).toEqual([200, 30, 60, 255]);
+  await tool("Erase");
+  await page.drag([[200, 100], [200, 200]]);
+  expect((await pixel(200, 150))[3]).toBe(0);
+  await page.key("z", 2);
+  expect((await pixel(200, 150))[3]).toBe(255);
+  await page.key("z", 2);
+  expect((await pixel(200, 150))[3]).toBe(0);
+  expect((await active()).undo).toBe(null);
+});
+
+test("Escape cancels a stroke", async () => {
+  await fresh(400, 300, null);
+  await tool("Paint");
+  await page.mouse("mousePressed", 500, 350);
+  await page.mouse("mouseMoved", 560, 360);
+  await page.key("Escape");
+  await page.mouse("mouseReleased", 560, 360);
+  expect((await active()).undo).toBe(null);
+});
+
+test("painting on a locked layer explains itself", async () => {
+  await fresh(400, 300);
+  await command("layer.set", { id: 1, locked: true });
+  await tool("Paint");
+  await page.drag([[50, 50], [60, 60]]);
+  expect(await notices()).toContain("This layer is locked. Unlock it before changing it.");
+});
+
+test("picking and filling a color", async () => {
+  await fresh(400, 300, [12, 34, 56]);
+  await tool("Pick");
+  await page.drag([[50, 50]]);
+  expect(await page.run(() => [...(globalThis as any).webstudio.app.options.color])).toEqual([12, 34, 56]);
+  await command("layer.add");
+  await command("select.rectangle", { x: 0, y: 0, width: 200, height: 300 });
+  await page.run(() => ((globalThis as any).webstudio.app.options.color = [250, 0, 0]));
+  await page.key("F", 8);
+  expect(await pixel(199, 10)).toEqual([250, 0, 0, 255]);
+  expect(await pixel(200, 10)).toEqual([12, 34, 56, 255]);
+});
+
+test("a selection becomes a mask that can be painted and turned off", async () => {
+  await fresh(400, 300, [0, 120, 0]);
+  await tool("Box");
+  await page.drag([[100, 100], [150, 130], [300, 200]]);
+  await page.drag([[300, 100], [320, 130], [350, 200]], 8);
+  await command("mask.add", { id: 1 });
+  expect((await pixel(50, 50))[3]).toBe(0);
+  expect((await pixel(320, 150))[3]).toBe(255);
+  expect(await difference()).toBeLessThanOrEqual(SOFT);
+  await command("select.none");
+  await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.editMask = true;
+    Object.assign(app.options, { color: [255, 255, 255], size: 40, hardness: 1 });
+  });
+  await tool("Paint");
+  await page.drag([[50, 50], [60, 50]]);
+  expect(await pixel(50, 50)).toEqual([0, 120, 0, 255]);
+  await page.run(() => document.querySelector<HTMLElement>('[aria-label="Mask on"]')!.click());
+  expect((await pixel(10, 290))[3]).toBe(255);
+});
+
+test("adjustments change the view, stay editable and keep pixels", async () => {
+  await fresh(300, 260, null);
+  const strokes: [number[], number][] = [[[220, 80, 40], 40], [[40, 160, 220], 120], [[120, 120, 120], 200]];
+  for (const [color, y] of strokes) await command("paint.stroke", { brush: { layer: 1, color, size: 80, hardness: 0 }, points: [[10, y, 1], [290, y, 1]] });
+  const before = await pixel(150, 40);
+  const all = [
+    { levels: { in_black: 20, in_white: 220, gamma: 1.4, out_black: 10, out_white: 250 } },
+    { curves: { points: [{ x: 0, y: 30 }, { x: 90, y: 160 }, { x: 255, y: 220 }] } },
+    { hue_saturation: { hue: 75, saturation: 40, lightness: -20 } },
+    { brightness_contrast: { brightness: 15, contrast: 35 } },
+  ];
+  const compare = () => differences(all.map((settings) => ["layer.add_adjustment", { settings }]));
+  const soft = await compare();
+  await command("layer.duplicate", { id: 1 });
+  await command("paint.fill", { layer: 1, color: [70, 130, 90] });
+  await command("layer.delete", { id: 2 });
+  await command("paint.stroke", { brush: { layer: 1, color: [240, 200, 30], size: 200, hardness: 0 }, points: [[20, 20, 1], [280, 240, 1]] });
+  const solid = await compare();
+  console.log("largest difference by adjustment, in 8-bit steps:", { soft, solid });
+  for (const w of soft) expect(w).toBeLessThanOrEqual(SOFT);
+  for (const w of solid) expect(w).toBeLessThanOrEqual(SOLID);
+  for (let i = 0; i < 4; i++) await command("history.undo");
+  await command("layer.add_adjustment", { settings: all[0] });
+  await page.run(() => {
+    const s = document.querySelector<HTMLInputElement>('[aria-label="Lightest output"]')!;
+    s.value = "0";
+    s.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect((await pixel(150, 40))[0]).toBeLessThan(15);
+  await command("layer.delete", { id: 2 });
+  expect(await pixel(150, 40)).toEqual(before);
+});
+
+test("pen pressure changes the stroke", async () => {
+  await fresh(400, 300, null);
+  await tool("Paint");
+  const width = (y: number) => page.run((row) => {
+    const px = (globalThis as any).webstudio.app.engine.composite(200, row - 40, 1, 80);
+    let n = 0;
+    for (let i = 3; i < px.length; i += 4) n += px[i] > 127 ? 1 : 0;
+    return n;
+  }, y);
+  await page.run(() => Object.assign((globalThis as any).webstudio.app.options, { size: 40, hardness: 1, pressureSize: true }));
+  for (const [y, force] of [[80, 0.25], [200, 1]] as const) {
+    const at = await page.run((yy) => {
+      const { app } = (globalThis as any).webstudio;
+      const r = app.renderer.canvas.getBoundingClientRect();
+      return [150, 250].map((x) => [r.x + ((x - app.view.x) * app.view.scale) / app.dpr, r.y + ((yy - app.view.y) * app.view.scale) / app.dpr]);
+    }, y);
+    const pen = (type: string, p: number[]) => page.send("Input.dispatchMouseEvent", { type, x: p[0], y: p[1], button: "left", buttons: type === "mouseReleased" ? 0 : 1, pointerType: "pen", force, clickCount: 1 });
+    await pen("mousePressed", at[0]!);
+    await pen("mouseMoved", at[1]!);
+    await pen("mouseReleased", at[1]!);
+  }
+  const [light, heavy] = [await width(80), await width(200)];
+  expect(heavy).toBeGreaterThan(light * 2);
+});

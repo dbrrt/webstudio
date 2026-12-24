@@ -1,0 +1,168 @@
+//! Open documents and their history. Every change runs on a copy that replaces the original only
+//! when it succeeds.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tile = @import("tile.zig");
+const doc = @import("document.zig");
+const Document = doc.Document;
+const paint = @import("paint.zig");
+
+pub const max_entries = 101;
+/// Undo history gives up its oldest entries above this much pixel data.
+pub const history_bytes = 1536 * 1024 * 1024;
+
+const Entry = struct { doc: Document, label: []const u8, coalesce: u64 };
+
+pub const Open = struct {
+    id: u32,
+    name: []u8,
+    entries: std.ArrayList(Entry) = .empty,
+    pos: usize = 0,
+    /// Counts changes, including undo and redo.
+    revision: u32 = 0,
+
+    pub fn current(o: *Open) *Document {
+        return &o.entries.items[o.pos].doc;
+    }
+
+    fn deinit(o: *Open, gpa: Allocator) void {
+        for (o.entries.items) |*e| e.doc.deinit(gpa);
+        o.entries.deinit(gpa);
+        gpa.free(o.name);
+    }
+};
+
+pub const Session = struct {
+    gpa: Allocator,
+    docs: std.ArrayList(Open) = .empty,
+    active: usize = 0,
+    next_id: u32 = 1,
+    stroke: ?struct { stroke: paint.Stroke, doc: Document } = null,
+
+    pub fn deinit(s: *Session) void {
+        s.cancelStroke();
+        for (s.docs.items) |*d| d.deinit(s.gpa);
+        s.docs.deinit(s.gpa);
+    }
+
+    pub fn open(s: *Session) doc.Error!*Open {
+        if (s.docs.items.len == 0) return error.NoDocument;
+        return &s.docs.items[s.active];
+    }
+
+    /// What should be on screen, including a stroke in progress.
+    pub fn visible(s: *Session) doc.Error!*Document {
+        if (s.stroke) |*k| return &k.doc;
+        return (try s.open()).current();
+    }
+
+    /// Takes ownership of `d`, also on failure.
+    pub fn addDocument(s: *Session, d: Document, name: []const u8) !void {
+        var owned = d;
+        errdefer owned.deinit(s.gpa);
+        if (s.stroke != null) return error.Busy;
+        var o: Open = .{ .id = s.next_id, .name = try s.gpa.dupe(u8, name) };
+        errdefer s.gpa.free(o.name);
+        try o.entries.ensureTotalCapacity(s.gpa, 1);
+        errdefer o.entries.deinit(s.gpa);
+        try s.docs.ensureUnusedCapacity(s.gpa, 1);
+        o.entries.appendAssumeCapacity(.{ .doc = owned, .label = "Open", .coalesce = 0 });
+        s.docs.appendAssumeCapacity(o);
+        s.next_id += 1;
+        s.active = s.docs.items.len - 1;
+    }
+
+    pub fn close(s: *Session, id: u32) !void {
+        if (s.stroke != null) return error.Busy;
+        for (s.docs.items, 0..) |*o, i| if (o.id == id) {
+            o.deinit(s.gpa);
+            _ = s.docs.orderedRemove(i);
+            if (s.active > i or s.active >= s.docs.items.len) s.active -|= 1;
+            return;
+        };
+        return error.NoDocument;
+    }
+
+    pub fn activate(s: *Session, id: u32) !void {
+        if (s.stroke != null) return error.Busy;
+        for (s.docs.items, 0..) |o, i| if (o.id == id) {
+            s.active = i;
+            return;
+        };
+        return error.NoDocument;
+    }
+
+    /// Records a changed copy as the newest state. Takes ownership of `d`, also on failure.
+    pub fn commit(s: *Session, d: Document, label: []const u8, coalesce: u64) !void {
+        var owned = d;
+        errdefer owned.deinit(s.gpa);
+        const o = try s.open();
+        try o.entries.ensureTotalCapacity(s.gpa, o.pos + 2);
+        while (o.entries.items.len > o.pos + 1) {
+            var e = o.entries.pop().?;
+            e.doc.deinit(s.gpa);
+        }
+        const last = &o.entries.items[o.pos];
+        if (coalesce != 0 and last.coalesce == coalesce) {
+            last.doc.deinit(s.gpa);
+            last.doc = owned;
+        } else {
+            o.entries.appendAssumeCapacity(.{ .doc = owned, .label = label, .coalesce = coalesce });
+            o.pos += 1;
+        }
+        o.revision += 1;
+        while (o.pos > 0 and (o.entries.items.len > max_entries or tile.live_bytes > history_bytes)) {
+            var e = o.entries.orderedRemove(0);
+            e.doc.deinit(s.gpa);
+            o.pos -= 1;
+        }
+    }
+
+    pub fn undo(s: *Session) !void {
+        if (s.stroke != null) return error.Busy;
+        const o = try s.open();
+        if (o.pos == 0) return error.NothingToUndo;
+        o.entries.items[o.pos].coalesce = 0;
+        o.pos -= 1;
+        o.entries.items[o.pos].coalesce = 0;
+        o.revision += 1;
+    }
+
+    pub fn redo(s: *Session) !void {
+        if (s.stroke != null) return error.Busy;
+        const o = try s.open();
+        if (o.pos + 1 >= o.entries.items.len) return error.NothingToRedo;
+        o.pos += 1;
+        o.entries.items[o.pos].coalesce = 0;
+        o.revision += 1;
+    }
+
+    pub fn beginStroke(s: *Session, brush: paint.Brush) !void {
+        if (s.stroke != null) return error.Busy;
+        var d = try (try s.open()).current().clone(s.gpa);
+        errdefer d.deinit(s.gpa);
+        s.stroke = .{ .stroke = try .begin(s.gpa, &d, brush), .doc = d };
+    }
+
+    pub fn strokePoint(s: *Session, x: f32, y: f32, pressure: f32) !void {
+        const k = &(s.stroke orelse return error.InvalidParams);
+        try k.stroke.point(s.gpa, &k.doc, x, y, pressure);
+    }
+
+    pub fn endStroke(s: *Session) !void {
+        const k = &(s.stroke orelse return error.InvalidParams);
+        const label = if (k.stroke.brush.erase) "Erase" else "Paint";
+        k.stroke.deinit(s.gpa);
+        const d = k.doc;
+        s.stroke = null;
+        try s.commit(d, label, 0);
+    }
+
+    pub fn cancelStroke(s: *Session) void {
+        if (s.stroke) |*k| {
+            k.stroke.deinit(s.gpa);
+            k.doc.deinit(s.gpa);
+            s.stroke = null;
+        }
+    }
+};

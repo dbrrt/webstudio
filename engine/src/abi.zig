@@ -1,0 +1,340 @@
+//! WebAssembly interface; see specs/001-layered-editor-core/contracts/engine-abi.md.
+const std = @import("std");
+const tile = @import("tile.zig");
+const doc = @import("document.zig");
+const Document = doc.Document;
+const commands = @import("commands.zig");
+const composite = @import("composite.zig");
+const format = @import("format.zig");
+const paint = @import("paint.zig");
+const png = @import("png.zig");
+const probe = @import("probe.zig");
+const psd = @import("psd.zig");
+const Session = @import("session.zig").Session;
+const transform = @import("transform.zig");
+
+const gpa = if (@import("builtin").target.cpu.arch.isWasm()) std.heap.wasm_allocator else std.testing.allocator;
+var session: Session = .{ .gpa = gpa };
+var result: []u8 = &.{};
+
+fn setResult(bytes: []u8) void {
+    gpa.free(result);
+    result = bytes;
+}
+
+fn message(e: doc.Error) []const u8 {
+    return switch (e) {
+        error.OutOfMemory => "There is not enough memory for this. Nothing was changed.",
+        error.TooLarge => "This is too large. The limit is 16384 pixels per side and 100 megapixels in total.",
+        error.NoDocument => "No document is open.",
+        error.NoSuchLayer => "Choose a layer first.",
+        error.NotPaintable => "This kind of layer has no pixels to change. Choose a pixel layer, or its mask.",
+        error.LayerHidden => "This layer is hidden. Show it before changing it.",
+        error.LayerLocked => "This layer is locked. Unlock it before changing it.",
+        error.InvalidParams => "That value is not allowed here.",
+        error.UnknownCommand => "This command does not exist.",
+        error.NoSelection => "Select an area first.",
+        error.NoMask => "This layer has no mask.",
+        error.NothingToUndo => "There is nothing to undo.",
+        error.NothingToRedo => "There is nothing to redo.",
+        error.BadFile => "This file is damaged or incomplete.",
+        error.Unsupported => "This kind of file is not supported.",
+        error.Busy => "Finish the current stroke first.",
+    };
+}
+
+fn finish(r: doc.Error!void) u32 {
+    r catch |e| {
+        setResult(std.fmt.allocPrint(gpa, "{{\"error\":\"{s}\",\"message\":\"{s}\"}}", .{ @errorName(e), message(e) }) catch &.{});
+        return 1;
+    };
+    return 0;
+}
+
+fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
+    return if (len == 0) "" else ptr.?[0..len];
+}
+
+export fn ws_abi_version() u32 {
+    return 1;
+}
+export fn ws_alloc(len: usize) ?[*]u8 {
+    return (gpa.alloc(u8, len) catch return null).ptr;
+}
+export fn ws_free(ptr: [*]u8, len: usize) void {
+    gpa.free(ptr[0..len]);
+}
+export fn ws_result_ptr() [*]const u8 {
+    return result.ptr;
+}
+export fn ws_result_len() usize {
+    return result.len;
+}
+
+export fn ws_command(ptr: ?[*]const u8, len: usize) u32 {
+    return finish(commands.run(&session, slice(ptr, len)));
+}
+
+fn json(v: anytype) doc.Error!void {
+    setResult(try std.json.Stringify.valueAlloc(gpa, v, .{}));
+}
+
+export fn ws_commands() u32 {
+    return finish(json(commands.list));
+}
+
+const LayerState = struct {
+    id: u32,
+    parent: u32,
+    kind: doc.Kind,
+    name: []const u8,
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    mode: @import("blend.zig").Mode,
+    x: i32,
+    y: i32,
+    mask: bool,
+    mask_fill: u8,
+    mask_enabled: bool,
+    adjustment: ?commands.Settings,
+};
+
+fn state() doc.Error!void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Tab = struct { id: u32, name: []const u8, revision: u32 };
+    const tabs = try arena.alloc(Tab, session.docs.items.len);
+    for (tabs, session.docs.items) |*t, o| t.* = .{ .id = o.id, .name = o.name, .revision = o.revision };
+    if (session.docs.items.len == 0) return json(.{ .documents = tabs, .active = null });
+    const o = try session.open();
+    const d = try session.visible();
+    const layers = try arena.alloc(LayerState, d.nodes.items.len);
+    for (layers, d.nodes.items) |*l, *n| l.* = .{
+        .id = n.id,
+        .parent = n.parent,
+        .kind = n.kind,
+        .name = n.name,
+        .visible = n.visible,
+        .locked = n.locked,
+        .opacity = n.opacity,
+        .mode = n.mode,
+        .x = n.x,
+        .y = n.y,
+        .mask = n.mask != null,
+        .mask_fill = if (n.mask) |m| m.fill else 255,
+        .mask_enabled = n.mask_enabled,
+        .adjustment = if (n.adjustment) |*a| .from(a) else null,
+    };
+    const items = o.entries.items;
+    try json(.{ .documents = tabs, .active = .{
+        .id = o.id,
+        .width = d.w,
+        .height = d.h,
+        .layer = d.active,
+        .layers = layers,
+        .selection = d.selection != null,
+        .undo = if (o.pos > 0) items[o.pos].label else null,
+        .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
+    } });
+}
+
+export fn ws_state() u32 {
+    return finish(state());
+}
+
+export fn ws_probe(ptr: ?[*]const u8, len: usize) u32 {
+    return finish(if (probe.probe(slice(ptr, len))) |i| json(i) else |e| e);
+}
+
+fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool) doc.Error!void {
+    if (session.stroke != null) return error.Busy;
+    var d: Document = if (as_document) .{ .w = w, .h = h } else try (try session.open()).current().clone(gpa);
+    {
+        errdefer d.deinit(gpa);
+        const n = try d.add(gpa, .pixel, if (as_document) "Background" else "Image");
+        if (name.len > 0) n.setName(gpa, name) catch |e| if (e == error.OutOfMemory) return e;
+        if (!as_document) {
+            n.x = @divFloor(d.w - w, 2);
+            n.y = @divFloor(d.h - h, 2);
+        }
+        try n.pixels.write(gpa, .{ .x = 0, .y = 0, .w = w, .h = h }, px);
+        n.pixels.trim(gpa);
+    }
+    if (as_document) try session.addDocument(d, if (name.len > 0) name else "Untitled") else try session.commit(d, "Add image", 0);
+}
+
+export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
+    doc.checkSize(w, h) catch |e| return finish(e);
+    return finish(addImage(slice(ptr, @intCast(w * h * 4)), w, h, slice(name, name_len), as_document != 0));
+}
+
+fn open(bytes: []const u8, name: []const u8) doc.Error!void {
+    var warnings: psd.Warnings = .{};
+    const d = switch ((try probe.probe(bytes)).format) {
+        .native => try format.load(gpa, bytes),
+        .psd => try psd.load(gpa, bytes, &warnings),
+        else => return error.Unsupported,
+    };
+    try session.addDocument(d, name);
+    try json(.{ .warnings = warnings.items[0..warnings.len] });
+}
+
+export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize) u32 {
+    return finish(open(slice(ptr, len), slice(name, name_len)));
+}
+
+fn save(encoding: u32) doc.Error!void {
+    if (encoding > 2) return error.InvalidParams;
+    setResult(try format.save(gpa, (try session.open()).current(), @enumFromInt(encoding)));
+}
+
+export fn ws_save(encoding: u32) u32 {
+    return finish(save(encoding));
+}
+
+/// Flattens at the given scale. The caller owns the pixels.
+fn flatten(scale: f64, w: *u32, h: *u32) doc.Error![]u8 {
+    if (!(scale >= 0.01 and scale <= 4)) return error.InvalidParams;
+    const d = (try session.open()).current();
+    const dw: f64 = @floatFromInt(d.w);
+    const dh: f64 = @floatFromInt(d.h);
+    const ow: i32 = @intFromFloat(@max(1, @round(dw * scale)));
+    const oh: i32 = @intFromFloat(@max(1, @round(dh * scale)));
+    try doc.checkSize(ow, oh);
+    w.* = @intCast(ow);
+    h.* = @intCast(oh);
+    const full = try gpa.alloc(u8, @intCast(d.w * d.h * 4));
+    errdefer gpa.free(full);
+    try composite.render(gpa, d, d.canvas(), full);
+    if (ow == d.w and oh == d.h) return full;
+    var p: tile.Plane = .{ .bpp = 4 };
+    defer p.deinit(gpa);
+    try p.write(gpa, d.canvas(), full);
+    var q = try transform.resample(gpa, &p, .{ .a = @as(f64, @floatFromInt(ow)) / dw, .d = @as(f64, @floatFromInt(oh)) / dh });
+    defer q.deinit(gpa);
+    const out = try gpa.alloc(u8, @as(usize, w.*) * h.* * 4);
+    q.read(.{ .x = 0, .y = 0, .w = ow, .h = oh }, out);
+    gpa.free(full);
+    return out;
+}
+
+fn exportAs(scale: f64, as_png: bool) doc.Error!void {
+    var w: u32 = 0;
+    var h: u32 = 0;
+    const px = try flatten(scale, &w, &h);
+    if (!as_png) return setResult(px);
+    defer gpa.free(px);
+    setResult(try png.encode(gpa, w, h, px));
+}
+
+export fn ws_export_png(scale: f64) u32 {
+    return finish(exportAs(scale, true));
+}
+export fn ws_export_rgba(scale: f64) u32 {
+    return finish(exportAs(scale, false));
+}
+
+fn compositeArea(r: tile.Rect) doc.Error!void {
+    try doc.checkSize(r.w, r.h);
+    const d = try session.visible();
+    const out = try gpa.alloc(u8, @intCast(r.w * r.h * 4));
+    errdefer gpa.free(out);
+    try composite.render(gpa, d, r, out);
+    setResult(out);
+}
+
+export fn ws_composite(x: i32, y: i32, w: i32, h: i32) u32 {
+    if (@abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return finish(error.InvalidParams);
+    return finish(compositeArea(.{ .x = x, .y = y, .w = w, .h = h }));
+}
+
+fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
+    const d = try session.visible();
+    return switch (which) {
+        0 => &(try d.node(id)).pixels,
+        1 => if ((try d.node(id)).mask) |*m| m else null,
+        2 => if (d.selection) |*s| s else null,
+        else => error.InvalidParams,
+    };
+}
+
+fn coarse(id: u32, which: u32, level: u32, x: i32, y: i32) doc.Error!void {
+    const p = try plane(id, which) orelse return error.InvalidParams;
+    if (level < 1 or level > 4 or @abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return error.InvalidParams;
+    const out = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
+    p.coarse(.{ .x = x, .y = y }, @intCast(level), out);
+    setResult(out);
+}
+
+export fn ws_coarse(id: u32, which: u32, level: u32, x: i32, y: i32) u32 {
+    return finish(coarse(id, which, level, x, y));
+}
+
+fn tiles(id: u32, which: u32) doc.Error!void {
+    const p = try plane(id, which);
+    const out = try gpa.alloc(u8, if (p) |q| q.tiles.count() * 16 else 0);
+    if (p) |q| {
+        var it = q.tiles.iterator();
+        var i: usize = 0;
+        while (it.next()) |e| : (i += 16) {
+            const t = e.value_ptr.*;
+            for ([4]u32{ @bitCast(e.key_ptr.x), @bitCast(e.key_ptr.y), t.gen, @truncate(@intFromPtr(t.data.ptr)) }, 0..) |v, j|
+                std.mem.writeInt(u32, out[i + j * 4 ..][0..4], v, .little);
+        }
+    }
+    setResult(out);
+}
+
+export fn ws_tiles(id: u32, which: u32) u32 {
+    return finish(tiles(id, which));
+}
+
+fn lut(id: u32) doc.Error!void {
+    const a = (try (try session.visible()).node(id)).adjustment orelse return error.InvalidParams;
+    const out = try gpa.alloc(u8, 768);
+    const t = a.table();
+    for (0..3) |i| @memcpy(out[i * 256 ..][0..256], &t);
+    setResult(out);
+}
+
+export fn ws_lut(id: u32) u32 {
+    return finish(lut(id));
+}
+
+fn strokeBegin(bytes: []const u8) doc.Error!void {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), bytes, .{}) catch return error.InvalidParams;
+    try session.beginStroke(try commands.parse(paint.Brush, arena.allocator(), v));
+}
+
+export fn ws_stroke_begin(ptr: ?[*]const u8, len: usize) u32 {
+    return finish(strokeBegin(slice(ptr, len)));
+}
+export fn ws_stroke_point(x: f32, y: f32, pressure: f32) u32 {
+    return finish(session.strokePoint(x, y, pressure));
+}
+export fn ws_stroke_end(keep: u32) u32 {
+    if (keep != 0) return finish(session.endStroke());
+    session.cancelStroke();
+    return 0;
+}
+
+test "interface" {
+    defer {
+        session.deinit();
+        session = .{ .gpa = gpa };
+        setResult(&.{});
+    }
+    const make = "{\"name\":\"document.create\",\"params\":{\"width\":300,\"height\":200,\"background\":[10,20,30]}}";
+    try std.testing.expectEqual(0, ws_command(make, make.len));
+    try std.testing.expectEqual(0, ws_state());
+    try std.testing.expect(std.mem.indexOf(u8, result, "\"width\":300") != null);
+    try std.testing.expectEqual(0, ws_export_png(0.5));
+    const info = try probe.probe(result);
+    try std.testing.expectEqual(150, info.width);
+    try std.testing.expectEqual(1, ws_command("{}", 2));
+    try std.testing.expect(std.mem.indexOf(u8, result, "InvalidParams") != null);
+}
