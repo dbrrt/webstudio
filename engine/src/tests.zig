@@ -123,6 +123,52 @@ test "a histogram counts every visible pixel once" {
     }
 }
 
+test "automatic levels use the whole range" {
+    var s = try new(256, 40, null);
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 60, 80, 20 } }, .from = .{ 0, 0 }, .to = .{ 255, 0 }, .end = .{ 180, 140, 90 } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    // Each channel by itself, all by the same amount, and with an even middle.
+    for ([_][]const u8{ "levels", "contrast", "color" }) |kind| {
+        try run(&s, "layer.add_automatic", .{ .kind = kind });
+        const a = try pixel(&s, 0, 20);
+        const b = try pixel(&s, 255, 20);
+        if (kind[2] == 'n') {
+            try t.expectEqual(0, a[2]);
+            try t.expectEqual(255, b[0]);
+            try t.expect(a[0] > 40 and a[1] > a[0]);
+        } else {
+            try t.expectEqual([4]u8{ 0, 0, 0, 255 }, a);
+            try t.expectEqual([4]u8{ 255, 255, 255, 255 }, b);
+        }
+        // Pixels stay, and the result can be edited.
+        try t.expect(cur(&s).nodes.items[1].adjustment.? == .levels);
+        try s.undo();
+        const after = try image(&s);
+        defer gpa.free(after);
+        try t.expectEqualSlices(u8, before, after);
+    }
+    // A cast disappears from the average.
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 0, 0, 0 } }, .from = .{ 0, 0 }, .to = .{ 100, 0 }, .end = .{ 255, 255, 128 } });
+    try run(&s, "layer.add_automatic", .{ .kind = "color" });
+    var c: composite.Counts = @splat(@splat(0));
+    try composite.countIn(gpa, cur(&s), cur(&s).canvas(), &c);
+    var mean: [3]f64 = @splat(0);
+    for (&mean, c[0..3]) |*m, *channel| for (channel, 0..) |n, v| {
+        m.* += @as(f64, @floatFromInt(n * v)) / (256 * 40);
+    };
+    try t.expect(@abs(mean[0] - mean[2]) < 4 and @abs(mean[0] - mean[1]) < 4);
+    // One color has no range to stretch.
+    try run(&s, "layer.delete", .{ .id = cur(&s).active });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 90, 100, 110 } });
+    try run(&s, "layer.add_automatic", .{ .kind = "levels" });
+    try t.expectEqual([4]u8{ 90, 100, 110, 255 }, try pixel(&s, 5, 5));
+    try run(&s, "layer.delete", .{ .id = cur(&s).active });
+    try run(&s, "paint.fill", .{ .layer = 1, .erase = true });
+    try t.expectError(error.Empty, run(&s, "layer.add_automatic", .{ .kind = "levels" }));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

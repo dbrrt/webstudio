@@ -223,3 +223,14 @@ test("colors can be put into a gradient map and taken out", async () => {
   await press("Remove");
   expect(await stops()).toEqual([{ at: 128, color: [128, 128, 128] }]);
 });
+
+test("automatic contrast adds levels that can be changed", async () => {
+  await fresh(100, 20, [90, 90, 90]);
+  await command("select.rectangle", { x: 0, y: 0, width: 50, height: 20 });
+  await command("paint.fill", { layer: 1, color: [160, 160, 160] });
+  await command("select.none");
+  await page.run(() => (globalThis as any).webstudio.actions.find((a: any) => a.id === "auto-contrast").run());
+  expect(await pixel(75, 5)).toEqual([0, 0, 0, 255]);
+  expect(await pixel(5, 5)).toEqual([255, 255, 255, 255]);
+  expect((await active()).layers.at(-1).adjustment.levels).toMatchObject({ in_black: 90, in_white: 160 });
+});

@@ -8,6 +8,7 @@ const Session = @import("session.zig").Session;
 const Work = @import("session.zig").Work;
 const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
+const composite = @import("composite.zig");
 const filter = @import("filter.zig");
 const Merge = @import("merge.zig").Merge;
 const paint = @import("paint.zig");
@@ -130,6 +131,7 @@ const registry = .{
     command("history.redo", "Redo", redo),
     command("layer.add", "Add layer", addLayer),
     command("layer.add_adjustment", "Add adjustment", addAdjustment),
+    command("layer.add_automatic", "Automatic levels", addAutomatic),
     command("layer.set_adjustment", "Change adjustment", setAdjustment),
     command("layer.activate", "Choose layer", activateLayer),
     command("layer.set", "Change layer", setLayer),
@@ -375,6 +377,94 @@ fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void 
     });
     n.adjustment = a;
     if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+const Automatic = struct { kind: enum { levels, contrast, color } };
+
+/// Adds levels that stretch the visible, selected colors over the whole range: each channel by itself, or all
+/// by the same amount. For `color`, the channels also get the same average.
+fn addAutomatic(gpa: Allocator, d: *Document, p: Automatic) doc.Error!void {
+    var counts: composite.Counts = @splat(@splat(0));
+    const row = try gpa.alloc(u8, @intCast(d.w * 5));
+    defer gpa.free(row);
+    const px = row[0..@intCast(d.w * 4)];
+    const chosen = row[px.len..];
+    // About a million pixels are plenty.
+    const step = @divFloor(d.w * d.h, 1 << 20) + 1;
+    var y: i32 = 0;
+    while (y < d.h) : (y += step) {
+        const line: tile.Rect = .{ .x = 0, .y = y, .w = d.w, .h = 1 };
+        if (d.selection) |*s| s.read(line, chosen) else @memset(chosen, 255);
+        if (std.mem.allEqual(u8, chosen, 0)) continue;
+        try composite.render(gpa, d, line, px);
+        for (std.mem.bytesAsSlice([4]u8, px), chosen) |c, k| if (k >= 128) composite.tally(&counts, c);
+    }
+    var total: f64 = 0;
+    for (counts[0]) |n| total += @floatFromInt(n);
+    if (total == 0) return error.Empty;
+    var tones: [3]adj.Tones = @splat(.{});
+    var means: [3]f64 = @splat(0);
+    for (&tones, &means, counts[0..3]) |*o, *mean, *channel| {
+        // A thousandth on both sides may be cut off, so that single pixels do not decide.
+        var lo: usize = 0;
+        var hi: usize = 255;
+        var sum: f64 = @floatFromInt(channel[0]);
+        while (sum <= total / 1000) {
+            lo += 1;
+            sum += @floatFromInt(channel[lo]);
+        }
+        sum = @floatFromInt(channel[255]);
+        while (sum <= total / 1000) {
+            hi -= 1;
+            sum += @floatFromInt(channel[hi]);
+        }
+        if (hi <= lo) continue;
+        o.in_black = @floatFromInt(lo);
+        o.in_white = @floatFromInt(hi);
+        for (channel, 0..) |n, v| {
+            const at = (@as(f64, @floatFromInt(v)) - o.in_black) / (o.in_white - o.in_black);
+            mean.* += std.math.clamp(at, 0, 1) * @as(f64, @floatFromInt(n)) / total;
+        }
+    }
+    var l: adj.Levels = .{};
+    switch (p.kind) {
+        .contrast => {
+            l.in_black = @min(tones[0].in_black, tones[1].in_black, tones[2].in_black);
+            l.in_white = @max(tones[0].in_white, tones[1].in_white, tones[2].in_white);
+        },
+        .levels => l.channels = tones,
+        .color => {
+            const middle = (means[0] + means[1] + means[2]) / 3;
+            for (&tones, means, counts[0..3]) |*o, mean, *channel| {
+                if (mean <= 0 or mean >= 1 or middle <= 0 or middle >= 1) continue;
+                o.gamma = balance(channel, o.*, total, middle);
+            }
+            l.channels = tones;
+        },
+    }
+    const n = try d.add(gpa, .adjustment, switch (p.kind) {
+        .levels => "Automatic levels",
+        .contrast => "Automatic contrast",
+        .color => "Automatic color",
+    });
+    n.adjustment = .{ .levels = l };
+    if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+/// The midtones setting that gives a channel this average, in 0..1.
+fn balance(channel: *const [256]u32, tones: adj.Tones, total: f64, want: f64) f32 {
+    var lo: f64 = 0.1;
+    var hi: f64 = 10;
+    for (0..30) |_| {
+        const g = @sqrt(lo * hi);
+        var mean: f64 = 0;
+        for (channel, 0..) |n, v| {
+            const at = std.math.clamp((@as(f64, @floatFromInt(v)) - tones.in_black) / (tones.in_white - tones.in_black), 0, 1);
+            mean += std.math.pow(f64, at, 1 / g) * @as(f64, @floatFromInt(n)) / total;
+        }
+        if (mean < want) lo = g else hi = g;
+    }
+    return @floatCast(std.math.clamp(@sqrt(lo * hi), 0.1, 10));
 }
 
 fn setAdjustment(_: Allocator, d: *Document, p: SetAdjustment) doc.Error!void {

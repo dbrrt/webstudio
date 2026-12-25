@@ -386,6 +386,9 @@ export function actions(app: App): Action[] {
       id: `add-${title.toLowerCase().replaceAll(" ", "-")}`, title: `Add adjustment: ${title}`, needs: "document",
       run: run("layer.add_adjustment", () => ({ settings })),
     })),
+    ...(["levels", "contrast", "color"] as const).map((kind): Action => ({
+      id: `auto-${kind}`, title: `Automatic ${kind}`, needs: "document", run: run("layer.add_automatic", () => ({ kind })),
+    })),
     ...FILTERS.map((f): Action => ({ id: `filter-${f.id}`, title: f.title, needs: "layer", ...(f.fields.length ? { asks: true } : {}), run: () => filter(app, f) })),
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
