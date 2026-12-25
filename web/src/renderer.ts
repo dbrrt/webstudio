@@ -457,6 +457,10 @@ export class Renderer {
     const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
     gl.uniform1i(p.at("u_kind"), kind);
     gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
+    if (a && "hue_saturation" in a) {
+      const { center = 0, width = 360, soft = 30 } = a.hue_saturation;
+      gl.uniform3f(p.at("u_range"), center, width, soft);
+    }
     const mix = a && mixing(a);
     if (mix) {
       gl.uniformMatrix3fv(p.at("u_matrix"), false, mix[0]);

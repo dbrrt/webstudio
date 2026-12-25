@@ -63,7 +63,25 @@ pub const Curves = struct {
     channels: [3]Curve = @splat(.{}),
 };
 /// Hue in degrees; saturation and lightness in -100..100.
-pub const HueSat = struct { hue: f32 = 0, saturation: f32 = 0, lightness: f32 = 0 };
+pub const HueSat = struct {
+    hue: f32 = 0,
+    saturation: f32 = 0,
+    lightness: f32 = 0,
+    /// Limits the change to hues around `center`, in degrees. Beyond `width` it fades out over `soft` on both
+    /// sides. The full circle includes grays, which have no hue.
+    center: f32 = 0,
+    width: f32 = 360,
+    soft: f32 = 30,
+
+    /// How much of the change applies to a hue in sixths of the circle.
+    fn weight(a: HueSat, h: f32, gray: bool) f32 {
+        if (a.width >= 360) return 1;
+        if (gray) return 0;
+        const turn = h - a.center / 60 + 3;
+        const away = @abs(turn - 6 * @floor(turn / 6) - 3) * 60 - a.width / 2;
+        return if (away <= 0) 1 else if (away >= a.soft) 0 else 1 - away / a.soft;
+    }
+};
 /// Both in -100..100.
 pub const BrightnessContrast = struct { brightness: f32 = 0, contrast: f32 = 0 };
 
@@ -161,7 +179,8 @@ pub const Adjustment = union(Kind) {
         switch (a) {
             .levels => |l| return l.all().valid() and l.channels[0].valid() and l.channels[1].valid() and l.channels[2].valid(),
             .curves => |c| return c.all.valid() and c.channels[0].valid() and c.channels[1].valid() and c.channels[2].valid(),
-            .hue_saturation => |h| return in(h.hue, -180, 180) and in(h.saturation, -100, 100) and in(h.lightness, -100, 100),
+            .hue_saturation => |h| return in(h.hue, -180, 180) and in(h.saturation, -100, 100) and in(h.lightness, -100, 100) and
+                in(h.center, -360, 360) and in(h.width, 0, 360) and in(h.soft, 0, 180),
             .brightness_contrast => |b| return in(b.brightness, -100, 100) and in(b.contrast, -100, 100),
             .invert => return true,
             .gradient_map => |v| return validColor(v.from) and validColor(v.to),
@@ -344,6 +363,8 @@ fn hueSat(a: HueSat, c: Rgb) Rgb {
             h = (c[2] - c[0]) / d + 2;
         } else h = (c[0] - c[1]) / d + 4;
     }
+    const part = a.weight(h, d <= 1e-6);
+    if (part == 0) return c;
     h += a.hue / 60;
     h -= 6 * @floor(h / 6);
     s = std.math.clamp(s * (1 + a.saturation / 100), 0, 1);
@@ -356,5 +377,8 @@ fn hueSat(a: HueSat, c: Rgb) Rgb {
         const m = h + shift - 6 * @floor((h + shift) / 6);
         o.* = l + chroma * (std.math.clamp(@abs(m - 3) - 1, 0, 1) - 0.5);
     }
+    if (part < 1) for (&r, c) |*o, v| {
+        o.* = v + (o.* - v) * part;
+    };
     return r;
 }

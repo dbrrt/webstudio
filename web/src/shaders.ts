@@ -112,7 +112,7 @@ uniform sampler2D u_back, u_source, u_mask, u_lut;
 uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance, 5 matrix, 6 matrix that keeps lightness
 uniform float u_opacity;
 uniform bool u_masked, u_stepped, u_clip, u_through;
-uniform vec3 u_params, u_add;
+uniform vec3 u_params, u_add, u_range; // u_range: center, width and softness of the hues to change
 uniform mat3 u_matrix;
 out vec4 o;
 ${BLEND}
@@ -133,12 +133,17 @@ vec3 hueSat(vec3 c) {
     s = d / max(1e-6, 1.0 - abs(2.0 * l - 1.0));
     h = x == c.r ? (c.g - c.b) / d : x == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0;
   }
+  float part = 1.0;
+  if (u_range.y < 360.0) {
+    float away = abs(mod(h - u_range.x / 60.0 + 3.0, 6.0) - 3.0) * 60.0 - u_range.y / 2.0;
+    part = d <= 1e-6 ? 0.0 : away <= 0.0 ? 1.0 : away >= u_range.z ? 0.0 : 1.0 - away / u_range.z;
+  }
   h = mod(h + u_params.x / 60.0, 6.0);
   s = clamp(s * (1.0 + u_params.y / 100.0), 0.0, 1.0);
   float k = u_params.z / 100.0;
   l = k < 0.0 ? l * (1.0 + k) : l + (1.0 - l) * k;
   vec3 m = mod(h + vec3(0.0, 4.0, 2.0), 6.0);
-  return l + (1.0 - abs(2.0 * l - 1.0)) * s * (clamp(abs(m - 3.0) - 1.0, 0.0, 1.0) - 0.5);
+  return mix(c, l + (1.0 - abs(2.0 * l - 1.0)) * s * (clamp(abs(m - 3.0) - 1.0, 0.0, 1.0) - 0.5), part);
 }
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);

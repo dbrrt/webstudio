@@ -14,7 +14,7 @@ export type Tones = { in_black: number; in_white: number; gamma: number; out_bla
 export type Settings =
   | { levels: Tones & { channels?: Partial<Tones>[] } }
   | { curves: { points: Point[]; channels?: Point[][] } }
-  | { hue_saturation: { hue: number; saturation: number; lightness: number } }
+  | { hue_saturation: { hue: number; saturation: number; lightness: number; center?: number; width?: number; soft?: number } }
   | { brightness_contrast: { brightness: number; contrast: number } }
   | { invert: object }
   | { threshold: { level: number } }

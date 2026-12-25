@@ -89,6 +89,7 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { color_balance: { low_red: 40, mid_green: -60, high_blue: 80 } },
     { black_white: { red: 60, green: 20, blue: 30 } },
     { temperature: { warmth: 45, tint: -30 } },
+    { hue_saturation: { hue: 75, saturation: 40, lightness: -20, center: 20, width: 50, soft: 40 } },
     { curves: { points: [{ x: 0, y: 0 }, { x: 255, y: 230 }], channels: [[{ x: 0, y: 40 }, { x: 255, y: 255 }], [{ x: 0, y: 0 }, { x: 120, y: 60 }, { x: 255, y: 255 }], [{ x: 0, y: 0 }, { x: 255, y: 200 }]] } },
     { levels: { in_black: 10, channels: [{ in_black: 40 }, { gamma: 1.8 }, { out_white: 180 }] } },
     { photo_filter: { color: [236, 138, 0], density: 60, keep: true } },
@@ -187,4 +188,23 @@ test("the graph shows the curve that the engine uses, for each channel", async (
     }, channel);
   };
   for (const channel of [-1, 0, 1, 2]) expect(await same(channel)).toEqual({ count: 256, off: 0 });
+});
+
+test("hue and saturation can change one range of colors", async () => {
+  await fresh(20, 20, [200, 40, 40]);
+  await command("select.rectangle", { x: 10, y: 0, width: 10, height: 20 });
+  await command("paint.fill", { layer: 1, color: [40, 40, 200] });
+  await command("select.none");
+  await command("layer.add_adjustment", { settings: { hue_saturation: { saturation: -100 } } });
+  const choose = (v: string) => page.run((v) => {
+    const s = [...document.querySelectorAll("label")].find((l) => l.textContent!.startsWith("Colors"))!.querySelector("select")!;
+    s.value = v;
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+  }, v);
+  expect(await pixel(15, 5)).toEqual([120, 120, 120, 255]);
+  await choose("0");
+  expect(await pixel(5, 5)).toEqual([120, 120, 120, 255]);
+  expect(await pixel(15, 5)).toEqual([40, 40, 200, 255]);
+  await choose("all");
+  expect(await pixel(15, 5)).toEqual([120, 120, 120, 255]);
 });

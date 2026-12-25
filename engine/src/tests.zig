@@ -650,6 +650,12 @@ test "adjustments that mix channels" {
         .{ .{ .vibrance = .{ .saturation = -100 } }, .{ 1, 0, 0 }, .{ 0.3, 0.3, 0.3 } },
         .{ .{ .vibrance = .{ .vibrance = 100 } }, .{ 1, 0, 0 }, .{ 1, 0, 0 } },
         .{ .{ .channel_mixer = .{} }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 0.9 } },
+        // Reds turn green, half of the way at the soft end of the range, while other hues and gray stay exact.
+        .{ .{ .hue_saturation = .{ .hue = 120, .center = 0, .width = 60, .soft = 30 } }, .{ 1, 0, 0 }, .{ 0, 1, 0 } },
+        .{ .{ .hue_saturation = .{ .hue = 120, .center = 350, .width = 60, .soft = 30 } }, .{ 1, 0, 0 }, .{ 0, 1, 0 } },
+        .{ .{ .hue_saturation = .{ .saturation = -100, .center = 0, .width = 60, .soft = 60 } }, .{ 1, 1, 0 }, .{ 0.75, 0.75, 0.25 } },
+        .{ .{ .hue_saturation = .{ .hue = 120, .center = 0, .width = 60, .soft = 30 } }, .{ 0.1, 0.2, 0.9 }, .{ 0.1, 0.2, 0.9 } },
+        .{ .{ .hue_saturation = .{ .lightness = 50, .center = 0, .width = 60, .soft = 30 } }, .{ 0.4, 0.4, 0.4 }, .{ 0.4, 0.4, 0.4 } },
         .{ .{ .photo_filter = .{ .color = .{ 255, 0, 0 }, .density = 0 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 0.9 } },
         .{ .{ .photo_filter = .{ .color = .{ 255, 0, 0 }, .density = 50, .keep = false } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.25, 0.45 } },
         // Red and blue change places.
