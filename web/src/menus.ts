@@ -44,6 +44,7 @@ export const MENUS: Menu[] = [
   { title: "Layer", items: [
     ...list("layer-add"),
     { title: "New adjustment layer", items: ADJUSTMENTS },
+    { title: "New fill layer", items: [{ id: "add-fill-color", text: "Color" }, { id: "add-fill-gradient", text: "Gradient" }, { id: "add-fill-pattern", text: "Pattern" }] },
     ...list("text-add", "shape-add"),
     ...list("layer-duplicate", "selection-copy", "selection-cut", "layer-delete", "-", "rename", "toggle-visible", "-"),
     { title: "Layer style", items: [

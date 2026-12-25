@@ -41,6 +41,19 @@ export interface Shape {
   stroke_width?: number;
 }
 
+/** Fills the canvas, whatever its size. Points and colors besides the first are for gradients. */
+export interface Cover {
+  kind: "solid" | "gradient" | "pattern";
+  color: [number, number, number];
+  end: [number, number, number];
+  opacity: number;
+  end_opacity: number;
+  radial: boolean;
+  from: [number, number];
+  to: [number, number];
+  size: [number, number];
+}
+
 export interface Text {
   text: string;
   /** Full name of a font given to `addFont`. */
@@ -96,6 +109,7 @@ export interface Layer {
   /** What the pixels are drawn from, for layers that hold a shape or text. */
   shape: Required<Shape> | null;
   text: Text | null;
+  cover: Cover | null;
   style: Style | null;
   /** Filters that stay editable, in the order in which they apply. */
   filters: Kept[];
@@ -269,7 +283,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 7) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 8) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 

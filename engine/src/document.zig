@@ -6,6 +6,7 @@ const Plane = tile.Plane;
 const Mode = @import("blend.zig").Mode;
 const Adjustment = @import("adjust.zig").Adjustment;
 const Source = @import("source.zig").Source;
+const Covered = @import("source.zig").Covered;
 const style = @import("style.zig");
 const lookup = @import("lookup.zig");
 const kept = @import("kept.zig");
@@ -131,10 +132,12 @@ pub const Node = struct {
     mask: ?Plane = null,
     mask_enabled: bool = true,
     adjustment: ?Adjustment = null,
-    /// The colors of a lookup table; see `lookup.Cube`.
+    /// The colors of a lookup table, see `lookup.Cube`, or the pattern of a fill layer.
     table: ?Plane = null,
     /// For shapes and text, what the pixels are drawn from.
     source: ?Source = null,
+    /// For fill layers, what `pixels` was drawn for.
+    covered: ?Covered = null,
     /// Filters that apply in this order and stay editable. Owned.
     filters: []kept.Kept = &.{},
     /// Where they apply; everywhere without one.
@@ -420,7 +423,8 @@ pub const Document = struct {
             if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
             if (n.adjustment) |a| if (!a.valid()) return error.BadFile;
             const looks = if (n.adjustment) |a| a == .lookup else false;
-            if (looks != (n.table != null) or looks and n.cube() == null) return error.BadFile;
+            const tiled = if (n.source) |s| s.what == .cover and s.what.cover.kind == .pattern else false;
+            if ((looks or tiled) != (n.table != null) or looks and n.cube() == null) return error.BadFile;
             if (n.kind != .pixel and (n.source != null or n.style != null)) return error.BadFile;
             if (n.kind != .pixel and n.filters.len > 0 or n.filters.len == 0 and n.filter_mask != null) return error.BadFile;
             if (n.filters.len > kept.max) return error.BadFile;

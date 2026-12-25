@@ -1598,6 +1598,98 @@ test "labels and versions are kept in files" {
     try t.expectError(error.NoSuchVersion, run(&s, "version.apply", .{ .name = "A" }));
 }
 
+test "fill layers cover the canvas, stay editable and store no pixels" {
+    var s = try new(600, 400, .{ 255, 255, 255 });
+    defer s.deinit();
+    const ramp = .{ .kind = "gradient", .color = .{ 250, 10, 0 }, .end = .{ 0, 20, 240 }, .end_opacity = 0.5, .from = .{ 30, 40 }, .to = .{ 500, 300 } };
+    try run(&s, "layer.add_fill", .{ .fill = ramp });
+    const g = cur(&s).active;
+    const made = try image(&s);
+    defer gpa.free(made);
+    // The same as painting it.
+    try run(&s, "layer.set", .{ .id = g, .visible = false });
+    try run(&s, "layer.add", .{});
+    const flat = cur(&s).active;
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = flat, .color = .{ 250, 10, 0 } }, .end = .{ 0, 20, 240 }, .end_opacity = 0.5, .from = .{ 30, 40 }, .to = .{ 500, 300 } });
+    const painted = try image(&s);
+    defer gpa.free(painted);
+    try t.expectEqualSlices(u8, painted, made);
+    try run(&s, "layer.delete", .{ .id = flat });
+    try run(&s, "layer.set", .{ .id = g, .visible = true });
+    // Files hold the description only.
+    const bytes = try format.save(gpa, cur(&s), .raw);
+    defer gpa.free(bytes);
+    const with = bytes.len;
+    try run(&s, "layer.delete", .{ .id = g });
+    const plain = try format.save(gpa, cur(&s), .raw);
+    defer gpa.free(plain);
+    try t.expect(with < plain.len + 1500);
+    try s.undo();
+    try s.addDocument(try format.load(gpa, bytes), "Copy");
+    const again = try image(&s);
+    defer gpa.free(again);
+    try t.expectEqualSlices(u8, made, again);
+    // It still covers everything after moves and changes of the canvas, and the gradient goes along.
+    try run(&s, "layer.move", .{ .id = g, .dx = 50, .dy = -20 });
+    try t.expectEqual(try pixelIn(made, 600, 200, 100), try pixel(&s, 250, 80));
+    try run(&s, "document.resize_canvas", .{ .width = 900, .height = 700 });
+    try t.expectEqual(tile.Rect{ .x = 0, .y = 0, .w = 900, .h = 700 }, placed(&s, g));
+    try t.expectEqual(try pixelIn(made, 600, 200, 100), try pixel(&s, 250 + 150, 80 + 150));
+    try run(&s, "document.flip", .{ .axis = "horizontal" });
+    try t.expectEqual(try pixelIn(made, 600, 200, 100), try pixel(&s, 899 - 400, 230));
+    // One color takes hardly any memory, whatever the size.
+    try run(&s, "layer.set_fill", .{ .id = g, .fill = .{ .color = .{ 9, 8, 7 } } });
+    try t.expectEqual([4]u8{ 9, 8, 7, 255 }, try pixel(&s, 899, 699));
+    var kinds = std.AutoHashMap(u32, void).init(gpa);
+    defer kinds.deinit();
+    var it = (try cur(&s).node(g)).pixels.tiles.valueIterator();
+    while (it.next()) |v| try kinds.put(v.*.gen, {});
+    try t.expect(kinds.count() <= 4);
+    try t.expectError(error.Generated, run(&s, "paint.fill", .{ .layer = g, .color = .{ 1, 2, 3 } }));
+    try run(&s, "layer.rasterize", .{ .id = g });
+    try run(&s, "paint.fill", .{ .layer = g, .color = .{ 1, 2, 3 } });
+    try t.expectEqual([4]u8{ 1, 2, 3, 255 }, try pixel(&s, 5, 5));
+}
+
+fn pixelIn(px: []const u8, w: usize, x: usize, y: usize) ![4]u8 {
+    return px[(y * w + x) * 4 ..][0..4].*;
+}
+
+test "pattern layers keep their pattern, and a selection becomes the mask" {
+    var s = try new(300, 200, .{ 255, 255, 255 });
+    defer s.deinit();
+    const tips = @import("tips.zig");
+    defer tips.clear(gpa);
+    var data: [5 * 3 * 4]u8 = undefined;
+    for (0..15) |i| data[i * 4 ..][0..4].* = .{ @intCast(i * 16), 100, @intCast(255 - i * 9), 255 };
+    const id = try tips.add(gpa, 5, 3, &data);
+    try run(&s, "layer.add_fill", .{ .fill = .{ .kind = "pattern" }, .pattern = id });
+    const g = cur(&s).active;
+    for ([_][2]i32{ .{ 0, 0 }, .{ 4, 2 }, .{ 5, 3 }, .{ 299, 199 }, .{ 256, 128 } }) |q|
+        try t.expectEqual(data[@intCast((@mod(q[1], 3) * 5 + @mod(q[0], 5)) * 4)..][0..4].*, try pixel(&s, q[0], q[1]));
+    const before = try image(&s);
+    defer gpa.free(before);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    // The file does not need the pattern to be known.
+    tips.clear(gpa);
+    try s.addDocument(try format.load(gpa, bytes), "Copy");
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+    // Other settings keep it, and the right angles stay exact.
+    try run(&s, "layer.transform", .{ .id = g, .rotate = 180 });
+    try t.expectEqual(try pixelIn(before, 300, 299 - 20, 199 - 30), try pixel(&s, 20, 30));
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_fill", .{ .id = g, .fill = .{ .kind = "pattern" }, .pattern = 12345 }));
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_fill", .{ .fill = .{ .kind = "pattern" } }));
+    try run(&s, "select.rectangle", .{ .x = 10, .y = 10, .width = 20, .height = 20 });
+    try run(&s, "layer.add_fill", .{ .fill = .{ .color = .{ 1, 2, 3 } } });
+    try t.expectEqual([4]u8{ 1, 2, 3, 255 }, try pixel(&s, 15, 15));
+    try t.expect(!std.meta.eql([4]u8{ 1, 2, 3, 255 }, try pixel(&s, 50, 15)));
+    try run(&s, "layer.set_fill", .{ .id = g, .fill = .{ .color = .{ 4, 5, 6 } } });
+    try t.expectEqual(null, (try cur(&s).node(g)).table);
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

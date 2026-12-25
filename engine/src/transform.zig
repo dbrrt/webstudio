@@ -34,7 +34,7 @@ pub const Matrix = struct {
         };
     }
 
-    fn inverse(m: Matrix) ?Matrix {
+    pub fn inverse(m: Matrix) ?Matrix {
         const det = m.a * m.d - m.b * m.c;
         if (!(@abs(det) > 1e-9)) return null;
         return .{
@@ -258,7 +258,8 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
             var moved = s;
             moved.matrix = s.matrix.then(local);
             drawn = moved.matrix;
-            break :blk try source.render(gpa, moved);
+            // Fill layers follow when the canvas has its new size.
+            break :blk if (s.what == .cover) try n.pixels.clone(gpa) else try source.render(gpa, moved);
         } else try resample(gpa, &n.pixels, local);
         for ([2]*?Plane{ &n.mask, &n.filter_mask }) |place| if (place.*) |*mask| {
             const mk = resample(gpa, mask, local) catch |e| {

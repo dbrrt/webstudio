@@ -14,7 +14,7 @@
   let words = $state("");
   let kind = $state("");
   const KINDS: [string, string, (l: Layer) => boolean][] = [
-    ["pixel", "Pixels", (l) => l.kind === "pixel" && !l.text && !l.shape], ["text", "Text", (l) => !!l.text], ["shape", "Shapes", (l) => !!l.shape],
+    ["pixel", "Pixels", (l) => l.kind === "pixel" && !l.text && !l.shape && !l.cover], ["text", "Text", (l) => !!l.text], ["shape", "Shapes", (l) => !!l.shape], ["fill", "Fills", (l) => !!l.cover],
     ["group", "Groups", (l) => l.kind === "group"], ["adjustment", "Adjustments", (l) => l.kind === "adjustment"],
     ...LABELS.slice(1).map((c): [string, string, (l: Layer) => boolean] => [c, `${c[0]!.toUpperCase()}${c.slice(1)} label`, (l) => l.label === c]),
   ];
@@ -39,7 +39,7 @@
   });
 
   const about = (l: Layer) =>
-    [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : "") : sentence(l.kind), l.style ? "Styled" : "", l.filters.length ? "Filtered" : "", baseOf(doc, l) ? "Clipped" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
+    [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : l.cover ? "Fill" : "") : sentence(l.kind), l.style ? "Styled" : "", l.filters.length ? "Filtered" : "", baseOf(doc, l) ? "Clipped" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
       l.link ? "Linked" : "", locks(l) ? "Partly locked" : "", l.mask ? (l.mask_enabled ? "Masked" : "Mask off") : ""].filter(Boolean).join(", ");
 
   function drop(e: DragEvent, on: Layer) {

@@ -662,21 +662,30 @@ pub const Gradient = struct {
     }
 
     fn at(g: *const Gradient, x: i32, y: i32) struct { color: [3]u8, opacity: f32 } {
+        const t = g.part(.{ @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5 });
+        return .{ .color = g.mix(t), .opacity = 1 + (g.end_opacity - 1) * t };
+    }
+
+    /// How far along a point is, from 0 to 1.
+    pub fn part(g: *const Gradient, q: [2]f32) f32 {
         const dx = g.to[0] - g.from[0];
         const dy = g.to[1] - g.from[1];
-        const px = @as(f32, @floatFromInt(x)) + 0.5 - g.from[0];
-        const py = @as(f32, @floatFromInt(y)) + 0.5 - g.from[1];
+        const px = q[0] - g.from[0];
+        const py = q[1] - g.from[1];
         const len = dx * dx + dy * dy;
-        const t = std.math.clamp(switch (g.kind) {
+        return std.math.clamp(switch (g.kind) {
             .linear => (px * dx + py * dy) / len,
             .radial => @sqrt((px * px + py * py) / len),
         }, 0, 1);
+    }
+
+    pub fn mix(g: *const Gradient, t: f32) [3]u8 {
         var c: [3]u8 = undefined;
         for (&c, g.brush.color, g.end) |*o, a, b| {
             const v: f32 = @floatFromInt(a);
             o.* = @intFromFloat(@round(v + (@as(f32, @floatFromInt(b)) - v) * t));
         }
-        return .{ .color = c, .opacity = 1 + (g.end_opacity - 1) * t };
+        return c;
     }
 };
 

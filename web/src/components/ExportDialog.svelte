@@ -17,7 +17,7 @@
   const losses = $derived.by(() => {
     const all = app.doc!.layers;
     return [
-      all.some((l) => l.text || l.shape) && "Text and shapes become pixels.",
+      all.some((l) => l.text || l.shape || l.cover) && "Text, shapes and fills become pixels.",
       all.some((l) => l.style) && "Layer styles become pixels, with shadows, glows and outlines in a layer of their own.",
       all.some((l) => l.adjustment) && "Adjustment layers are left out, so the layers look different. Only the flattened image in the file shows the adjustments.",
     ].filter(Boolean).join(" ");

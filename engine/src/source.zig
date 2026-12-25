@@ -8,6 +8,7 @@ const doc = @import("document.zig");
 const Color = @import("adjust.zig").Color;
 const validColor = @import("adjust.zig").validColor;
 const font = @import("font.zig");
+const paintbrush = @import("paint.zig");
 const raster = @import("raster.zig");
 const Matrix = @import("transform.zig").Matrix;
 
@@ -55,11 +56,127 @@ pub const Text = struct {
     }
 };
 
+/// Covers the whole canvas, whatever its size.
+pub const Cover = struct {
+    kind: enum { solid, gradient, pattern } = .solid,
+    color: Color = .{ 0, 0, 0 },
+    /// The rest is for gradients only.
+    end: Color = .{ 255, 255, 255 },
+    opacity: f32 = 1,
+    end_opacity: f32 = 1,
+    radial: bool = false,
+    from: [2]f32 = .{ 0, 0 },
+    to: [2]f32 = .{ 100, 0 },
+    /// Width and height of a pattern, whose pixels are in the layer's table.
+    size: [2]u16 = .{ 0, 0 },
+
+    pub fn valid(c: Cover) bool {
+        for (c.from ++ c.to) |v| if (!(@abs(v) < 1e6)) return false;
+        const far = @abs(c.to[0] - c.from[0]) + @abs(c.to[1] - c.from[1]);
+        const sized = c.size[0] >= 1 and c.size[1] >= 1 and c.size[0] <= 1024 and c.size[1] <= 1024;
+        return validColor(c.color) and validColor(c.end) and c.opacity >= 0 and c.opacity <= 1 and c.end_opacity >= 0 and c.end_opacity <= 1 and
+            (c.kind != .gradient or far >= 0.01) and (c.kind == .pattern) == sized and (c.kind == .pattern or std.meta.eql(c.size, .{ 0, 0 }));
+    }
+};
+
+/// What the pixels of a fill layer were drawn for.
+pub const Covered = struct { area: Rect, matrix: Matrix, cover: Cover };
+
+/// Draws the fill layers again whose settings or canvas are different now.
+pub fn refresh(gpa: Allocator, d: *doc.Document) doc.Error!void {
+    for (d.nodes.items) |*n| {
+        const s = n.source orelse continue;
+        if (s.what != .cover) continue;
+        const now: Covered = .{ .area = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h }, .matrix = s.matrix, .cover = s.what.cover };
+        if (n.covered) |c| if (std.meta.eql(c, now)) continue;
+        const px = try drawCover(gpa, now, if (n.table) |*p| p else null);
+        n.pixels.deinit(gpa);
+        n.pixels = px;
+        n.covered = now;
+    }
+}
+
+fn drawCover(gpa: Allocator, c: Covered, table: ?*const Plane) doc.Error!Plane {
+    var out: Plane = .{ .bpp = 4 };
+    errdefer out.deinit(gpa);
+    const v = c.cover;
+    const inv = c.matrix.inverse() orelse return error.InvalidParams;
+    const w: i32 = v.size[0];
+    const h: i32 = v.size[1];
+    var repeated: []u8 = &.{};
+    defer gpa.free(repeated);
+    if (v.kind == .pattern) {
+        repeated = try gpa.alloc(u8, @intCast(w * h * 4));
+        (table orelse return error.InvalidParams).read(.{ .x = 0, .y = 0, .w = w, .h = h }, repeated);
+    }
+    const g: paintbrush.Gradient = .{
+        .brush = .{ .layer = 0, .color = bytes(v.color) },
+        .kind = if (v.radial) .radial else .linear,
+        .from = v.from,
+        .to = v.to,
+        .end = bytes(v.end),
+    };
+    const flat = [4]u8{ g.brush.color[0], g.brush.color[1], g.brush.color[2], 255 };
+    // Tiles of one color that are covered in the same way are one tile. Inside, at the edges and in the
+    // corners makes nine ways.
+    const Way = struct { part: Rect, tile: *tile.Tile };
+    var ways: [9]Way = undefined;
+    var known: usize = 0;
+    const a = c.area;
+    var ty = @divFloor(a.y, tile.size);
+    while (ty * tile.size < a.y + a.h) : (ty += 1) {
+        var tx = @divFloor(a.x, tile.size);
+        while (tx * tile.size < a.x + a.w) : (tx += 1) {
+            const all: Rect = .{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size };
+            const r = all.intersect(a);
+            const part: Rect = .{ .x = r.x - all.x, .y = r.y - all.y, .w = r.w, .h = r.h };
+            const same = for (ways[0..known]) |k| {
+                if (std.meta.eql(k.part, part)) break k.tile;
+            } else null;
+            if (same) |t| {
+                try out.tiles.put(gpa, .{ .x = tx, .y = ty }, t);
+                t.refs += 1;
+                continue;
+            }
+            const t = try out.writable(gpa, .{ .x = tx, .y = ty });
+            if (v.kind == .solid and known < ways.len) {
+                ways[known] = .{ .part = part, .tile = t };
+                known += 1;
+            }
+            for (0..@intCast(r.h)) |j| for (0..@intCast(r.w)) |i| {
+                const x = r.x + @as(i32, @intCast(i));
+                const y = r.y + @as(i32, @intCast(j));
+                const o = t.data[@as(usize, @intCast((y - all.y) * tile.size + x - all.x)) * 4 ..][0..4];
+                if (v.kind == .solid) {
+                    o.* = flat;
+                    continue;
+                }
+                const q = inv.map(@as(f64, @floatFromInt(x)) + 0.5, @as(f64, @floatFromInt(y)) + 0.5);
+                if (v.kind == .gradient) {
+                    const k = g.part(.{ @floatCast(q[0]), @floatCast(q[1]) });
+                    o[0..3].* = g.mix(k);
+                    o[3] = @intFromFloat(@round(255 * (v.opacity + (v.end_opacity - v.opacity) * k)));
+                    if (o[3] == 0) o.* = @splat(0);
+                } else {
+                    const px: i32 = @intFromFloat(@floor(@mod(q[0], @as(f64, @floatFromInt(w)))));
+                    const py: i32 = @intFromFloat(@floor(@mod(q[1], @as(f64, @floatFromInt(h)))));
+                    o.* = repeated[@as(usize, @intCast(@min(py, h - 1) * w + @min(px, w - 1))) * 4 ..][0..4].*;
+                }
+            };
+        }
+    }
+    return out;
+}
+
+fn bytes(c: Color) [3]u8 {
+    return .{ @intCast(c[0]), @intCast(c[1]), @intCast(c[2]) };
+}
+
 pub const Source = struct {
     /// Maps the description to the layer's coordinates.
     matrix: Matrix = .{},
     /// Texts are owned.
-    what: union(enum) { shape: Shape, text: Text },
+    what: union(enum) { shape: Shape, text: Text, cover: Cover },
 
     pub fn clone(s: Source, gpa: Allocator) !Source {
         var c = s;
@@ -83,6 +200,7 @@ pub const Source = struct {
         return switch (s.what) {
             .shape => |v| v.valid(),
             .text => |v| v.valid(),
+            .cover => |v| v.valid(),
         };
     }
 };
@@ -95,6 +213,8 @@ pub fn render(gpa: Allocator, s: Source) doc.Error!Plane {
     var path: raster.Path = .{};
     defer path.deinit(gpa);
     switch (s.what) {
+        // Needs to know the canvas; see `refresh`.
+        .cover => {},
         .text => |t| {
             try letters(gpa, t, s.matrix, &path);
             try paint(gpa, &out, &path, t.color);

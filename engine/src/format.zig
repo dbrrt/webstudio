@@ -39,6 +39,7 @@ const NodeInfo = struct {
     matrix: ?transform.Matrix = null,
     shape: ?source.Shape = null,
     text: ?source.Text = null,
+    cover: ?source.Cover = null,
     style: ?style.Style = null,
     clip: bool = false,
     through: bool = false,
@@ -112,13 +113,15 @@ pub const Writer = struct {
             .mode = n.mode,
             .x = n.x,
             .y = n.y,
-            .pixels = try describe(arena, &n.pixels, &w.tiles),
+            // Fill layers are drawn again when the file opens.
+            .pixels = if (n.source != null and n.source.?.what == .cover) .{ .fill = 0, .tiles = &.{} } else try describe(arena, &n.pixels, &w.tiles),
             .mask = if (n.mask) |*m| try describe(arena, m, &w.tiles) else null,
             .mask_enabled = n.mask_enabled,
             .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
             .matrix = if (n.source) |s| s.matrix else null,
             .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
             .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
+            .cover = if (n.source) |s| (if (s.what == .cover) s.what.cover else null) else null,
             .style = n.style,
             .clip = n.clip,
             .through = n.through,
@@ -296,8 +299,9 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         o.lock_position = n.lock_position;
         o.label = n.label;
         o.link = n.link;
-        if (n.shape != null and n.text != null) return error.BadFile;
+        if (@as(u8, @intFromBool(n.shape != null)) + @intFromBool(n.text != null) + @intFromBool(n.cover != null) > 1) return error.BadFile;
         const matrix = n.matrix orelse transform.Matrix{};
+        if (n.cover) |s| o.source = .{ .matrix = matrix, .what = .{ .cover = s } };
         if (n.shape) |s| o.source = .{ .matrix = matrix, .what = .{ .shape = s } };
         if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }

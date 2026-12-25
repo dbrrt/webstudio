@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const Rect = tile.Rect;
+const source = @import("source.zig");
 const doc = @import("document.zig");
 const filter = @import("filter.zig");
 const list = @import("kept.zig");
@@ -83,6 +84,7 @@ pub fn behindShare(a: f32, left: f32) f32 {
 
 /// Brings what is drawn from filters and styles up to date in every layer, redrawing only what changed.
 pub fn refresh(gpa: Allocator, d: *doc.Document) doc.Error!void {
+    try source.refresh(gpa, d);
     for (d.nodes.items) |*n| try update(gpa, d, n, false);
 }
 
@@ -96,6 +98,7 @@ pub fn update(gpa: Allocator, d: *const doc.Document, n: *doc.Node, rough: bool)
 /// The same as `refresh`, in steps of a few milliseconds.
 pub const Refresh = struct {
     node: usize = 0,
+    first: bool = true,
     update: Update = .{},
 
     pub fn deinit(r: *Refresh, gpa: Allocator) void {
@@ -109,6 +112,8 @@ pub const Refresh = struct {
 
     /// Returns whether every layer is up to date.
     pub fn step(r: *Refresh, gpa: Allocator, d: *doc.Document) doc.Error!bool {
+        if (r.first) try source.refresh(gpa, d);
+        r.first = false;
         if (r.node >= d.nodes.items.len) return true;
         if (!try r.update.step(gpa, d, &d.nodes.items[r.node])) return false;
         r.update.deinit(gpa);

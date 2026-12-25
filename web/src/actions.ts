@@ -45,7 +45,7 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "pixels") return app.layer?.kind === "pixel";
   if (a.needs === "below") return !!app.layer && app.doc.layers.find((l) => l.parent === app.layer!.parent) !== app.layer;
   if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
-  if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text);
+  if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text || app.layer?.cover);
   if (a.needs === "mask") return !!app.layer?.mask;
   if (a.needs === "filters") return !!app.layer?.filters.length;
   if (a.needs === "filter-mask") return !!app.layer?.filter_mask;
@@ -521,6 +521,15 @@ export function actions(app: App): Action[] {
     { id: "zoom-fit", title: "Fit to window", keys: "0", needs: "document", run: () => app.fit() },
     { id: "zoom-100", title: "Zoom to 100%", keys: "1", needs: "document", run: () => app.zoomTo(1) },
     { id: "layer-add", title: "Add layer", keys: "Shift+L", needs: "document", run: run("layer.add") },
+    { id: "add-fill-color", title: "Add fill layer: Color", needs: "document", run: run("layer.add_fill", () => ({ fill: { color: app.options.color } })) },
+    { id: "add-fill-gradient", title: "Add fill layer: Gradient", needs: "document", run: run("layer.add_fill", () => ({
+      fill: { kind: "gradient", color: app.options.color, end: app.options.back, from: [0, 0], to: [0, app.doc!.height] },
+    })) },
+    { id: "add-fill-pattern", title: "Add fill layer: Pattern", needs: "document", run: () => {
+      const pattern = app.options.pattern || app.brushes.patterns[0]?.id;
+      if (!pattern) return app.notice("Make a pattern first: select an area and choose “Make a pattern from the selection”.");
+      app.run("layer.add_fill", { fill: { kind: "pattern" }, pattern });
+    } },
     ...Object.entries(NEW_ADJUSTMENTS).map(([title, settings]): Action => ({
       id: `add-${title.toLowerCase().replaceAll(" ", "-")}`, title: `Add adjustment: ${title}`, needs: "document",
       run: run("layer.add_adjustment", () => ({ settings })),
@@ -544,7 +553,7 @@ export function actions(app: App): Action[] {
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
-    { id: "rasterize", title: "Turn shape or text into pixels", needs: "generated", run: run("layer.rasterize", () => ({ id: id() })) },
+    { id: "rasterize", title: "Turn shape, text or fill into pixels", needs: "generated", run: run("layer.rasterize", () => ({ id: id() })) },
     ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
       id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "pixels", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
     })),

@@ -88,7 +88,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 7;
+    return 8;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -161,6 +161,7 @@ const LayerState = struct {
     adjustment: ?commands.Settings,
     shape: ?source.Shape,
     text: ?source.Text,
+    cover: ?source.Cover,
     style: ?Style,
     filters: []const Kept,
     /// Whether the plane of filtered pixels is there.
@@ -203,6 +204,7 @@ fn state() doc.Error!void {
         .link = n.link,
         .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
         .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
+        .cover = if (n.source) |s| (if (s.what == .cover) s.what.cover else null) else null,
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
         .style = n.style,
         .filters = n.filters,

@@ -18,6 +18,7 @@ const paint = @import("paint.zig");
 const select = @import("select.zig");
 const find = @import("find.zig");
 const source = @import("source.zig");
+const tips = @import("tips.zig");
 const style = @import("style.zig");
 const transform = @import("transform.zig");
 
@@ -107,6 +108,9 @@ const Size = struct { width: i32, height: i32 };
 const AddAdjustment = struct { settings: Settings };
 const SetAdjustment = struct { id: u32, settings: Settings };
 const StrokeParams = struct { brush: paint.Brush, points: []const [3]f32 };
+/// `pattern` is the number of a pattern that is loaded. A layer that has one keeps it without.
+const AddFill = struct { fill: source.Cover, pattern: u32 = 0 };
+const SetFill = struct { id: u32, fill: source.Cover, pattern: u32 = 0 };
 const AddShape = struct { x: f64 = 0, y: f64 = 0, shape: source.Shape };
 const SetShape = struct { id: u32, shape: source.Shape };
 const AddText = struct { x: f64 = 0, y: f64 = 0, text: source.Text };
@@ -183,6 +187,8 @@ const registry = .{
     command("layer.copy_selection", "Copy selection to layer", copySelection),
     command("layer.clear", "Clear pixels", clearPixels),
     command("layer.rasterize", "Turn into pixels", rasterize),
+    command("layer.add_fill", "Add fill layer", addFill),
+    command("layer.set_fill", "Fill layer", setFill),
     command("layer.add_shape", "Add shape", addShape),
     command("layer.set_shape", "Change shape", setShape),
     command("layer.add_text", "Add text", addText),
@@ -1137,6 +1143,49 @@ fn setSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.Sour
     n.pixels = px;
 }
 
+/// Covers the canvas, or shows in the selection only.
+fn addFill(gpa: Allocator, d: *Document, p: AddFill) doc.Error!void {
+    const n = try d.add(gpa, .pixel, switch (p.fill.kind) {
+        .solid => "Color fill",
+        .gradient => "Gradient fill",
+        .pattern => "Pattern fill",
+    });
+    try putFill(gpa, n, .{}, p.fill, p.pattern);
+    if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+fn setFill(gpa: Allocator, d: *Document, p: SetFill) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    const old = n.source orelse return error.InvalidParams;
+    if (old.what != .cover) return error.InvalidParams;
+    try putFill(gpa, n, old.matrix, p.fill, p.pattern);
+}
+
+fn putFill(gpa: Allocator, n: *doc.Node, matrix: transform.Matrix, fill_: source.Cover, pattern: u32) doc.Error!void {
+    var c = fill_;
+    c.size = .{ 0, 0 };
+    if (c.kind == .pattern) {
+        if (pattern != 0) {
+            const t = tips.pattern(pattern) orelse return error.InvalidParams;
+            var table: tile.Plane = .{ .bpp = 4 };
+            errdefer table.deinit(gpa);
+            try table.write(gpa, .{ .x = 0, .y = 0, .w = t.w, .h = t.h }, t.data);
+            if (n.table) |*old| old.deinit(gpa);
+            n.table = table;
+            c.size = .{ @intCast(t.w), @intCast(t.h) };
+            // The same size can hold other pixels.
+            n.covered = null;
+        } else if (n.table != null) c.size = n.source.?.what.cover.size else return error.InvalidParams;
+    } else if (n.table) |*old| {
+        old.deinit(gpa);
+        n.table = null;
+    }
+    const s: source.Source = .{ .matrix = matrix, .what = .{ .cover = c } };
+    if (!s.valid()) return error.InvalidParams;
+    n.source = s;
+}
+
 fn addShape(gpa: Allocator, d: *Document, p: AddShape) doc.Error!void {
     try addSource(gpa, d, switch (p.shape.kind) {
         .rectangle => "Box",
@@ -1162,6 +1211,9 @@ fn rasterize(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     const n = try d.node(p.id);
     if (n.source) |*s| s.deinit(gpa) else return error.InvalidParams;
     n.source = null;
+    n.covered = null;
+    if (n.table) |*p_| p_.deinit(gpa);
+    n.table = null;
 }
 
 fn setStyle(_: Allocator, d: *Document, p: SetStyle) doc.Error!void {

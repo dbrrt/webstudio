@@ -10,6 +10,7 @@
   import Histogram from "./Histogram.svelte";
   import Layers from "./Layers.svelte";
   import Panel from "./Panel.svelte";
+  import FillSettings from "./FillSettings.svelte";
   import ShapeSettings from "./ShapeSettings.svelte";
   import Slider from "./Slider.svelte";
   import StyleSettings from "./StyleSettings.svelte";
@@ -40,6 +41,7 @@
             </div>
           {/if}
           {#if layer.text}<TextSettings {app} id={layer.id} text={layer.text} />{/if}
+          {#if layer.cover}<FillSettings {app} id={layer.id} cover={layer.cover} />{/if}
           {#if layer.shape}<ShapeSettings {app} id={layer.id} shape={layer.shape} />{/if}
           {#if layer.filters.length}<FilterList {app} {layer} {action} />{/if}
           {#if layer.kind === "pixel"}<StyleSettings {app} {layer} />{/if}

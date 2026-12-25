@@ -139,7 +139,7 @@ test("a PSD export says what it leaves out, and opens again", async () => {
   });
   await page.wait("the file", () => !document.querySelector<HTMLButtonElement>("dialog [type=submit]")!.disabled);
   const text = await page.run(() => document.querySelector("#losses")!.textContent);
-  for (const part of ["shapes become pixels", "styles become pixels", "Adjustment layers are left out"]) expect(text).toContain(part);
+  for (const part of ["shapes and fills become pixels", "styles become pixels", "Adjustment layers are left out"]) expect(text).toContain(part);
   await page.key("Escape");
   await page.wait("the dialog to close", () => !document.querySelector("dialog"));
   await command("layer.delete", { id: 3 });
