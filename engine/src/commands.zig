@@ -26,14 +26,18 @@ pub const Settings = blk: {
     var types: [from.len]type = undefined;
     for (from, 0..) |f, i| {
         names[i] = f.name;
-        types[i] = if (f.type == adj.Curves) struct { points: []const adj.Point } else f.type;
+        types[i] = if (f.type == adj.Curves) struct { points: []const adj.Point, channels: ?[3][]const adj.Point = null } else f.type;
     }
     break :blk @Union(.auto, adj.Kind, &names, &types, &@splat(.{}));
 };
 
 pub fn settingsOf(a: *const adj.Adjustment) Settings {
     switch (a.*) {
-        .curves => |*v| return .{ .curves = .{ .points = v.points[0..v.len] } },
+        .curves => |*v| {
+            var channels: [3][]const adj.Point = undefined;
+            for (&channels, &v.channels) |*o, *c| o.* = c.points[0..c.len];
+            return .{ .curves = .{ .points = v.all.points[0..v.all.len], .channels = channels } };
+        },
         inline else => |v, kind| return @unionInit(Settings, @tagName(kind), v),
     }
 }
@@ -41,10 +45,10 @@ pub fn settingsOf(a: *const adj.Adjustment) Settings {
 pub fn parseSettings(s: Settings) !adj.Adjustment {
     const a: adj.Adjustment = switch (s) {
         .curves => |v| blk: {
-            var c: adj.Curves = .{};
-            if (v.points.len > c.points.len) return error.InvalidParams;
-            @memcpy(c.points[0..v.points.len], v.points);
-            c.len = @intCast(v.points.len);
+            var c: adj.Curves = .{ .all = adj.Curve.of(v.points) orelse return error.InvalidParams };
+            if (v.channels) |all| for (&c.channels, all) |*o, points| {
+                o.* = adj.Curve.of(points) orelse return error.InvalidParams;
+            };
             break :blk .{ .curves = c };
         },
         inline else => |v, kind| @unionInit(adj.Adjustment, @tagName(kind), v),

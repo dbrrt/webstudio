@@ -42,7 +42,7 @@
 </script>
 
 {#if "curves" in settings}
-  <Curves {app} {id} points={settings.curves.points} />
+  <Curves {app} {id} curves={settings.curves} />
 {:else if "gradient_map" in settings}
   {#each [["from", "Color for black"], ["to", "Color for white"]] as const as [end, label] (end)}
     <label class="row"><span>{label}</span><input type="color" value={toHex(settings.gradient_map[end] as Color)}

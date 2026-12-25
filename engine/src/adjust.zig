@@ -35,9 +35,32 @@ pub const Levels = struct {
     }
 };
 /// Up to 16 points in 0..255, in increasing x order.
-pub const Curves = struct {
+pub const Curve = struct {
     points: [16]Point = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 255, .y = 255 } } ++ [_]Point{.{ .x = 0, .y = 0 }} ** 14,
     len: u8 = 2,
+
+    /// Returns null when there are too many points.
+    pub fn of(points: []const Point) ?Curve {
+        var c: Curve = .{};
+        if (points.len > c.points.len) return null;
+        @memcpy(c.points[0..points.len], points);
+        c.len = @intCast(points.len);
+        return c;
+    }
+
+    fn valid(c: *const Curve) bool {
+        if (c.len < 2 or c.len > c.points.len) return false;
+        for (c.points[0..c.len], 0..) |p, i| {
+            if (!in(p.x, 0, 255) or !in(p.y, 0, 255)) return false;
+            if (i > 0 and p.x < c.points[i - 1].x + 1) return false;
+        }
+        return true;
+    }
+};
+pub const Curves = struct {
+    all: Curve = .{},
+    /// For red, green and blue alone. These come first.
+    channels: [3]Curve = @splat(.{}),
 };
 /// Hue in degrees; saturation and lightness in -100..100.
 pub const HueSat = struct { hue: f32 = 0, saturation: f32 = 0, lightness: f32 = 0 };
@@ -137,14 +160,7 @@ pub const Adjustment = union(Kind) {
     pub fn valid(a: Adjustment) bool {
         switch (a) {
             .levels => |l| return l.all().valid() and l.channels[0].valid() and l.channels[1].valid() and l.channels[2].valid(),
-            .curves => |c| {
-                if (c.len < 2 or c.len > c.points.len) return false;
-                for (c.points[0..c.len], 0..) |p, i| {
-                    if (!in(p.x, 0, 255) or !in(p.y, 0, 255)) return false;
-                    if (i > 0 and p.x < c.points[i - 1].x + 1) return false;
-                }
-                return true;
-            },
+            .curves => |c| return c.all.valid() and c.channels[0].valid() and c.channels[1].valid() and c.channels[2].valid(),
             .hue_saturation => |h| return in(h.hue, -180, 180) and in(h.saturation, -100, 100) and in(h.lightness, -100, 100),
             .brightness_contrast => |b| return in(b.brightness, -100, 100) and in(b.contrast, -100, 100),
             .invert => return true,
@@ -178,7 +194,11 @@ pub const Adjustment = union(Kind) {
                     for (&c, l.channels) |*o, one| o.* = l.all().at(one.at(x));
                     break :blk c;
                 },
-                .curves => |c| @splat(curve(c.points[0..c.len], x)),
+                .curves => |c| blk: {
+                    var o: [3]f32 = undefined;
+                    for (&o, c.channels) |*v, one| v.* = curve(c.all.points[0..c.all.len], curve(one.points[0..one.len], x));
+                    break :blk o;
+                },
                 .brightness_contrast => |b| blk: {
                     // Contrast is a slope around mid-gray, from 0 to 4.
                     const slope = if (b.contrast < 0) 1 + b.contrast / 100 else 1 + 3 * b.contrast / 100;

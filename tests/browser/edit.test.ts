@@ -89,6 +89,7 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { color_balance: { low_red: 40, mid_green: -60, high_blue: 80 } },
     { black_white: { red: 60, green: 20, blue: 30 } },
     { temperature: { warmth: 45, tint: -30 } },
+    { curves: { points: [{ x: 0, y: 0 }, { x: 255, y: 230 }], channels: [[{ x: 0, y: 40 }, { x: 255, y: 255 }], [{ x: 0, y: 0 }, { x: 120, y: 60 }, { x: 255, y: 255 }], [{ x: 0, y: 0 }, { x: 255, y: 200 }]] } },
     { levels: { in_black: 10, channels: [{ in_black: 40 }, { gamma: 1.8 }, { out_white: 180 }] } },
     { photo_filter: { color: [236, 138, 0], density: 60, keep: true } },
     { photo_filter: { color: [0, 90, 236], density: 80, keep: false } },
@@ -162,4 +163,28 @@ test("levels can change one channel", async () => {
     i.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(await pixel(5, 5)).toEqual([100, 0, 100, 255]);
+});
+
+test("the graph shows the curve that the engine uses, for each channel", async () => {
+  await fresh(20, 20, [100, 100, 100]);
+  const bend = [{ x: 10, y: 20 }, { x: 60, y: 140 }, { x: 130, y: 120 }, { x: 131, y: 200 }, { x: 240, y: 210 }];
+  const line = [{ x: 0, y: 0 }, { x: 255, y: 255 }];
+  /** Compares the graph with a table of the engine, where only one curve is bent. */
+  const same = async (channel: number) => {
+    await command("layer.add_adjustment", { settings: { curves: { points: channel < 0 ? bend : line, channels: [0, 1, 2].map((i) => (i === channel ? bend : line)) } } });
+    return page.run(async (channel) => {
+      const { app } = (globalThis as any).webstudio;
+      app.refresh();
+      await new Promise((r) => setTimeout(r, 50));
+      const s = [...document.querySelectorAll("label")].find((l) => l.textContent!.startsWith("Channel"))!.querySelector("select")!;
+      s.value = String(channel);
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 50));
+      const drawn = document.querySelector("svg.curve path:not(.grid)")!.getAttribute("d")!.split(/[ML]/).slice(1).map((p) => 255 - Number(p.split(" ")[1]));
+      const row = Math.max(0, channel);
+      const table = [...app.engine.lut(app.doc.layer).subarray(row * 256, row * 256 + 256)];
+      return { count: drawn.length, off: Math.max(...table.map((v: number, i) => Math.abs(v - drawn[i]!))) };
+    }, channel);
+  };
+  for (const channel of [-1, 0, 1, 2]) expect(await same(channel)).toEqual({ count: 256, off: 0 });
 });

@@ -243,9 +243,9 @@ test "adjustments" {
     for (identity[0], 0..) |v, i| try t.expectEqual(i, v);
     const l = (adj.Adjustment{ .levels = .{ .in_black = 50, .in_white = 200 } }).table();
     try t.expectEqual([3]u8{ 0, 128, 255 }, .{ l[0][50], l[1][125], l[2][200] });
-    var c: adj.Curves = .{ .len = 3 };
+    var c: adj.Curve = .{ .len = 3 };
     c.points[0..3].* = .{ .{ .x = 0, .y = 0 }, .{ .x = 128, .y = 200 }, .{ .x = 255, .y = 255 } };
-    const k = (adj.Adjustment{ .curves = c }).table()[0];
+    const k = (adj.Adjustment{ .curves = .{ .all = c } }).table()[0];
     try t.expectEqual(200, k[128]);
     for (1..256) |i| try t.expect(k[i] >= k[i - 1]);
     const h: adj.Adjustment = .{ .hue_saturation = .{ .hue = 120 } };
@@ -593,6 +593,25 @@ test "levels for each channel come before those for all" {
     const a = try commands.parseSettings(old.value);
     try t.expectEqual(tones(.{ .levels = .{ .in_black = 20, .gamma = 1.5 } }), a.table());
     try t.expect(!(adj.Adjustment{ .levels = .{ .channels = .{ .{}, .{ .in_black = 255 }, .{} } } }).valid());
+}
+
+test "curves for each channel come before the one for all" {
+    const text = "{\"curves\":{\"points\":[{\"x\":0,\"y\":255},{\"x\":255,\"y\":0}],\"channels\":[[{\"x\":0,\"y\":100},{\"x\":255,\"y\":100}],[{\"x\":0,\"y\":0},{\"x\":255,\"y\":255}],[{\"x\":0,\"y\":0},{\"x\":255,\"y\":51}]]}}";
+    const s = try std.json.parseFromSlice(commands.Settings, gpa, text, .{});
+    defer s.deinit();
+    const a = try commands.parseSettings(s.value);
+    const c = a.table();
+    try t.expectEqual([3]u8{ 155, 255, 255 }, .{ c[0][0], c[1][0], c[2][0] });
+    try t.expectEqual([3]u8{ 155, 0, 204 }, .{ c[0][255], c[1][255], c[2][255] });
+    // What the state and files hold gives the same again.
+    try t.expectEqual(c, (try commands.parseSettings(commands.settingsOf(&a))).table());
+    const old = try std.json.parseFromSlice(commands.Settings, gpa, "{\"curves\":{\"points\":[{\"x\":0,\"y\":30},{\"x\":255,\"y\":255}]}}", .{});
+    defer old.deinit();
+    const b = (try commands.parseSettings(old.value)).table();
+    try t.expectEqual([2]u8{ 30, 30 }, .{ b[0][0], b[2][0] });
+    var bad = s.value;
+    bad.curves.channels.?[1] = &.{.{ .x = 0, .y = 0 }};
+    try t.expectError(error.InvalidParams, commands.parseSettings(bad));
 }
 
 test "warmth and tint change the light" {

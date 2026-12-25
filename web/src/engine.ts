@@ -13,7 +13,7 @@ export type Point = { x: number; y: number };
 export type Tones = { in_black: number; in_white: number; gamma: number; out_black: number; out_white: number };
 export type Settings =
   | { levels: Tones & { channels?: Partial<Tones>[] } }
-  | { curves: { points: Point[] } }
+  | { curves: { points: Point[]; channels?: Point[][] } }
   | { hue_saturation: { hue: number; saturation: number; lightness: number } }
   | { brightness_contrast: { brightness: number; contrast: number } }
   | { invert: object }

@@ -1,19 +1,23 @@
 <script lang="ts">
   import type { App } from "../app.svelte.ts";
+  import { curve } from "../curve.ts";
   import type { Point } from "../engine.ts";
   import { gesture } from "./Slider.svelte";
-  let { app, id, points }: { app: App; id: number; points: Point[] } = $props();
+  let { app, id, curves }: { app: App; id: number; curves: { points: Point[]; channels?: Point[][] } } = $props();
+  /** Which curve is shown; -1 is the one for all channels. */
+  let channel = $state(-1);
+  const points = $derived(curves.channels?.[channel] ?? curves.points);
 
   // The graph is for the pointer. The point list and number fields do the same from the keyboard.
   let chosen = $state(0);
   let drag: { index: number; key: string } | null = null;
   const at = $derived(Math.min(chosen, points.length - 1));
-  const path = $derived.by(() => {
-    void points; // the table changes with the points
-    return [...app.engine.lut(id).subarray(0, 256)].map((y, x) => `${x ? "L" : "M"}${x} ${255 - y}`).join("");
-  });
+  const path = $derived(curve(points).map((y, x) => `${x ? "L" : "M"}${x} ${255 - y}`).join(""));
 
-  const set = (next: Point[], key = "") => app.run("layer.set_adjustment", { id, settings: { curves: { points: next } } }, key);
+  const set = (next: Point[], key = "") => {
+    const all = channel < 0 ? { ...curves, points: next } : { ...curves, channels: curves.channels!.map((c, i) => (i === channel ? next : c)) };
+    return app.run("layer.set_adjustment", { id, settings: { curves: all } }, key);
+  };
 
   /** Keeps a point between its neighbours. */
   function limit(i: number, p: Point): Point {
@@ -49,10 +53,13 @@
     const x = Math.round((points[gap]!.x + points[gap + 1]!.x) / 2);
     if (x <= points[gap]!.x || x >= points[gap + 1]!.x) return;
     chosen = gap + 1;
-    set(points.toSpliced(gap + 1, 0, { x, y: app.engine.lut(id)[x]! }));
+    set(points.toSpliced(gap + 1, 0, { x, y: curve(points)[x]! }));
   }
 </script>
 
+<label class="row"><span>Channel</span><select value={channel} onchange={(e) => ([channel, chosen] = [Number(e.currentTarget.value), 0])}>
+  {#each ["All", "Red", "Green", "Blue"] as name, i (name)}<option value={i - 1}>{name}</option>{/each}
+</select></label>
 <svg class="curve" viewBox="-4 -4 263 263" preserveAspectRatio="none" aria-hidden="true" onpointerdown={down}
   onpointermove={(e) => drag && set(moved(drag.index, read(e)), drag.key)} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)}>
   <path class="grid" d="M64 0V255M128 0V255M191 0V255M0 64H255M0 128H255M0 191H255" />

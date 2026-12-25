@@ -29,7 +29,7 @@ in other editors, a review with a screen reader, and the usability trial.
 | 017 | Warmth and tint | neutral settings change nothing | done |
 | 018 | Photo filter with a color and density | keeps lightness when asked | done |
 | 019 | Levels for each channel | old files open the same | done |
-| 020 | Curves for each channel | old files open the same | |
+| 020 | Curves for each channel | old files open the same | done |
 | 021 | Hue and saturation for one range of colors | other hues stay exact | |
 | 022 | Gradient maps with several colors | two stops equal the old result | |
 | 023 | Shadows and highlights | flat gray is unchanged | |
