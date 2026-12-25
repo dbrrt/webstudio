@@ -34,6 +34,8 @@ vec3 setSat(vec3 c, float s) {
   return d <= 0.0 ? vec3(0.0) : (c - n) * s / d;
 }
 float hard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0); }
+float dodge(float b, float s) { return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }
+float burn(float b, float s) { return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }
 float channel(int m, float b, float s) {
   switch (m) {
     case 1: return b * s;
@@ -41,13 +43,17 @@ float channel(int m, float b, float s) {
     case 3: return hard(s, b);
     case 4: return min(b, s);
     case 5: return max(b, s);
-    case 6: return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s));
-    case 7: return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s);
+    case 6: return dodge(b, s);
+    case 7: return burn(b, s);
     case 8: return hard(b, s);
     case 9: return s <= 0.5 ? b - (1.0 - 2.0 * s) * b * (1.0 - b)
       : b + (2.0 * s - 1.0) * ((b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b)) - b);
     case 10: return abs(b - s);
     case 11: return b + s - 2.0 * b * s;
+    case 18: return s <= 0.5 ? burn(b, 2.0 * s) : dodge(b, 2.0 * s - 1.0);
+    case 19: return clamp(b + 2.0 * s - 1.0, 0.0, 1.0);
+    case 20: return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
+    case 21: return b + s >= 0.999 ? 1.0 : 0.0;
     case 16: return min(1.0, b + s);
     case 17: return max(0.0, b + s - 1.0);
   }

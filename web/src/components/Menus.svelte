@@ -83,9 +83,10 @@
   }
 </script>
 
+<!-- Entering is not enough: the browser also reports it when a menu opens under a pointer at rest. -->
 {#snippet item(a: Action, text: string | undefined, nested: boolean)}
   <button type="button" role={a.on ? "menuitemcheckbox" : "menuitem"} tabindex="-1" aria-checked={a.on?.()} disabled={!available(app, a)}
-    onpointerenter={() => !nested && (sub = "")} onclick={() => choose(a)}>
+    onpointermove={() => !nested && sub && (sub = "")} onclick={() => choose(a)}>
     <i>{#if a.on?.()}<Icon name="check" />{/if}</i><span>{text ?? a.title}{a.asks ? "…" : ""}</span>{#if a.keys}<kbd>{showKeys(a.keys)}</kbd>{/if}
   </button>
 {/snippet}
@@ -98,7 +99,7 @@
       {:else if "items" in e}
         <div class="menu" role="none">
           <button type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded={sub === e.title}
-            onpointerenter={(p) => showSub(e.title, p.currentTarget, false)} onclick={(c) => showSub(e.title, c.currentTarget, c.detail === 0)}>
+            onpointermove={(p) => sub !== e.title && showSub(e.title, p.currentTarget, false)} onclick={(c) => showSub(e.title, c.currentTarget, c.detail === 0)}>
             <i></i><span>{e.title}</span><Icon name="right" />
           </button>
           {#if sub === e.title}{@render menu(e.title, e.items, true)}{/if}
@@ -118,7 +119,7 @@
   {#each MENUS as m, i (m.title)}
     <div class="menu" role="none">
       <button type="button" role="menuitem" tabindex={stop === i ? 0 : -1} aria-haspopup="menu" aria-expanded={open === i}
-        onpointerenter={() => open >= 0 && open !== i && show(i)} onclick={(e) => show(open === i ? -1 : i, open !== i && e.detail === 0)}><span>{m.title}</span></button>
+        onpointermove={() => open >= 0 && open !== i && show(i)} onclick={(e) => show(open === i ? -1 : i, open !== i && e.detail === 0)}><span>{m.title}</span></button>
       {#if open === i}{@render menu(m.title, m.items, false)}{/if}
     </div>
   {/each}

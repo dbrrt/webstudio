@@ -1,5 +1,7 @@
 //! Blend functions on straight color in 0..1, as defined by W3C Compositing and Blending Level 1.
 //! `web/src/shaders.ts` mirrors this file; the numeric values are shared with it.
+const std = @import("std");
+
 pub const Mode = enum(u8) {
     normal,
     multiply,
@@ -20,6 +22,10 @@ pub const Mode = enum(u8) {
     // Added later. The order is also that of the shader.
     add,
     linear_burn,
+    vivid_light,
+    linear_light,
+    pin_light,
+    hard_mix,
 };
 
 pub const Rgb = [3]f32;
@@ -43,6 +49,10 @@ fn channel(mode: Mode, b: f32, s: f32) f32 {
         .exclusion => b + s - 2 * b * s,
         .add => @min(1, b + s),
         .linear_burn => @max(0, b + s - 1),
+        .vivid_light => if (s <= 0.5) channel(.color_burn, b, 2 * s) else channel(.color_dodge, b, 2 * s - 1),
+        .linear_light => std.math.clamp(b + 2 * s - 1, 0, 1),
+        .pin_light => if (s <= 0.5) @min(b, 2 * s) else @max(b, 2 * s - 1),
+        .hard_mix => if (b + s >= 0.999) 1 else 0,
         else => unreachable,
     };
 }

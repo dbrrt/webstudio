@@ -76,6 +76,22 @@ test("menus work from the keyboard", async () => {
   expect(await focused()).toBe("File");
 });
 
+test("a pointer at rest does not disturb a menu used from the keyboard", async () => {
+  await fresh(400, 300);
+  await click("Layer");
+  const [x, y] = (await find("Duplicate layer"))!;
+  await page.key("Escape");
+  await page.mouse("mouseMoved", x!, y!);
+  await page.run(() => document.querySelector<HTMLElement>("#menus button")!.focus());
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight"]) await page.key(key);
+  // The browser reports what appeared under the pointer a little later.
+  await Bun.sleep(300);
+  expect(await focused()).toBe("Levels");
+  expect(await open()).toEqual(["Layer", "New adjustment layer"]);
+  await page.key("Tab");
+  expect(await open()).toEqual([]);
+});
+
 test("actions that cannot run are dimmed", async () => {
   await fresh(40, 30);
   const dimmed = (text: string) => page.run((t) => [...document.querySelectorAll<HTMLButtonElement>("#menus [role=menu] button")].find((x) => x.querySelector("span")!.textContent === t)!.disabled, text);
