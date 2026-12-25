@@ -5,6 +5,7 @@ const tile = @import("tile.zig");
 const doc = @import("document.zig");
 const Document = doc.Document;
 const Session = @import("session.zig").Session;
+const Open = @import("session.zig").Open;
 const Work = @import("session.zig").Work;
 const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
@@ -247,7 +248,8 @@ pub fn start(s: *Session, json: []const u8) doc.Error!bool {
             const work: Work = work: {
                 errdefer d.deinit(s.gpa);
                 if (c.in_steps) break :work try c.run(s.gpa, &d, params);
-                try c.run(s.gpa, &d, params);
+                // Some commands look at earlier states.
+                if (@typeInfo(@TypeOf(c.run)).@"fn".params.len == 4) try c.run(s.gpa, &d, params, o) else try c.run(s.gpa, &d, params);
                 break :work .none;
             };
             s.change = .{
@@ -930,8 +932,8 @@ fn deleteMask(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     n.mask_enabled = true;
 }
 
-fn stroke(gpa: Allocator, d: *Document, p: StrokeParams) doc.Error!void {
-    var s = try paint.Stroke.begin(gpa, d, p.brush);
+fn stroke(gpa: Allocator, d: *Document, p: StrokeParams, o: *Open) doc.Error!void {
+    var s = try paint.Stroke.begin(gpa, d, p.brush, try o.past(p.brush));
     defer s.deinit(gpa);
     for (p.points) |q| try s.point(gpa, d, q[0], q[1], q[2]);
     try s.finish(gpa, d);

@@ -12,13 +12,14 @@
   const brush = $derived(!!STROKES[t]);
   const shape = $derived(t === "box" || t === "oval" || t === "line");
   const copies = $derived(t === "clone" || t === "heal");
+  const states = $derived(app.doc?.states ?? []);
   const percent = (v: number) => `${Math.round(v * 100)}%`;
   const COMBINE = [["replace", "New selection"], ["add", "Add"], ["subtract", "Subtract"], ["intersect", "Overlap"]] as const;
 </script>
 
 <div id="options" role="toolbar" aria-label="Tool options">
   <strong>{TOOLS.find((x) => x.name === t)!.label}</strong>
-  {#if t === "brush" || t === "pencil" || t === "fill" || t === "picker" || t === "text"}
+  {#if t === "brush" || t === "pencil" || t === "recolor" || (t === "fill" && o.filling === "color") || t === "picker" || t === "text"}
     <label class="swatch"><span>Color</span><input type="color" value={toHex(o.color)} aria-label="Color" oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
   {/if}
   {#if t === "gradient" || shape}
@@ -45,6 +46,24 @@
     <Slider label="Size" value={o.textSize} min={8} max={400} step={1} show={(v) => `${v} px`} set={(v) => (app.options.textSize = v)} />
     <span>Click where the text starts.</span>
   {/if}
+  {#if t === "fill"}
+    <select aria-label="What to fill with" bind:value={app.options.filling}><option value="color">Color</option><option value="pattern">Pattern</option><option value="erase">Nothing (erase)</option></select>
+  {/if}
+  {#if t === "pattern" || (t === "fill" && o.filling === "pattern")}
+    {#if app.brushes.patterns.length}
+      <select aria-label="Pattern" value={String(o.pattern)} onchange={(e) => (app.options.pattern = Number(e.currentTarget.value))}>
+        <option value="0">Choose a pattern</option>
+        {#each app.brushes.patterns as p, i (p.id)}<option value={String(p.id)}>{`Pattern ${i + 1}, ${p.width} × ${p.height}`}</option>{/each}
+      </select>
+    {/if}
+    <ActionButton {app} action={action("pattern-make")} text="Make a pattern" />
+  {/if}
+  {#if t === "history" && app.doc}
+    <select aria-label="State to bring back" value={String((states.find((s) => s.id === o.past) ?? states[0])!.id)} onchange={(e) => (app.options.past = Number(e.currentTarget.value))}>
+      {#each states as s, i (s.id)}<option value={String(s.id)}>{`${i + 1}. ${s.label}`}</option>{/each}
+    </select>
+  {/if}
+  {#if t === "wipe"}<span>Erases the color that you start on.</span>{/if}
   {#if copies}<span>{app.source ? "Alt+click sets a new source." : "Alt+click where to copy from."}</span>{/if}
   {#if brush}
     <!-- The scale is exponential, so that small sizes are easy to reach. -->
@@ -52,14 +71,16 @@
     {#if t !== "pencil"}<Slider label="Hardness" value={o.hardness} min={0} max={1} step={0.01} show={percent} set={(v) => (app.options.hardness = v)} />{/if}
   {/if}
   {#if brush || t === "fill" || t === "gradient"}
-    <Slider label={brush && t !== "brush" && t !== "pencil" && t !== "eraser" && !copies ? "Strength" : "Opacity"} value={o.opacity} min={0.01} max={1} step={0.01} show={percent} set={(v) => (app.options.opacity = v)} />
+    <Slider label={brush && t !== "brush" && t !== "pencil" && t !== "eraser" && t !== "history" && t !== "pattern" && !copies ? "Strength" : "Opacity"} value={o.opacity} min={0.01} max={1} step={0.01} show={percent} set={(v) => (app.options.opacity = v)} />
   {/if}
   {#if brush}
     <label class="check"><input type="checkbox" bind:checked={app.options.pressureSize} />Pen changes size</label>
     <label class="check"><input type="checkbox" bind:checked={app.options.pressureOpacity} />Pen changes opacity</label>
   {/if}
-  {#if t === "fill" || t === "similar"}
+  {#if t === "fill" || t === "similar" || t === "wipe"}
     <Slider label="Tolerance" value={o.tolerance} min={0} max={255} step={1} set={(v) => (app.options.tolerance = v)} />
+  {/if}
+  {#if t === "fill" || t === "similar"}
     <label class="check"><input type="checkbox" bind:checked={app.options.contiguous} />Connected only</label>
   {/if}
   {#if t === "rectangle" || t === "ellipse" || t === "lasso" || t === "similar"}

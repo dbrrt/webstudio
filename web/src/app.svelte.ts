@@ -13,7 +13,7 @@ const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
 export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop"
-  | "pencil" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
+  | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
 
 /** What can be saved as a brush. */
 export interface BrushOptions {
@@ -40,6 +40,12 @@ export interface Options extends BrushOptions {
   back: Color;
   mirror: "none" | "across" | "down" | "both" | "turn";
   turns: number;
+  /** The state that the history brush brings back. */
+  past: number;
+  /** The number of a pattern in the engine, or 0 before one is chosen. */
+  pattern: number;
+  /** What the fill tool leaves. */
+  filling: "color" | "pattern" | "erase";
   tolerance: number;
   contiguous: boolean;
   combine: "replace" | "add" | "subtract" | "intersect";
@@ -86,7 +92,7 @@ export class App {
   state: State = $state.raw({ documents: [], active: null });
   tool: ToolName = $state("hand");
   options: Options = $state({
-    color: [38, 92, 140], back: [255, 255, 255], ...START, mirror: "none", turns: 6,
+    color: [38, 92, 140], back: [255, 255, 255], ...START, mirror: "none", turns: 6, past: 0, pattern: 0, filling: "color",
     tolerance: 24, contiguous: true, combine: "replace",
     gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });

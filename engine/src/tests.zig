@@ -942,8 +942,8 @@ test "a stamp equals the selection it was made from" {
     const tips = @import("tips.zig");
     defer tips.clear(gpa);
     try run(&s, "select.rectangle", .{ .x = 10, .y = 8, .width = 41, .height = 30 });
-    const id = try tips.fromDocument(gpa, cur(&s));
-    try t.expectEqual(id, try tips.fromDocument(gpa, cur(&s)));
+    const id = try tips.fromDocument(gpa, .tip, cur(&s));
+    try t.expectEqual(id, try tips.fromDocument(gpa, .tip, cur(&s)));
     const px = try stroked(64, 48, .{ .layer = 1, .size = 41, .tip = id }, &.{.{ 30.5, 23, 1 }});
     defer gpa.free(px);
     for (0..48) |y| for (0..64) |x| {
@@ -962,7 +962,7 @@ test "a stamp equals the selection it was made from" {
     }
     try t.expectApproxEqRel(a / 4, b, 0.05);
     try run(&s, "document.create", .{ .width = 5, .height = 5 });
-    try t.expectError(error.Empty, tips.fromDocument(gpa, cur(&s)));
+    try t.expectError(error.Empty, tips.fromDocument(gpa, .tip, cur(&s)));
 }
 
 test "flow builds up, and opacity stays the limit" {
@@ -1051,6 +1051,121 @@ test "a pencil has no soft edge, and one pixel is one pixel" {
         try t.expectEqual(a.w, a.h);
         if (size == 1) try t.expect(a.x == 10 and a.y == 12 and darkCount(px) >= 70 and darkCount(px) <= 110);
     }
+}
+
+test "smudging leaves flat color alone, and drags edges along" {
+    var s = try halves(120, 60);
+    defer s.deinit();
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 93, 171, 14 }, .opacity = 0.5 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    const brush = .{ .layer = 1, .effect = "smudge", .size = 20, .hardness = 0.5, .opacity = 0.8 };
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 12, 30, 1 }, .{ 40, 34, 1 } } });
+    const flat = try image(&s);
+    defer gpa.free(flat);
+    try t.expectEqualSlices(u8, before, flat);
+    // The left half is dark, and is pulled into the light one.
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 45, 30, 1 }, .{ 90, 30, 1 } } });
+    try t.expect((try pixel(&s, 70, 30))[0] + 20 < before[(30 * 120 + 70) * 4]);
+    try t.expectEqual(before[(5 * 120 + 70) * 4 ..][0..4].*, try pixel(&s, 70, 5));
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 50, .height = 60 });
+    const kept_ = try image(&s);
+    defer gpa.free(kept_);
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 45, 10, 1 }, .{ 90, 10, 1 } } });
+    try t.expectEqual(kept_[(10 * 120 + 70) * 4 ..][0..4].*, try pixel(&s, 70, 10));
+}
+
+test "replacing a color keeps the lightness" {
+    var s = try new(100, 40, .{ 0, 0, 0 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 40, 40, 90 } }, .from = .{ 0, 0 }, .to = .{ 100, 0 }, .end = .{ 210, 190, 160 } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = "recolor", .size = 60, .hardness = 1, .color = .{ 220, 30, 60 } }, .points = .{ .{ 0, 20, 1 }, .{ 100, 20, 1 } } });
+    for (10..90) |x| {
+        const a = before[(20 * 100 + x) * 4 ..][0..3].*;
+        const b = try pixel(&s, @intCast(x), 20);
+        var light: [2]f32 = @splat(0);
+        for ([_]f32{ 0.3, 0.59, 0.11 }, 0..) |k, i| {
+            light[0] += k * @as(f32, @floatFromInt(a[i]));
+            light[1] += k * @as(f32, @floatFromInt(b[i]));
+        }
+        try t.expectApproxEqAbs(light[0], light[1], 1.5);
+        try t.expect(b[0] > b[1] + 20);
+    }
+}
+
+test "the history brush brings an earlier state back exactly" {
+    var s = try speckled(200, 160);
+    defer s.deinit();
+    const before = try image(&s);
+    defer gpa.free(before);
+    const o = try s.open();
+    const past = o.entries.items[o.pos].serial;
+    try run(&s, "layer.move", .{ .id = 1, .dx = 7, .dy = -4 });
+    try run(&s, "layer.move", .{ .id = 1, .dx = -7, .dy = 4 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 1, 2, 3 } });
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = "history", .past = past, .size = 50, .hardness = 1 }, .points = .{ .{ 60, 80, 1 }, .{ 100, 80, 1 } } });
+    const after = try image(&s);
+    defer gpa.free(after);
+    for (60..100) |y| for (60..100) |x| try t.expectEqual(before[(y * 200 + x) * 4 ..][0..4].*, after[(y * 200 + x) * 4 ..][0..4].*);
+    try t.expectEqual([4]u8{ 1, 2, 3, 255 }, after[0..4].*);
+    // The oldest state had an empty layer.
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = "history", .size = 50, .hardness = 1 }, .points = .{.{ 80, 80, 1 }} });
+    try t.expectEqual(0, (try pixel(&s, 80, 80))[3]);
+    try t.expectError(error.NotThen, run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = "history", .past = 9999 }, .points = .{.{ 80, 80, 1 }} }));
+    try run(&s, "layer.add", .{});
+    try t.expectError(error.NotThen, run(&s, "paint.stroke", .{ .brush = .{ .layer = 2, .effect = "history" }, .points = .{.{ 80, 80, 1 }} }));
+}
+
+test "patterns repeat without a seam, in strokes and fills" {
+    const tips = @import("tips.zig");
+    defer tips.clear(gpa);
+    var s = try speckled(200, 160);
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 40, .y = 50, .width = 23, .height = 17 });
+    const id = try tips.fromDocument(gpa, .pattern, cur(&s));
+    try run(&s, "select.none", .{});
+    const from = try image(&s);
+    defer gpa.free(from);
+    try run(&s, "layer.add", .{});
+    try run(&s, "paint.fill", .{ .layer = 2, .effect = "pattern", .pattern = id });
+    const px = try image(&s);
+    defer gpa.free(px);
+    for (0..160) |y| for (0..200) |x|
+        try t.expectEqual(from[((50 + y % 17) * 200 + 40 + x % 23) * 4 ..][0..4].*, px[(y * 200 + x) * 4 ..][0..4].*);
+    // A stroke that crosses tiles of the document shows the same pattern.
+    try run(&s, "layer.add", .{});
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 3, .effect = "pattern", .pattern = id, .size = 30, .hardness = 1 }, .points = .{ .{ 10, 10, 1 }, .{ 190, 150, 1 } } });
+    const same = try image(&s);
+    defer gpa.free(same);
+    try t.expectEqualSlices(u8, px, same);
+    try run(&s, "layer.set", .{ .id = 2, .visible = false });
+    try run(&s, "layer.set", .{ .id = 1, .visible = false });
+    try t.expectEqual(px[(80 * 200 + 100) * 4 ..][0..4].*, try pixel(&s, 100, 80));
+    try t.expectError(error.InvalidParams, run(&s, "paint.fill", .{ .layer = 3, .effect = "pattern", .pattern = 5 }));
+}
+
+test "erasing a color leaves other colors" {
+    var s = try new(90, 40, .{ 240, 240, 250 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 0, .width = 30, .height = 40 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 180, 40, 30 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .effect = "remove", .color = .{ 236, 243, 250 }, .tolerance = 20, .size = 40, .hardness = 1 }, .points = .{ .{ 0, 20, 1 }, .{ 90, 20, 1 } } });
+    try t.expectEqual(0, (try pixel(&s, 10, 20))[3]);
+    try t.expectEqual(0, (try pixel(&s, 75, 20))[3]);
+    try t.expectEqual([4]u8{ 180, 40, 30, 255 }, try pixel(&s, 45, 20));
+    // A click takes away one connected area.
+    var p = try new(90, 40, .{ 240, 240, 250 });
+    defer p.deinit();
+    try run(&p, "select.rectangle", .{ .x = 30, .y = 0, .width = 30, .height = 40 });
+    try run(&p, "paint.fill", .{ .layer = 1, .color = .{ 180, 40, 30 } });
+    try run(&p, "select.none", .{});
+    try run(&p, "paint.bucket", .{ .brush = .{ .layer = 1, .erase = true }, .x = 5, .y = 5 });
+    try t.expectEqual(0, (try pixel(&p, 10, 20))[3]);
+    try t.expectEqual(255, (try pixel(&p, 45, 20))[3]);
+    try t.expectEqual(255, (try pixel(&p, 75, 20))[3]);
 }
 
 test "opacity, visibility and groups" {

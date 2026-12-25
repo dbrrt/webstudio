@@ -39,6 +39,7 @@ pub const Error = error{
     Empty,
     Clipped,
     TooManyFilters,
+    NotThen,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {

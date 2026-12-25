@@ -1,4 +1,4 @@
-/** Brush tips and saved brushes. Both stay in the browser, and can be shared as files. */
+/** Brush tips, patterns and saved brushes. They stay in the browser, and can be shared as files. */
 import type { App, BrushOptions } from "./app.svelte.ts";
 
 export interface Tip {
@@ -6,7 +6,7 @@ export interface Tip {
   id: number;
   width: number;
   height: number;
-  /** One byte for each pixel, in Base64. */
+  /** One byte for each pixel, or four for a pattern, in Base64. */
   data: string;
 }
 export interface SavedBrush {
@@ -61,10 +61,12 @@ const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export class Brushes {
   list: SavedBrush[] = $state.raw([]);
   tips: Tip[] = $state.raw([]);
+  patterns: Tip[] = $state.raw([]);
 
   constructor(readonly app: App) {
-    try {
-      const text = globalThis.localStorage?.getItem("brushes");
+    // Patterns are kept on their own, because they can take much more room.
+    for (const key of ["brushes", "patterns"]) try {
+      const text = globalThis.localStorage?.getItem(key);
       if (text) this.#add(text);
     } catch {
       // What is stored cannot be read any more, so there is nothing to offer.
@@ -79,6 +81,14 @@ export class Brushes {
     }
   }
 
+  #storePatterns(): void {
+    try {
+      localStorage.setItem("patterns", this.#text([], this.patterns));
+    } catch {
+      this.app.notice("This browser has no room to keep the pattern after the page closes. A smaller one takes less.", "error");
+    }
+  }
+
   #text(brushes: SavedBrush[], tips: Tip[]): string {
     return JSON.stringify({ webstudio_brushes: VERSION, brushes, tips });
   }
@@ -88,7 +98,12 @@ export class Brushes {
     // The engine checks the tips, and says which number each one has.
     const numbers = new Map<number, number>();
     for (const t of from.tips) {
-      const { id } = this.app.engine.addTip(decode(t.data), t.width, t.height);
+      const data = decode(t.data);
+      const { id } = this.app.engine.addTip(data, t.width, t.height);
+      if (data.length > t.width * t.height) {
+        if (!this.patterns.some((x) => x.id === id)) this.patterns = [...this.patterns, { ...t, id }];
+        continue;
+      }
       numbers.set(t.id, id);
       if (!this.tips.some((x) => x.id === id)) this.tips = [...this.tips, { ...t, id }];
     }
@@ -110,6 +125,22 @@ export class Brushes {
       this.#store();
     }
     Object.assign(this.app.options, { tip: tip.id, size: Math.max(tip.width, tip.height), roundness: 1, angle: 0 });
+  }
+
+  /** Makes a pattern from what is visible in the selection, and chooses it. */
+  makePattern(): void {
+    const p = this.app.engine.tipFromDocument(true);
+    if (!this.patterns.some((t) => t.id === p.id)) {
+      this.patterns = [...this.patterns, { ...p, data: encode(this.app.engine.tip(p.id)) }];
+      this.#storePatterns();
+    }
+    this.app.options.pattern = p.id;
+  }
+
+  removePattern(id: number): void {
+    this.patterns = this.patterns.filter((t) => t.id !== id);
+    if (this.app.options.pattern === id) this.app.options.pattern = 0;
+    this.#storePatterns();
   }
 
   removeTip(id: number): void {

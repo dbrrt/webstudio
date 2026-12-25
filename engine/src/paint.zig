@@ -6,6 +6,7 @@ const Plane = tile.Plane;
 const Rect = tile.Rect;
 const doc = @import("document.zig");
 const Document = doc.Document;
+const blend = @import("blend.zig");
 const filter = @import("filter.zig");
 const heal = @import("heal.zig");
 const random = @import("warp.zig").random;
@@ -14,7 +15,7 @@ const tips = @import("tips.zig");
 pub const Target = enum { pixels, mask, filter_mask };
 
 /// What a stroke does. All but `paint` start from the layer's own pixels, and work on pixels only.
-pub const Effect = enum { paint, clone, heal, dodge, burn, blur, sharpen };
+pub const Effect = enum { paint, clone, heal, dodge, burn, blur, sharpen, smudge, recolor, history, pattern, remove };
 
 pub const Brush = struct {
     layer: u32,
@@ -52,6 +53,14 @@ pub const Brush = struct {
     mirror: enum { none, across, down, both, turn } = .none,
     turns: u32 = 6,
     center: [2]f32 = .{ 0, 0 },
+    /// The state of the document that `history` brings back, by its number.
+    past: u32 = 0,
+    /// The number of a pattern in `tips`.
+    pattern: u32 = 0,
+    /// How far colors can be from `color` for `remove` to take them away.
+    tolerance: u8 = 24,
+    /// Takes `color` from where the stroke begins.
+    pick: bool = false,
 
     fn in(v: f32, lo: f32, hi: f32) bool {
         return v >= lo and v <= hi; // false for NaN
@@ -63,13 +72,19 @@ pub const Brush = struct {
         if (!in(b.spacing, 0.01, 10) or !in(b.angle, -360, 360) or !in(b.roundness, 0.02, 1) or !in(b.scatter, 0, 10) or !in(b.vary, 0, 1)) return false;
         if (!in(b.flow, 0.01, 1) or !in(b.smooth, 0, 1) or b.turns < 2 or b.turns > max_copies) return false;
         for (b.center) |v| if (!in(v, -1e6, 1e6)) return false;
+        if (b.effect == .pattern and tips.pattern(b.pattern) == null) return false;
+        if (b.effect == .smudge and b.size > max_smudge) return false;
         if (b.tip != 0 and tips.find(b.tip) == null) return false;
         return b.size >= 1 and b.size <= 2000 and b.hardness >= 0 and b.hardness <= 1 and b.opacity >= 0 and b.opacity <= 1;
     }
 };
 
+/// Smudging keeps every pixel under the brush in memory.
+pub const max_smudge = 500;
 /// How often one stroke can repeat at once.
 const max_copies = 16;
+
+const Wide = @Vector(4, f32);
 
 /// The plane an edit applies to, or the reason it cannot apply.
 pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
@@ -119,9 +134,19 @@ fn mix(base: []const u8, out: []u8, color: [3]u8, erase: bool, k: f32) void {
     out[3] = @intFromFloat(@round(oa * 255));
 }
 
+/// The same layer in an earlier state.
+const Past = struct {
+    pixels: Plane,
+    /// From the layer's coordinates now to those it had then.
+    shift: [2]i32,
+};
+
 pub const Stroke = struct {
     brush: Brush,
     base: Plane,
+    past: ?Past = null,
+    /// What each copy of a smudging brush carries along, with premultiplied color.
+    carried: [max_copies]?[]Wide = @splat(null),
     /// How much of the brush has reached each document pixel. Overlapping dabs keep the maximum, so
     /// one stroke never exceeds its opacity.
     coverage: Plane = .{ .bpp = 1 },
@@ -133,25 +158,50 @@ pub const Stroke = struct {
     /// Distance still to travel before the next dab.
     gap: f32 = 0,
 
-    pub fn begin(gpa: Allocator, d: *Document, brush: Brush) !Stroke {
+    /// `past` is the document in the state that the brush asks for.
+    pub fn begin(gpa: Allocator, d: *Document, brush: Brush, past: ?*Document) !Stroke {
         if (!brush.valid()) return error.InvalidParams;
         const p = try target(d, brush.layer, brush.target);
-        return .{ .brush = brush, .base = try p.clone(gpa) };
+        var s: Stroke = .{ .brush = brush, .base = try p.clone(gpa) };
+        errdefer s.deinit(gpa);
+        if (brush.effect == .history) {
+            const o = past orelse return error.NotThen;
+            const then = o.node(brush.layer) catch return error.NotThen;
+            if (then.kind != .pixel or o.w != d.w or o.h != d.h) return error.NotThen;
+            const n = try d.node(brush.layer);
+            s.past = .{ .pixels = try then.pixels.clone(gpa), .shift = .{ n.x - then.x, n.y - then.y } };
+        }
+        return s;
     }
 
     pub fn deinit(s: *Stroke, gpa: Allocator) void {
         s.base.deinit(gpa);
         s.coverage.deinit(gpa);
+        if (s.past) |*p| p.pixels.deinit(gpa);
+        for (s.carried) |c| if (c) |v| gpa.free(v);
     }
 
     pub fn point(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, pressure: f32) !void {
         if (!(@abs(x) < 1e6 and @abs(y) < 1e6)) return error.InvalidParams;
         const p = std.math.clamp(pressure, 0, 1);
-        const l = s.last orelse return s.travel(gpa, d, x, y, p);
+        const l = s.last orelse {
+            if (s.brush.pick) try s.pick(d, x, y);
+            return s.travel(gpa, d, x, y, p);
+        };
         s.ahead = .{ x, y, p };
         const k = 1 - 0.9 * s.brush.smooth;
         if (k == 1) return s.travel(gpa, d, x, y, p);
         try s.travel(gpa, d, l[0] + (x - l[0]) * k, l[1] + (y - l[1]) * k, l[2] + (p - l[2]) * k);
+    }
+
+    fn pick(s: *Stroke, d: *Document, x: f32, y: f32) !void {
+        const n = try d.node(s.brush.layer);
+        var c: [4]u8 = undefined;
+        if (s.base.bpp != 4) return;
+        s.base.read(.{ .x = @as(i32, @intFromFloat(@floor(x))) - n.x, .y = @as(i32, @intFromFloat(@floor(y))) - n.y, .w = 1, .h = 1 }, &c);
+        // Where nothing is, there is no color to go by.
+        if (c[3] == 0) s.brush.opacity = 0;
+        s.brush.color = c[0..3].*;
     }
 
     fn travel(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, p: f32) !void {
@@ -186,6 +236,11 @@ pub const Stroke = struct {
             .burn => "Darken",
             .blur => "Blur",
             .sharpen => "Sharpen",
+            .smudge => "Smudge",
+            .recolor => "Replace color",
+            .history => "Bring back",
+            .pattern => "Paint pattern",
+            .remove => "Erase color",
         };
     }
 
@@ -211,22 +266,22 @@ pub const Stroke = struct {
         var x = x0 + stray * (random(s.dabs, 1, b.seed) - 0.5);
         var y = y0 + stray * (random(s.dabs, 2, b.seed) - 0.5);
         s.dabs += 1;
-        if (b.mirror == .none) return s.stamp(gpa, d, x, y, .{ 1, 1 }, 0, size, pressure, &dirty[0]);
+        if (b.mirror == .none) return s.stamp(gpa, d, x, y, .{ 1, 1 }, 0, size, pressure, dirty, 0);
         // Steps that a float holds exactly on both sides, so that these are equal.
         // A pencil snaps to pixels before that, because what lies in between would go the same way on both.
         x = if (b.pencil) snapped(x, size) else @round(x * 64) / 64;
         y = if (b.pencil) snapped(y, size) else @round(y * 64) / 64;
         const c: [2]f32 = .{ @round(b.center[0] * 2) / 2, @round(b.center[1] * 2) / 2 };
         if (b.mirror == .turn) {
-            for (dirty[0..b.turns], 0..) |*r, i| {
+            for (0..b.turns) |i| {
                 const a = std.math.tau * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(b.turns));
-                try s.stamp(gpa, d, c[0] + (x - c[0]) * @cos(a) - (y - c[1]) * @sin(a), c[1] + (x - c[0]) * @sin(a) + (y - c[1]) * @cos(a), .{ 1, 1 }, a, size, pressure, r);
+                try s.stamp(gpa, d, c[0] + (x - c[0]) * @cos(a) - (y - c[1]) * @sin(a), c[1] + (x - c[0]) * @sin(a) + (y - c[1]) * @cos(a), .{ 1, 1 }, a, size, pressure, dirty, i);
             }
             return;
         }
         for ([4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }, 0..) |f, i| {
             if (f[0] < 0 and b.mirror == .down or f[1] < 0 and b.mirror == .across) continue;
-            try s.stamp(gpa, d, if (f[0] < 0) 2 * c[0] - x else x, if (f[1] < 0) 2 * c[1] - y else y, f, 0, size, pressure, &dirty[i]);
+            try s.stamp(gpa, d, if (f[0] < 0) 2 * c[0] - x else x, if (f[1] < 0) 2 * c[1] - y else y, f, 0, size, pressure, dirty, i);
         }
     }
 
@@ -236,7 +291,7 @@ pub const Stroke = struct {
     }
 
     /// One mark of the tip, flipped where `flip` is -1 and then turned clockwise by `turn`.
-    fn stamp(s: *Stroke, gpa: Allocator, d: *Document, x0: f32, y0: f32, flip: [2]f32, turn: f32, size: f32, pressure: f32, dirty: *?Rect) !void {
+    fn stamp(s: *Stroke, gpa: Allocator, d: *Document, x0: f32, y0: f32, flip: [2]f32, turn: f32, size: f32, pressure: f32, dirty: *[max_copies]?Rect, which: usize) !void {
         const b = &s.brush;
         const tip = if (b.tip == 0) null else tips.find(b.tip) orelse return error.InvalidParams;
         const strength: f32 = (if (b.pressure_opacity) pressure else 1) * b.flow;
@@ -314,7 +369,57 @@ pub const Stroke = struct {
                 }
             }
         }
-        dirty.* = if (dirty.*) |a| filter.unite(a, r) else r;
+        if (b.effect == .smudge) return s.smear(gpa, d, x, y, r, which);
+        dirty[which] = if (dirty[which]) |a| filter.unite(a, r) else r;
+    }
+
+    /// Mixes what the brush carries into the pixels under one mark, and picks up some of them.
+    fn smear(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, r: Rect, which: usize) !void {
+        const p = try target(d, s.brush.layer, .pixels);
+        const n = try d.node(s.brush.layer);
+        const half: i32 = @intFromFloat(@ceil(s.brush.size / 2 * std.math.sqrt2) + 3);
+        const w: usize = @intCast(2 * half);
+        const left = @as(i32, @intFromFloat(@floor(x))) - half;
+        const top = @as(i32, @intFromFloat(@floor(y))) - half;
+        const first = s.carried[which] == null;
+        if (first) s.carried[which] = try gpa.alloc(Wide, w * w);
+        const buf = try gpa.alloc(u8, w * 6);
+        defer gpa.free(buf);
+        const px = buf[0 .. w * 4];
+        const cov = buf[w * 4 ..][0..w];
+        const sel = buf[w * 5 ..][0..w];
+        for (0..w) |j| {
+            const line: Rect = .{ .x = left, .y = top + @as(i32, @intCast(j)), .w = @intCast(w), .h = 1 };
+            const local: Rect = .{ .x = line.x - n.x, .y = line.y - n.y, .w = line.w, .h = 1 };
+            p.read(local, px);
+            s.coverage.read(line, cov);
+            if (d.selection) |*q| q.read(line, sel) else @memset(sel, 255);
+            var any = false;
+            for (s.carried[which].?[j * w ..][0..w], 0..) |*f, i| {
+                const q = px[i * 4 ..][0..4];
+                const a: f32 = @floatFromInt(q[3]);
+                const c: Wide = .{ @as(f32, @floatFromInt(q[0])) * a / 255, @as(f32, @floatFromInt(q[1])) * a / 255, @as(f32, @floatFromInt(q[2])) * a / 255, a };
+                if (first) {
+                    f.* = c;
+                    continue;
+                }
+                // Written this way, equal colors stay exactly equal.
+                f.* = c + (f.* - c) * @as(Wide, @splat(s.brush.opacity));
+                const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / (255 * 255);
+                if (k <= 0 or @reduce(.And, f.* == c)) continue;
+                const o = c + (f.* - c) * @as(Wide, @splat(k));
+                any = true;
+                if (o[3] > 0) inline for (0..3) |m| {
+                    q[m] = @intFromFloat(@round(std.math.clamp(o[m] / o[3] * 255, 0, 255)));
+                };
+                q[3] = @intFromFloat(@round(std.math.clamp(o[3], 0, 255)));
+            }
+            if (any) try p.write(gpa, local, px);
+        }
+        // The next mark starts from nothing.
+        const none = buf[0..@intCast(r.w)];
+        @memset(none, 0);
+        for (0..@intCast(r.h)) |j| try s.coverage.write(gpa, .{ .x = r.x, .y = r.y + @as(i32, @intCast(j)), .w = r.w, .h = 1 }, none);
     }
 
     /// How much an oval tip paints at a point from its middle.
@@ -339,7 +444,7 @@ pub const Stroke = struct {
             while (tx * tile.size < r.x + r.w) : (tx += 1) {
                 if (!s.coverage.tiles.contains(.{ .x = tx, .y = ty })) continue;
                 const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
-                try cover(gpa, d, p, &s.base, .{ n.x, n.y }, c, &s.coverage, s.brush, null);
+                try cover(gpa, d, p, &s.base, .{ n.x, n.y }, c, &s.coverage, s.brush, null, if (s.past) |*v| v else null);
             }
         }
     }
@@ -362,7 +467,7 @@ fn flood(gpa: Allocator, p: *Plane, r: Rect, b: Brush) !void {
 }
 
 /// `r` is in document coordinates and at most one tile in size.
-fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offset: [2]i32, r: Rect, coverage: ?*const Plane, b: Brush, shade: ?*const Gradient) !void {
+fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offset: [2]i32, r: Rect, coverage: ?*const Plane, b: Brush, shade: ?*const Gradient, past: ?*const Past) !void {
     const n: usize = @intCast(r.w * r.h);
     const bpp: usize = p.bpp;
     var px: [tile.size * tile.size * 4]u8 = undefined;
@@ -373,9 +478,9 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
     if (coverage) |c| c.read(r, cov[0..n]) else @memset(cov[0..n], 255);
     if (d.selection) |*s| s.read(r, sel[0..n]) else @memset(sel[0..n], 255);
     if (std.mem.allEqual(u8, cov[0..n], 0) or std.mem.allEqual(u8, sel[0..n], 0)) return;
-    if (b.effect != .paint) {
+    if (b.effect != .paint and b.effect != .pattern) {
         var new: [tile.size * tile.size * 4]u8 = undefined;
-        try retouched(gpa, base, local, px[0 .. n * 4], new[0 .. n * 4], b);
+        try retouched(gpa, base, local, px[0 .. n * 4], new[0 .. n * 4], b, past);
         for (0..n) |i| {
             const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / 255 * b.opacity;
             if (k <= 0) continue;
@@ -384,8 +489,21 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
         }
         return p.write(gpa, local, px[0 .. n * 4]);
     }
+    const pattern = if (b.effect == .pattern) tips.pattern(b.pattern) orelse return error.InvalidParams else null;
     var any = false;
     for (0..n) |i| {
+        if (pattern) |t| {
+            const w: i32 = @intCast(i);
+            const c = t.repeated(r.x + @mod(w, r.w), r.y + @divFloor(w, r.w));
+            const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / (255 * 255) * b.opacity * @as(f32, @floatFromInt(c[3])) / 255;
+            if (k <= 0) continue;
+            any = true;
+            const q = px[i * 4 ..][0..4];
+            var out: [4]u8 = undefined;
+            mix(q, &out, c[0..3].*, false, k);
+            q.* = out;
+            continue;
+        }
         if (shade) |g| {
             const w: i32 = @intCast(i);
             const c = g.at(r.x + @mod(w, r.w), r.y + @divFloor(w, r.w));
@@ -425,7 +543,7 @@ pub const Fill = struct {
 
     /// Fills the selection, or the part of it given by `shape`, which covers the whole document.
     pub fn init(gpa: Allocator, d: *Document, b: Brush, shape: ?[]const u8, shade: ?Gradient) !Fill {
-        if (!b.valid()) return error.InvalidParams;
+        if (!b.valid() or b.effect == .smudge or b.effect == .history) return error.InvalidParams;
         if (shade) |*g| if (!g.valid()) return error.InvalidParams;
         const p = try target(d, b.layer, b.target);
         const n = try d.node(b.layer);
@@ -456,9 +574,9 @@ pub const Fill = struct {
         const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
         // Parts follow the layer's tiles, so that each step touches only one of them.
         const r = canvas.intersect(.{ .x = @divFloor(f.x, tile.size) * tile.size, .y = @divFloor(f.y, rows) * rows, .w = tile.size, .h = rows });
-        if (f.shape == null and f.shade == null and d.selection == null and b.opacity == 1) try flood(gpa, p, r, b) else {
+        if (f.shape == null and f.shade == null and d.selection == null and b.opacity == 1 and b.effect == .paint) try flood(gpa, p, r, b) else {
             const on: Rect = .{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h };
-            try cover(gpa, d, p, &f.base, .{ n.x, n.y }, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null);
+            try cover(gpa, d, p, &f.base, .{ n.x, n.y }, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null, null);
         }
         f.x = r.x + r.w;
         if (f.x < canvas.x + canvas.w) return false;
@@ -510,9 +628,28 @@ pub const Gradient = struct {
 };
 
 /// The full effect of a retouching brush on the area `r` of `base`, which `px` already holds.
-fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u8, out: []u8, b: Brush) !void {
+fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u8, out: []u8, b: Brush, past: ?*const Past) !void {
     switch (b.effect) {
-        .paint => unreachable,
+        .paint, .pattern, .smudge => unreachable,
+        .history => {
+            const v = past orelse return error.NotThen;
+            v.pixels.read(.{ .x = r.x + v.shift[0], .y = r.y + v.shift[1], .w = r.w, .h = r.h }, out);
+        },
+        .recolor => for (0..px.len / 4) |i| {
+            const c = blend.blend(.color, unit(px[i * 4 ..][0..3].*), unit(b.color));
+            for (0..3) |k| out[i * 4 + k] = @intFromFloat(@round(std.math.clamp(c[k], 0, 1) * 255));
+            out[i * 4 + 3] = px[i * 4 + 3];
+        },
+        .remove => for (0..px.len / 4) |i| {
+            const q = px[i * 4 ..][0..4];
+            var far: f32 = 0;
+            for (0..3) |k| far = @max(far, @abs(@as(f32, @floatFromInt(q[k])) - @as(f32, @floatFromInt(b.color[k]))));
+            // A little beyond the tolerance, colors go in part, so that soft edges stay soft.
+            const near: f32 = @floatFromInt(b.tolerance);
+            const left = std.math.clamp((far - near) / (near / 2 + 1), 0, 1);
+            out[i * 4 ..][0..3].* = q[0..3].*;
+            out[i * 4 + 3] = @intFromFloat(@round(@as(f32, @floatFromInt(q[3])) * left));
+        },
         .clone, .heal => base.read(.{ .x = r.x + b.offset[0], .y = r.y + b.offset[1], .w = r.w, .h = r.h }, out),
         .dodge, .burn => for (out, px, 0..) |*o, v, i| {
             // A curve that moves middle tones most and leaves black and white alone.
@@ -543,4 +680,10 @@ fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u8, out: [
             };
         },
     }
+}
+
+fn unit(c: [3]u8) blend.Rgb {
+    var o: blend.Rgb = undefined;
+    for (&o, c) |*v, x| v.* = @as(f32, @floatFromInt(x)) / 255;
+    return o;
 }

@@ -23,6 +23,11 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "burn", label: "Darken", key: "q", icon: "burn" },
   { name: "blur", label: "Blur", key: "r", icon: "blur" },
   { name: "sharpen", label: "Sharpen", key: "p", icon: "sharpen" },
+  { name: "smudge", label: "Smudge", icon: "smudge" },
+  { name: "recolor", label: "Replace color", icon: "recolor" },
+  { name: "history", label: "Bring back", icon: "history" },
+  { name: "pattern", label: "Paint pattern", icon: "pattern" },
+  { name: "wipe", label: "Erase color", icon: "wipe" },
   { name: "text", label: "Text", key: "t", icon: "text", apart: true },
   { name: "box", label: "Draw box", key: "u", icon: "box" },
   { name: "oval", label: "Draw oval", key: "y", icon: "oval" },
@@ -33,7 +38,10 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
 /** Tools that work along a stroke, and what each stroke does. */
 export const STROKES: Partial<Record<ToolName, Effect>> = {
   brush: "paint", pencil: "paint", eraser: "paint", clone: "clone", heal: "heal", dodge: "dodge", burn: "burn", blur: "blur", sharpen: "sharpen",
+  smudge: "smudge", recolor: "recolor", history: "history", pattern: "pattern", wipe: "remove",
 };
+/** Smudging keeps every pixel under the brush in memory, so the engine limits its size. */
+const MAX_SMUDGE = 500;
 const SHAPES = { box: "rectangle", oval: "ellipse", line: "line" } as const;
 
 /** The settings of a new shape with the current colors and options. */
@@ -122,6 +130,17 @@ export class Tools {
     }
   }
 
+  #size(tool: ToolName): number {
+    return tool === "smudge" ? Math.min(this.app.options.size, MAX_SMUDGE) : this.app.options.size;
+  }
+
+  /** Says what is missing when no pattern is chosen. */
+  #pattern(): boolean {
+    if (this.app.options.pattern) return true;
+    this.app.notice("Choose a pattern first. To make one, select an area and choose “Make a pattern from the selection” in the Edit menu under Brushes.");
+    return false;
+  }
+
   #cursor(e: PointerEvent): void {
     const { app } = this;
     if (this.#drag && !STROKES[app.tool]) return;
@@ -132,7 +151,7 @@ export class Tools {
       return c;
     };
     const k = app.view.scale / app.dpr;
-    const marks = [oval(e.offsetX, e.offsetY, Math.max(1, (app.options.size / 2) * k), app.options.roundness)];
+    const marks = [oval(e.offsetX, e.offsetY, Math.max(1, (this.#size(app.tool) / 2) * k), app.options.roundness)];
     if (app.source && (app.tool === "clone" || app.tool === "heal")) {
       // Shows where the pixels come from.
       const p = this.#at(e);
@@ -181,7 +200,10 @@ export class Tools {
       if (inside) this.#drag = this.#pick(e);
     } else if (tool === "fill") {
       if (inside && app.layer) {
-        const brush = { layer: app.layer.id, target: app.target, color: app.options.color, opacity: app.options.opacity };
+        const { filling, color, opacity, pattern } = app.options;
+        if (filling === "pattern" && !this.#pattern()) return;
+        if (filling === "pattern" && app.target !== "pixels") return app.notice("Patterns work on pixels. Turn off painting on the mask first.", "error");
+        const brush = { layer: app.layer.id, target: app.target, color, opacity, ...(filling === "pattern" ? { effect: "pattern", pattern } : { erase: filling === "erase" }) };
         void app.change("paint.bucket", { brush, ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous });
       }
     } else if (tool === "similar") {
@@ -310,6 +332,7 @@ export class Tools {
       const p = this.#at(e);
       app.offset ??= [Math.round(app.source.x - p.x), Math.round(app.source.y - p.y)];
     }
+    if (effect === "pattern" && !this.#pattern()) return null;
     if (effect !== "paint" && app.target !== "pixels") {
       app.notice("This tool works on pixels. Turn off painting on the mask first.", "error");
       return null;
@@ -329,10 +352,13 @@ export class Tools {
     };
     try {
       app.engine.strokeBegin({
-        layer: app.layer.id, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: o.color, size: o.size, hardness: o.hardness, opacity: o.opacity,
+        layer: app.layer.id, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: o.color, size: this.#size(tool), hardness: o.hardness, opacity: o.opacity,
         pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity, pencil: tool === "pencil",
         spacing: o.spacing, angle: o.angle, roundness: o.roundness, scatter: o.scatter, vary: o.vary, seed: Math.floor(Math.random() * 2 ** 32),
         flow: o.flow, airbrush: o.airbrush, smooth: o.smooth, tip: o.tip, mirror: o.mirror, turns: o.turns, center: [doc.width / 2, doc.height / 2],
+        pattern: o.pattern, tolerance: o.tolerance, pick: effect === "remove",
+        // A state that undo cannot reach any more gives way to the oldest one.
+        past: (doc.states.find((s) => s.id === o.past) ?? doc.states[0])!.id,
       });
       // With Shift, a straight line joins the last stroke to this one.
       if (e.shiftKey && this.#ended?.doc === doc.id) app.engine.strokePoint(this.#ended.x, this.#ended.y, e.pointerType === "pen" ? e.pressure : 1);

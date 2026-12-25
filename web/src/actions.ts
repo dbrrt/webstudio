@@ -579,6 +579,19 @@ export function actions(app: App): Action[] {
       }
     } },
     { id: "brush-tip-delete", title: "Delete the brush tip in use", run: () => app.options.tip ? app.brushes.removeTip(app.options.tip) : app.notice("The brush in use has a round tip, which cannot be deleted.") },
+    { id: "pattern-make", title: "Make a pattern from the selection", needs: "document", run: () => {
+      try {
+        app.brushes.makePattern();
+        app.notice("The pattern is ready. Paint with it, or choose it for the Fill tool.");
+      } catch (e) {
+        app.fail(e);
+      }
+    } },
+    { id: "pattern-delete", title: "Delete the pattern in use", run: () => app.options.pattern ? app.brushes.removePattern(app.options.pattern) : app.notice("No pattern is chosen.") },
+    { id: "fill-pattern", title: "Fill with the current pattern", needs: "pixels", run: () => {
+      if (!app.options.pattern) return app.notice("Choose a pattern first. To make one, select an area and choose “Make a pattern from the selection”.");
+      void app.change("paint.fill", { layer: id(), effect: "pattern", pattern: app.options.pattern, opacity: app.options.opacity });
+    } },
     { id: "brush-open", title: "Open brushes from a file", asks: true, run: () => openPicker(app, "brush") },
     { id: "brush-manage", title: "Manage brushes", asks: true, run: () => manageBrushes(app) },
     { id: "brush-reset", title: "Reset the brush", run: () => void Object.assign(app.options, START) },

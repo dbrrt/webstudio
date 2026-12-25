@@ -60,6 +60,7 @@ fn message(e: doc.Error) []const u8 {
         error.Empty => "Nothing of this layer is inside the selected area.",
         error.Clipped => "This layer is clipped to the one below. Release it first.",
         error.TooManyFilters => "A layer can keep 16 filters. Apply them first, or delete one.",
+        error.NotThen => "This layer was not there at that time, or the canvas had another size.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -78,7 +79,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 4;
+    return 5;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -190,6 +191,10 @@ fn state() doc.Error!void {
         .filter_mask = n.filter_mask != null,
     };
     const items = o.entries.items;
+    const Seen = struct { id: u32, label: []const u8 };
+    const states = try gpa.alloc(Seen, o.pos + 1);
+    defer gpa.free(states);
+    for (states, items[0 .. o.pos + 1]) |*v, *e| v.* = .{ .id = e.serial, .label = e.label };
     try json(.{ .documents = tabs, .active = .{
         .id = o.id,
         .width = d.w,
@@ -197,6 +202,7 @@ fn state() doc.Error!void {
         .layer = d.active,
         .layers = layers,
         .selection = d.selection != null,
+        .states = states,
         .undo = if (o.pos > 0) items[o.pos].label else null,
         .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
     } });
@@ -406,23 +412,24 @@ export fn ws_add_font(ptr: ?[*]const u8, len: usize) u32 {
 }
 
 fn tipState(id: u32) doc.Error!void {
-    const t = tips.find(id) orelse return error.InvalidParams;
+    const t = tips.any(id) orelse return error.InvalidParams;
     try json(.{ .id = t.id, .width = t.w, .height = t.h });
 }
 
-/// Makes a brush tip from the visible part of the selection, until the engine is unloaded.
-export fn ws_tip_from_document() u32 {
+/// Makes a brush tip, or a pattern when `kind` is 1, from the visible part of the selection, until the engine is unloaded.
+export fn ws_tip_from_document(kind: u32) u32 {
+    if (kind > 1) return finish(error.InvalidParams);
     const d = session.visible() catch |e| return finish(e);
-    return finish(tipState(tips.fromDocument(gpa, d) catch |e| return finish(e)));
+    return finish(tipState(tips.fromDocument(gpa, @enumFromInt(kind), d) catch |e| return finish(e)));
 }
 
-/// Adds a tip that was read with `ws_tip` before. Holds one byte for each pixel.
+/// Adds a tip that was read with `ws_tip` before. Holds one byte for each pixel, or four for a pattern.
 export fn ws_tip_add(ptr: ?[*]const u8, len: usize, w: i32, h: i32) u32 {
     return finish(tipState(tips.add(gpa, w, h, slice(ptr, len)) catch |e| return finish(e)));
 }
 
 export fn ws_tip(id: u32) u32 {
-    const t = tips.find(id) orelse return finish(error.InvalidParams);
+    const t = tips.any(id) orelse return finish(error.InvalidParams);
     setResult(gpa.dupe(u8, t.data) catch |e| return finish(e));
     return 0;
 }

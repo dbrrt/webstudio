@@ -104,6 +104,8 @@ export interface Doc {
   layer: number;
   layers: Layer[];
   selection: boolean;
+  /** The states up to the current one that undo can still reach, oldest first. */
+  states: { id: number; label: string }[];
   undo: string | null;
   redo: string | null;
 }
@@ -121,7 +123,7 @@ export interface State {
   active: Doc | null;
 }
 
-export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen";
+export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "smudge" | "recolor" | "history" | "pattern" | "remove";
 
 export type Target = "pixels" | "mask" | "filter_mask";
 
@@ -152,6 +154,13 @@ export interface Brush {
   mirror?: "none" | "across" | "down" | "both" | "turn";
   turns?: number;
   center?: [number, number];
+  /** Which of `Doc.states` the history brush brings back. */
+  past?: number;
+  pattern?: number;
+  /** How far colors can be from `color` for `remove` to take them away. */
+  tolerance?: number;
+  /** Takes `color` from where the stroke begins. */
+  pick?: boolean;
 }
 
 /** Told about each change that was made: a command, or null for one that is not a command. */
@@ -214,7 +223,7 @@ interface Exports {
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
-  ws_tip_from_document(): number;
+  ws_tip_from_document(kind: number): number;
   ws_tip_add(ptr: number, len: number, w: number, h: number): number;
   ws_tip(id: number): number;
   ws_stroke_begin(ptr: number, len: number): number;
@@ -243,7 +252,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 4) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 5) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -435,16 +444,16 @@ export class Engine {
     return this.#json<{ name: string }>(this.#with([file], this.#x.ws_add_font)).name;
   }
 
-  /** Makes a brush tip from what is visible in the selection. */
-  tipFromDocument(): { id: number; width: number; height: number } {
-    return this.#json(this.#x.ws_tip_from_document());
+  /** Makes a brush tip or a pattern from what is visible in the selection. */
+  tipFromDocument(pattern = false): { id: number; width: number; height: number } {
+    return this.#json(this.#x.ws_tip_from_document(pattern ? 1 : 0));
   }
 
   addTip(px: Uint8Array, w: number, h: number): { id: number; width: number; height: number } {
     return this.#json(this.#with([px], (p, n) => this.#x.ws_tip_add(p!, n!, w, h)));
   }
 
-  /** How much each pixel of a tip paints. */
+  /** How much each pixel of a tip paints, or the colors of a pattern. */
   tip(id: number): Uint8Array<ArrayBuffer> {
     this.#check(this.#x.ws_tip(id >>> 0));
     return this.#result().slice();
@@ -471,7 +480,8 @@ export class Engine {
     if (status !== 2) this.#check(status);
     else if (!(await this.#finish(status, progress, true))) return false;
     this.#changed();
-    if (keep && stroke) this.onStep?.("paint.stroke", stroke, { coalesce: "", replace: false });
+    // Another document has other states, so bringing one back cannot be repeated there.
+    if (keep && stroke) this.onStep?.(stroke.brush.effect === "history" ? null : "paint.stroke", stroke, { coalesce: "", replace: false });
     return true;
   }
 }

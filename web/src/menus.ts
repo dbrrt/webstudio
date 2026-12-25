@@ -34,9 +34,9 @@ export const MENUS: Menu[] = [
     { title: "Recordings", items: list("record", "play", "play-files", "-", "recording-open", "recording-manage") },
   ] },
   { title: "Edit", items: [
-    ...list("undo", "redo", "-", "fill", "fill-back", "gradient", "clear", "-"),
+    ...list("undo", "redo", "-", "fill", "fill-back", "fill-pattern", "gradient", "clear", "-"),
     { title: "Transform", items: list("transform", "-", "flip-h", "flip-v") },
-    { title: "Brushes", items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "brush-reset") },
+    { title: "Brushes", items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "pattern-make", "pattern-delete", "-", "brush-reset") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },
   { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),

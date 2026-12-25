@@ -15,7 +15,13 @@ pub const max_entries = 101;
 /// Undo history gives up its oldest entries above this much pixel data.
 pub const history_bytes = 1536 * 1024 * 1024;
 
-const Entry = struct { doc: Document, label: []const u8, coalesce: u64 };
+const Entry = struct {
+    doc: Document,
+    label: []const u8,
+    coalesce: u64,
+    /// Names this state for as long as it is kept.
+    serial: u32,
+};
 
 pub const Open = struct {
     id: u32,
@@ -24,9 +30,18 @@ pub const Open = struct {
     pos: usize = 0,
     /// Counts changes, including undo and redo.
     revision: u32 = 0,
+    /// The number of the next state.
+    next: u32 = 1,
 
     pub fn current(o: *Open) *Document {
         return &o.entries.items[o.pos].doc;
+    }
+
+    /// The state that a brush brings back, or null when it needs none.
+    pub fn past(o: *Open, b: paint.Brush) doc.Error!?*Document {
+        if (b.effect != .history) return null;
+        for (o.entries.items[0 .. o.pos + 1]) |*e| if (e.serial == b.past) return &e.doc;
+        return error.NotThen;
     }
 
     fn deinit(o: *Open, gpa: Allocator) void {
@@ -171,7 +186,7 @@ pub const Session = struct {
         try o.entries.ensureTotalCapacity(s.gpa, 1);
         errdefer o.entries.deinit(s.gpa);
         try s.docs.ensureUnusedCapacity(s.gpa, 1);
-        o.entries.appendAssumeCapacity(.{ .doc = owned, .label = "Open", .coalesce = 0 });
+        o.entries.appendAssumeCapacity(.{ .doc = owned, .label = "Open", .coalesce = 0, .serial = 0 });
         s.docs.appendAssumeCapacity(o);
         s.next_id += 1;
         s.active = s.docs.items.len - 1;
@@ -212,7 +227,8 @@ pub const Session = struct {
             last.doc.deinit(s.gpa);
             last.doc = owned;
         } else {
-            o.entries.appendAssumeCapacity(.{ .doc = owned, .label = label, .coalesce = coalesce });
+            o.entries.appendAssumeCapacity(.{ .doc = owned, .label = label, .coalesce = coalesce, .serial = o.next });
+            o.next += 1;
             o.pos += 1;
         }
         o.revision += 1;
@@ -244,9 +260,10 @@ pub const Session = struct {
 
     pub fn beginStroke(s: *Session, brush: paint.Brush) !void {
         try s.idle();
-        var d = try (try s.open()).current().clone(s.gpa);
+        const o = try s.open();
+        var d = try o.current().clone(s.gpa);
         errdefer d.deinit(s.gpa);
-        s.stroke = .{ .stroke = try .begin(s.gpa, &d, brush), .doc = d };
+        s.stroke = .{ .stroke = try .begin(s.gpa, &d, brush, try o.past(brush)), .doc = d };
     }
 
     pub fn strokePoint(s: *Session, x: f32, y: f32, pressure: f32) !void {
