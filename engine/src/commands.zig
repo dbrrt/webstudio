@@ -16,6 +16,7 @@ const lookup = @import("lookup.zig");
 const Merge = @import("merge.zig").Merge;
 const paint = @import("paint.zig");
 const select = @import("select.zig");
+const find = @import("find.zig");
 const source = @import("source.zig");
 const style = @import("style.zig");
 const transform = @import("transform.zig");
@@ -102,6 +103,11 @@ const Lasso = struct { points: []const select.Point, combine: select.Combine = .
 const Similar = struct { x: i32, y: i32, tolerance: u8 = 24, contiguous: bool = true, combine: select.Combine = .replace };
 const Radius = struct { radius: f32 };
 const Border = struct { width: f32 };
+const Name = struct { name: []const u8 };
+const LoadSelection = struct { name: []const u8, combine: select.Combine = .replace };
+const MoveSelection = struct { dx: i32, dy: i32 };
+const TransformSelection = struct { scale_x: f64 = 1, scale_y: f64 = 1, rotate: f64 = 0 };
+const Subject = struct { combine: select.Combine = .replace };
 const AddFilter = struct { id: u32, filter: filter.Filter };
 const SetFilters = struct { id: u32, filters: []const kept.Kept };
 const FromLayer = struct { id: u32, from: paint.Target = .pixels, combine: select.Combine = .replace };
@@ -212,6 +218,18 @@ const registry = .{
     command("select.grow", "Grow selection", growSelection),
     command("select.shrink", "Shrink selection", shrinkSelection),
     command("select.border", "Select edge", selectBorder),
+    command("select.smooth", "Smooth selection", smoothSelection),
+    command("select.refine", "Refine selection", refineSelection),
+    command("select.hue", "Select a hue", selectFound(find.Hue)),
+    command("select.lightness", "Select by lightness", selectFound(find.Lightness)),
+    command("select.quick", "Quick selection", selectFound(find.Quick)),
+    command("select.subject", "Select subject", selectSubject),
+    command("select.empty", "Start a selection", selectEmpty),
+    command("select.move", "Move selection", moveSelection),
+    command("select.transform", "Transform selection", transformSelection),
+    command("select.save", "Save selection", saveSelection),
+    command("select.load", "Load selection", loadSelection),
+    command("select.delete_saved", "Delete saved selection", deleteSelection),
 };
 
 pub const Info = struct { name: []const u8, title: []const u8 };
@@ -303,6 +321,91 @@ fn redo(_: Allocator, s: *Session, _: None) doc.Error!void {
     try s.redo();
 }
 
+fn smoothSelection(gpa: Allocator, d: *Document, p: Radius) doc.Error!void {
+    if (d.selection == null) return error.NoSelection;
+    if (!(p.radius >= 1 and p.radius <= 100)) return error.InvalidParams;
+    const buf = try select.dense(gpa, d);
+    defer gpa.free(buf);
+    try select.soften(gpa, buf, @intCast(d.w), @intCast(d.h), p.radius);
+    try select.set(gpa, d, buf);
+}
+
+fn refineSelection(gpa: Allocator, d: *Document, p: Radius) doc.Error!void {
+    if (d.selection == null) return error.NoSelection;
+    const buf = try select.dense(gpa, d);
+    defer gpa.free(buf);
+    try find.refine(gpa, d, buf, p.radius);
+    try select.set(gpa, d, buf);
+}
+
+fn selectFound(comptime Params: type) fn (Allocator, *Document, Params) doc.Error!void {
+    return struct {
+        fn run(gpa: Allocator, d: *Document, p: Params) doc.Error!void {
+            const buf = try p.find(gpa, d);
+            defer gpa.free(buf);
+            try select.combine(gpa, d, buf, p.combine);
+        }
+    }.run;
+}
+
+fn selectSubject(gpa: Allocator, d: *Document, p: Subject) doc.Error!void {
+    const buf = try find.subject(gpa, d);
+    defer gpa.free(buf);
+    try select.combine(gpa, d, buf, p.combine);
+}
+
+/// Nothing is selected, unlike without a selection, where everything can be changed.
+fn selectEmpty(gpa: Allocator, d: *Document, _: None) doc.Error!void {
+    select.clear(gpa, d);
+    d.selection = .{ .bpp = 1 };
+}
+
+fn mapPlane(gpa: Allocator, p: *tile.Plane, m: transform.Matrix) !void {
+    const new = try transform.resample(gpa, p, m);
+    p.deinit(gpa);
+    p.* = new;
+}
+
+fn moveSelection(gpa: Allocator, d: *Document, p: MoveSelection) doc.Error!void {
+    const s = if (d.selection) |*v| v else return error.NoSelection;
+    if (@abs(@as(i64, p.dx)) > doc.max_side or @abs(@as(i64, p.dy)) > doc.max_side) return error.InvalidParams;
+    // What gets too far away for the file format is lost.
+    if (transform.content(s)) |r| if (@max(@abs(r.x + p.dx), @abs(r.y + p.dy)) > 4 * doc.max_side) return error.InvalidParams;
+    try mapPlane(gpa, s, .{ .e = @floatFromInt(p.dx), .f = @floatFromInt(p.dy) });
+}
+
+fn transformSelection(gpa: Allocator, d: *Document, p: TransformSelection) doc.Error!void {
+    const s = if (d.selection) |*v| v else return error.NoSelection;
+    for ([2]f64{ p.scale_x, p.scale_y }) |v| if (!(@abs(v) >= 0.001 and @abs(v) <= 1000)) return error.InvalidParams;
+    if (!(@abs(p.rotate) <= 360)) return error.InvalidParams;
+    const r = transform.content(s) orelse return error.NoSelection;
+    const cx = @as(f64, @floatFromInt(r.x)) + @as(f64, @floatFromInt(r.w)) / 2;
+    const cy = @as(f64, @floatFromInt(r.y)) + @as(f64, @floatFromInt(r.h)) / 2;
+    if (@as(f64, @floatFromInt(r.w)) * @abs(p.scale_x) > 4 * doc.max_side or @as(f64, @floatFromInt(r.h)) * @abs(p.scale_y) > 4 * doc.max_side) return error.TooLarge;
+    try mapPlane(gpa, s, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
+}
+
+fn saveSelection(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
+    try d.save(gpa, p.name, if (d.selection) |*s| s else return error.NoSelection);
+}
+
+fn loadSelection(gpa: Allocator, d: *Document, p: LoadSelection) doc.Error!void {
+    const s = d.find(p.name) orelse return error.NoSuchSelection;
+    const buf = try gpa.alloc(u8, @as(usize, @intCast(d.w)) * @as(usize, @intCast(d.h)));
+    defer gpa.free(buf);
+    s.plane.read(d.canvas(), buf);
+    try select.combine(gpa, d, buf, p.combine);
+}
+
+fn deleteSelection(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
+    for (d.saved.items, 0..) |*s, i| if (std.mem.eql(u8, s.name, p.name)) {
+        s.deinit(gpa);
+        _ = d.saved.orderedRemove(i);
+        return;
+    };
+    return error.NoSuchSelection;
+}
+
 // Document commands
 
 fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
@@ -313,6 +416,7 @@ fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
         n.x -= p.x;
         n.y -= p.y;
     }
+    for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     d.w = p.width;
     d.h = p.height;
 }
@@ -331,21 +435,20 @@ fn resizeCanvas(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
 fn resizeImage(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
     try doc.checkSize(p.width, p.height);
     select.clear(gpa, d);
-    try transform.nodes(gpa, d, 0, .{
+    const m: transform.Matrix = .{
         .a = @as(f64, @floatFromInt(p.width)) / @as(f64, @floatFromInt(d.w)),
         .d = @as(f64, @floatFromInt(p.height)) / @as(f64, @floatFromInt(d.h)),
-    });
+    };
+    try transform.nodes(gpa, d, 0, m);
+    for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);
     d.w = p.width;
     d.h = p.height;
 }
 
 fn turn(gpa: Allocator, d: *Document, m: transform.Matrix) doc.Error!void {
     try transform.nodes(gpa, d, 0, m);
-    if (d.selection) |*old| {
-        const p = try transform.resample(gpa, old, m);
-        old.deinit(gpa);
-        d.selection = p;
-    }
+    if (d.selection) |*s| try mapPlane(gpa, s, m);
+    for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);
 }
 
 fn rotateImage(gpa: Allocator, d: *Document, p: Rotate) doc.Error!void {
@@ -1025,6 +1128,7 @@ fn selectFromLayer(gpa: Allocator, d: *Document, p: FromLayer) doc.Error!void {
         .pixels => n.shown(),
         .mask => if (n.mask) |*m| m else return error.NoMask,
         .filter_mask => if (n.filter_mask) |*m| m else return error.NoMask,
+        .selection => return error.InvalidParams,
     };
     if (p.from == .pixels and n.kind != .pixel) return error.NotPaintable;
     const w: usize = @intCast(d.w);

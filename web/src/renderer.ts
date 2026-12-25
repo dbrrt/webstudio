@@ -93,6 +93,8 @@ export class Renderer {
   #lod: Lod = EXACT;
   #version = -1;
   #frame = 0;
+  /** Whether what is not selected shows in red instead of an outline. */
+  cover = false;
   /** The last finished image, reused while only the selection outline moves. */
   #last: { key: string; view: View; image: Target; selection: Target | null } | null = null;
   /** The layers below the active one, reused while a stroke is painted. */
@@ -705,6 +707,7 @@ export class Renderer {
     gl.uniform1f(p.at("u_dpr"), dpr);
     gl.uniform1i(p.at("u_selected"), selection ? 1 : 0);
     gl.uniform1i(p.at("u_plain"), 0);
+    gl.uniform1i(p.at("u_cover"), selection && this.cover ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

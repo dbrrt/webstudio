@@ -40,6 +40,9 @@ pub const Error = error{
     Clipped,
     TooManyFilters,
     NotThen,
+    TooManySaved,
+    NoSuchSelection,
+    NoSubject,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -156,6 +159,18 @@ pub const Node = struct {
     }
 };
 
+/// A selection that is kept under a name.
+pub const Saved = struct {
+    name: []u8,
+    plane: Plane,
+
+    pub fn deinit(s: *Saved, gpa: Allocator) void {
+        gpa.free(s.name);
+        s.plane.deinit(gpa);
+    }
+};
+pub const max_saved = 64;
+
 pub const Document = struct {
     w: i32,
     h: i32,
@@ -163,11 +178,14 @@ pub const Document = struct {
     active: u32 = 0,
     next_id: u32 = 1,
     selection: ?Plane = null,
+    saved: std.ArrayList(Saved) = .empty,
 
     pub fn deinit(d: *Document, gpa: Allocator) void {
         for (d.nodes.items) |*n| n.deinit(gpa);
         d.nodes.deinit(gpa);
         if (d.selection) |*s| s.deinit(gpa);
+        for (d.saved.items) |*s| s.deinit(gpa);
+        d.saved.deinit(gpa);
         d.* = undefined;
     }
 
@@ -175,11 +193,35 @@ pub const Document = struct {
         var c = d.*;
         c.nodes = .empty;
         c.selection = null;
+        c.saved = .empty;
         errdefer c.deinit(gpa);
         try c.nodes.ensureTotalCapacity(gpa, d.nodes.items.len);
         for (d.nodes.items) |*n| c.nodes.appendAssumeCapacity(try n.clone(gpa));
         if (d.selection) |*s| c.selection = try s.clone(gpa);
+        try c.saved.ensureTotalCapacity(gpa, d.saved.items.len);
+        for (d.saved.items) |*s| try c.save(gpa, s.name, &s.plane);
         return c;
+    }
+
+    pub fn find(d: *const Document, name: []const u8) ?*Saved {
+        for (d.saved.items) |*s| if (std.mem.eql(u8, s.name, name)) return s;
+        return null;
+    }
+
+    /// Keeps a copy of a selection, in place of an earlier one with the same name.
+    pub fn save(d: *Document, gpa: Allocator, name: []const u8, plane: *const Plane) Error!void {
+        if (name.len == 0 or name.len > 255 or !std.unicode.utf8ValidateSlice(name)) return error.InvalidParams;
+        if (d.find(name)) |s| {
+            const p = try plane.clone(gpa);
+            s.plane.deinit(gpa);
+            s.plane = p;
+            return;
+        }
+        if (d.saved.items.len >= max_saved) return error.TooManySaved;
+        try d.saved.ensureUnusedCapacity(gpa, 1);
+        const own = try gpa.dupe(u8, name);
+        errdefer gpa.free(own);
+        d.saved.appendAssumeCapacity(.{ .name = own, .plane = try plane.clone(gpa) });
     }
 
     pub fn canvas(d: *const Document) tile.Rect {

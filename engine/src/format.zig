@@ -47,6 +47,7 @@ const NodeInfo = struct {
     filters: []const Kept = &.{},
     filter_mask: ?PlaneInfo = null,
 };
+const SavedInfo = struct { name: []const u8, plane: PlaneInfo };
 const Manifest = struct {
     width: i32,
     height: i32,
@@ -54,6 +55,8 @@ const Manifest = struct {
     next_id: u32,
     selection: ?PlaneInfo,
     nodes: []const NodeInfo,
+    // Added later, so older files do not have them.
+    saved: []const SavedInfo = &.{},
 };
 
 fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
@@ -118,6 +121,8 @@ pub const Writer = struct {
             .filters = n.filters,
             .filter_mask = if (n.filter_mask) |*m| try describe(arena, m, &w.tiles) else null,
         };
+        const saved = try arena.alloc(SavedInfo, d.saved.items.len);
+        for (saved, d.saved.items) |*o, *s| o.* = .{ .name = s.name, .plane = try describe(arena, &s.plane, &w.tiles) };
         const json = try std.json.Stringify.valueAlloc(arena, Manifest{
             .width = d.w,
             .height = d.h,
@@ -125,6 +130,7 @@ pub const Writer = struct {
             .next_id = d.next_id,
             .selection = if (d.selection) |*s| try describe(arena, s, &w.tiles) else null,
             .nodes = infos,
+            .saved = saved,
         }, .{});
         try w.out.appendSlice(gpa, magic);
         try put(gpa, &w.out, @intCast(json.len));
@@ -279,6 +285,12 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
+    for (m.saved) |s| {
+        if (d.find(s.name) != null) return error.BadFile;
+        var p = try restore(gpa, s.plane, 1, &tiles);
+        defer p.deinit(gpa);
+        d.save(gpa, s.name, &p) catch |e| return if (e == error.OutOfMemory) e else error.BadFile;
+    }
     try d.validate();
     try style.refresh(gpa, &d);
     return d;

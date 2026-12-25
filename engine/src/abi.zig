@@ -7,6 +7,7 @@ const commands = @import("commands.zig");
 const composite = @import("composite.zig");
 const font = @import("font.zig");
 const tips = @import("tips.zig");
+const find = @import("find.zig");
 const format = @import("format.zig");
 const jobs = @import("jobs.zig");
 const paint = @import("paint.zig");
@@ -61,6 +62,9 @@ fn message(e: doc.Error) []const u8 {
         error.Clipped => "This layer is clipped to the one below. Release it first.",
         error.TooManyFilters => "A layer can keep 16 filters. Apply them first, or delete one.",
         error.NotThen => "This layer was not there at that time, or the canvas had another size.",
+        error.TooManySaved => "A document can keep 64 selections. Delete one first.",
+        error.NoSuchSelection => "There is no saved selection with that name.",
+        error.NoSubject => "No clear subject stands out from the background here. Try the Quick select or Similar tool.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -79,7 +83,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 5;
+    return 6;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -195,6 +199,9 @@ fn state() doc.Error!void {
     const states = try gpa.alloc(Seen, o.pos + 1);
     defer gpa.free(states);
     for (states, items[0 .. o.pos + 1]) |*v, *e| v.* = .{ .id = e.serial, .label = e.label };
+    const saved = try gpa.alloc([]const u8, d.saved.items.len);
+    defer gpa.free(saved);
+    for (saved, d.saved.items) |*v, *s| v.* = s.name;
     try json(.{ .documents = tabs, .active = .{
         .id = o.id,
         .width = d.w,
@@ -203,6 +210,7 @@ fn state() doc.Error!void {
         .layers = layers,
         .selection = d.selection != null,
         .states = states,
+        .saved = saved,
         .undo = if (o.pos > 0) items[o.pos].label else null,
         .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
     } });
@@ -409,6 +417,25 @@ fn addFont(bytes: []const u8) doc.Error!void {
 /// Makes a TrueType font available to text, until the engine is unloaded.
 export fn ws_add_font(ptr: ?[*]const u8, len: usize) u32 {
     return finish(addFont(slice(ptr, len)));
+}
+
+fn tracePath(from: [2]f32, to: [2]f32, snap: f32) doc.Error!void {
+    const path = try find.trace(gpa, try session.visible(), from, to, snap);
+    defer gpa.free(path);
+    try json(path);
+}
+
+/// Finds the way between two points of the document that keeps to edges, as a list of points.
+export fn ws_trace(x0: f32, y0: f32, x1: f32, y1: f32, snap: f32) u32 {
+    return finish(tracePath(.{ x0, y0 }, .{ x1, y1 }, snap));
+}
+
+/// How much one pixel is selected, or 256 without a selection.
+export fn ws_selected(x: i32, y: i32) u32 {
+    const d = session.visible() catch return 256;
+    var out: [1]u8 = undefined;
+    if (d.selection) |*s| s.read(.{ .x = x, .y = y, .w = 1, .h = 1 }, &out) else return 256;
+    return out[0];
 }
 
 fn tipState(id: u32) doc.Error!void {

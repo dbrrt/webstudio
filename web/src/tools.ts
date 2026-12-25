@@ -9,6 +9,9 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "rectangle", label: "Box", key: "m", icon: "rectangle", apart: true },
   { name: "ellipse", label: "Oval", key: "o", icon: "ellipse" },
   { name: "lasso", label: "Lasso", key: "l", icon: "lasso" },
+  { name: "polygon", label: "Polygon", icon: "polygon" },
+  { name: "magnetic", label: "Magnetic", icon: "magnetic" },
+  { name: "quick", label: "Quick select", icon: "quick" },
   { name: "similar", label: "Similar", key: "w", icon: "similar" },
   { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
   { name: "picker", label: "Pick", key: "i", icon: "picker" },
@@ -60,6 +63,19 @@ export async function addText(app: App, x: number, y: number): Promise<void> {
 }
 
 type Point = { x: number; y: number };
+/** An outline that grows with each click. */
+interface Path {
+  tool: ToolName;
+  doc: number;
+  combine: string;
+  points: Point[];
+  /** How many points there were after each click. */
+  clicks: number[];
+}
+/** How close to the first point a click closes the outline, in pixels of the page. */
+const CLOSE = 8;
+/** How far a magnetic outline moves to an edge, in pixels of the page. */
+const SNAP = 10;
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };
 
 export class Tools {
@@ -67,6 +83,7 @@ export class Tools {
   #space = false;
   #serial = 0;
   /** Where the last stroke ended, for a straight line from there. */
+  #path: Path | null = null;
   #ended: { doc: number; x: number; y: number } | null = null;
 
   constructor(readonly app: App, readonly canvas: HTMLCanvasElement, readonly overlay: SVGSVGElement) {
@@ -80,6 +97,19 @@ export class Tools {
       this.#drag = null;
       d?.end(e);
     });
+    canvas.addEventListener("dblclick", () => this.#close());
+    // Before other shortcuts, because these keys mean something else without an outline.
+    window.addEventListener("keydown", (e) => {
+      if (app.dialog || !this.#live() || !["Enter", "Backspace"].includes(e.key) || e.target !== canvas) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Enter") return this.#close();
+      const path = this.#path!;
+      path.clicks.pop();
+      path.points.length = path.clicks.at(-1) ?? 0;
+      if (path.points.length) this.#preview(path.points);
+      else this.cancel();
+    }, true);
     canvas.addEventListener("pointercancel", () => this.cancel());
     canvas.addEventListener("pointerleave", () => !this.#drag && this.overlay.replaceChildren());
     canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
@@ -107,6 +137,7 @@ export class Tools {
   cancel(): void {
     const d = this.#drag;
     this.#drag = null;
+    this.#path = null;
     d?.cancel();
     this.overlay.replaceChildren();
   }
@@ -144,7 +175,12 @@ export class Tools {
   #cursor(e: PointerEvent): void {
     const { app } = this;
     if (this.#drag && !STROKES[app.tool]) return;
-    if (!app.doc || !STROKES[app.tool]) return this.overlay.replaceChildren();
+    const path = this.#live();
+    if (path) {
+      const p = this.#at(e);
+      return this.#preview([...path.points, ...(app.tool === "magnetic" ? this.#trace(path.points.at(-1)!, p) : [p])]);
+    }
+    if (!app.doc || !(STROKES[app.tool] || app.tool === "quick")) return this.overlay.replaceChildren();
     const oval = (x: number, y: number, r: number, flat = 1) => {
       const c = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
       for (const [k, v] of Object.entries({ cx: x, cy: y, rx: r, ry: r * flat, transform: `rotate(${-app.options.angle} ${x} ${y})` })) c.setAttribute(k, String(v));
@@ -159,6 +195,105 @@ export class Tools {
       marks.push(oval((from.x - app.view.x) * k, (from.y - app.view.y) * k, 4));
     }
     this.overlay.replaceChildren(...marks);
+  }
+
+  /** The outline in progress, unless the tool or the document changed since. */
+  #live(): Path | null {
+    if (this.#path && (this.#path.tool !== this.app.tool || this.#path.doc !== this.app.doc?.id)) this.#path = null;
+    return this.#path;
+  }
+
+  /** Shows an open line, with a ring on its first point. */
+  #preview(points: Point[]): void {
+    const { view, dpr } = this.app;
+    const p = points.map((q) => [((q.x - view.x) * view.scale) / dpr, ((q.y - view.y) * view.scale) / dpr] as const);
+    const svg = (name: string, values: object) => {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", name);
+      for (const [k, v] of Object.entries({ fill: "none", ...values })) el.setAttribute(k, String(v));
+      return el;
+    };
+    this.overlay.replaceChildren(svg("polyline", { points: p.map((q) => q.join()).join(" ") }), svg("circle", { cx: p[0]![0], cy: p[0]![1], r: CLOSE / 2 }));
+  }
+
+  #trace(from: Point, to: Point): Point[] {
+    const { app } = this;
+    try {
+      return app.engine.trace([from.x, from.y], [to.x, to.y], Math.min(50, (SNAP * app.dpr) / app.view.scale)).map(([x, y]) => ({ x, y }));
+    } catch (e) {
+      app.fail(e);
+      return [to];
+    }
+  }
+
+  #click(e: PointerEvent, tool: ToolName): void {
+    const { app } = this;
+    const p = this.#at(e);
+    const path = this.#live();
+    if (!path) {
+      const first = tool === "magnetic" ? this.#trace(p, p).at(-1)! : p;
+      this.#path = { tool, doc: app.doc!.id, combine: this.#combine(e), points: [first], clicks: [1] };
+      return this.#preview([first]);
+    }
+    const [first, last] = [path.points[0]!, path.points.at(-1)!];
+    const near = (Math.hypot(p.x - first.x, p.y - first.y) * app.view.scale) / app.dpr <= CLOSE;
+    if (near && path.points.length > 2) return this.#close();
+    // The second half of a double click adds nothing.
+    if (p.x === last.x && p.y === last.y) return;
+    path.points.push(...(tool === "magnetic" ? this.#trace(last, p).slice(1) : [p]));
+    path.clicks.push(path.points.length);
+    this.#preview(path.points);
+  }
+
+  #close(): void {
+    const path = this.#live();
+    if (!path) return;
+    const { points, combine } = path;
+    if (points.length < 3) return;
+    if (path.tool === "magnetic") points.push(...this.#trace(points.at(-1)!, points[0]!).slice(1, -1));
+    this.cancel();
+    this.app.run("select.lasso", { points, combine });
+  }
+
+  /** Moves the selection, or clears it when the pointer stays in place. */
+  #shift(start: Point): Drag {
+    const { app } = this;
+    const key = `select-${++this.#serial}`;
+    let [dx, dy] = [0, 0];
+    let ok = true;
+    return {
+      move: (e) => {
+        const p = this.#at(e);
+        const [x, y] = [Math.round(p.x - start.x), Math.round(p.y - start.y)];
+        if (!ok || (x === dx && y === dy)) return;
+        ok = app.run("select.move", { dx: x - dx, dy: y - dy }, key);
+        [dx, dy] = [x, y];
+      },
+      end: (e) => {
+        const p = this.#at(e);
+        if (!dx && !dy && Math.hypot(p.x - start.x, p.y - start.y) < 1) app.run("select.none");
+      },
+      cancel: () => {
+        if (dx || dy) app.run("history.undo");
+      },
+    };
+  }
+
+  #quick(e: PointerEvent, start: Point): Drag {
+    const { app } = this;
+    const points = [start];
+    const combine = this.#combine(e);
+    return {
+      move: (m) => {
+        const all = m.getCoalescedEvents?.() ?? [];
+        for (const c of all.length ? all : [m]) points.push(this.#at(c));
+        this.#preview(points);
+      },
+      end: () => {
+        this.overlay.replaceChildren();
+        app.run("select.quick", { points: points.map((p) => [p.x, p.y]), size: app.options.size, tolerance: app.options.tolerance, combine });
+      },
+      cancel: () => {},
+    };
   }
 
   #outline(points: { x: number; y: number }[], oval = false): void {
@@ -186,6 +321,9 @@ export class Tools {
     const pixel = { x: Math.floor(start.x), y: Math.floor(start.y) };
     if (tool === "hand") this.#drag = this.#pan(e);
     else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
+    else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
+    else if (tool === "quick") this.#drag = this.#quick(e, start);
+    else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
     else if (tool === "move") this.#drag = this.#move(start);
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
@@ -199,11 +337,12 @@ export class Tools {
     else if (tool === "picker") {
       if (inside) this.#drag = this.#pick(e);
     } else if (tool === "fill") {
-      if (inside && app.layer) {
-        const { filling, color, opacity, pattern } = app.options;
+      if (inside && (app.layer || app.target === "selection")) {
+        const { filling, opacity, pattern } = app.options;
+        const color = app.target === "selection" ? [255, 255, 255] : app.options.color;
         if (filling === "pattern" && !this.#pattern()) return;
-        if (filling === "pattern" && app.target !== "pixels") return app.notice("Patterns work on pixels. Turn off painting on the mask first.", "error");
-        const brush = { layer: app.layer.id, target: app.target, color, opacity, ...(filling === "pattern" ? { effect: "pattern", pattern } : { erase: filling === "erase" }) };
+        if (filling === "pattern" && app.target !== "pixels") return app.notice("Patterns work on pixels. Turn off painting on the mask or selection first.", "error");
+        const brush = { layer: app.layer?.id ?? 0, target: app.target, color, opacity, ...(filling === "pattern" ? { effect: "pattern", pattern } : { erase: filling === "erase" }) };
         void app.change("paint.bucket", { brush, ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous });
       }
     } else if (tool === "similar") {
@@ -320,7 +459,7 @@ export class Tools {
   #stroke(e: PointerEvent, tool: ToolName, effect: Effect): Drag | null {
     const { app } = this;
     const o = app.options;
-    if (!app.layer) {
+    if (!app.layer && app.target !== "selection") {
       app.notice("Choose a layer first.", "error");
       return null;
     }
@@ -334,7 +473,7 @@ export class Tools {
     }
     if (effect === "pattern" && !this.#pattern()) return null;
     if (effect !== "paint" && app.target !== "pixels") {
-      app.notice("This tool works on pixels. Turn off painting on the mask first.", "error");
+      app.notice("This tool works on pixels. Turn off painting on the mask or selection first.", "error");
       return null;
     }
     const doc = app.doc!;
@@ -352,7 +491,7 @@ export class Tools {
     };
     try {
       app.engine.strokeBegin({
-        layer: app.layer.id, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: o.color, size: this.#size(tool), hardness: o.hardness, opacity: o.opacity,
+        layer: app.layer?.id ?? 0, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: app.target === "selection" ? [255, 255, 255] : o.color, size: this.#size(tool), hardness: o.hardness, opacity: o.opacity,
         pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity, pencil: tool === "pencil",
         spacing: o.spacing, angle: o.angle, roundness: o.roundness, scatter: o.scatter, vary: o.vary, seed: Math.floor(Math.random() * 2 ** 32),
         flow: o.flow, airbrush: o.airbrush, smooth: o.smooth, tip: o.tip, mirror: o.mirror, turns: o.turns, center: [doc.width / 2, doc.height / 2],

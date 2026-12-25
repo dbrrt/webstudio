@@ -12,7 +12,7 @@ import { MIN_ZOOM, zoomAt } from "./view.ts";
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
-export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop"
+export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
 
 /** What can be saved as a brush. */
@@ -108,6 +108,8 @@ export class App {
   editMask = $state(false);
   /** Whether it goes to the mask of that layer's filters. */
   editFilterMask = $state(false);
+  /** Whether painting changes the selection, which then shows as a red cover over what is not selected. */
+  editSelection = $state(false);
   dialog: Dialog | null = $state.raw(null);
   notices: Notice[] = $state.raw([]);
   #noticeId = 0;
@@ -161,6 +163,7 @@ export class App {
     return globalThis.devicePixelRatio || 1;
   }
   get target(): Target {
+    if (this.editSelection && this.doc?.selection) return "selection";
     if (this.editFilterMask && this.layer?.filter_mask) return "filter_mask";
     return this.editMask && this.layer?.mask ? "mask" : "pixels";
   }
@@ -172,6 +175,9 @@ export class App {
 
   /** Chooses where painting goes. */
   paintOn(target: Target): void {
+    // Without a selection there is nothing to show yet, so an empty one starts.
+    if (target === "selection" && !this.doc?.selection && !this.run("select.empty")) return;
+    this.editSelection = target === "selection";
     this.editMask = target === "mask";
     this.editFilterMask = target === "filter_mask";
   }
@@ -202,6 +208,7 @@ export class App {
   refresh(): void {
     this.state = this.engine.state();
     if (!this.#fonts && this.doc?.layers.some((l) => l.text)) void this.loadFonts();
+    if (!this.doc?.selection) this.editSelection = false;
     if (!this.layer?.mask) this.editMask = false;
     if (!this.layer?.filter_mask) this.editFilterMask = false;
     if (this.doc && !this.views.has(this.doc.id)) {

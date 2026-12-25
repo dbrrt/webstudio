@@ -35,16 +35,21 @@
       requestAnimationFrame((time) => {
         queued = false;
         try {
+          app.renderer.cover = app.target === "selection";
           if (app.renderer.draw(app.doc, app.view, around, app.dpr, still.matches ? 0 : time / 1000)) frame();
         } catch (e) {
           return app.fail(e);
         }
-        if (app.doc?.selection && !still.matches && !app.renderer.lost) setTimeout(frame, 80);
+        if (app.doc?.selection && !app.renderer.cover && !still.matches && !app.renderer.lost) setTimeout(frame, 80);
       });
     };
     app.onFrame = frame;
     app.renderer = new Renderer(canvas, app.engine, frame);
     tools = new Tools(app, canvas, overlay);
+    $effect(() => {
+      void app.target;
+      frame();
+    });
     const observer = new ResizeObserver(() => {
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * app.dpr));
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * app.dpr));
@@ -61,7 +66,8 @@
     if (e.key.startsWith("Arrow") && !e.shiftKey && document.activeElement === canvas && app.doc) {
       e.preventDefault();
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
-      if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy }, `nudge-${app.layer.id}`);
+      if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
+      else if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy }, `nudge-${app.layer.id}`);
       else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
       return;
     }

@@ -56,11 +56,11 @@ test("a filter stays editable: change, turn off, reorder, delete, apply", async 
   expect(await notices()).toBe("");
 });
 
-const everyFilter = async (half: number) => {
+const everyFilter = async (part: number) => {
   await fresh(90, 60, [200, 120, 60]);
   await command("filter.noise", { layer: 1, settings: { amount: 30, gray: false } });
   const ids = await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.id as string).filter((id: string) => /^filter-(?!last|mask)/.test(id)) as string[]);
-  for (const id of ids.filter((_, i) => i % 2 === half)) {
+  for (const id of ids.filter((_, i) => i % 4 === part)) {
     await act(id);
     await page.wait(`${id} on the layer`, () => (globalThis as any).webstudio.app.doc.layers[0].filters.length === 1);
     if (await page.run(() => !!document.querySelector("dialog"))) await submit();
@@ -68,8 +68,10 @@ const everyFilter = async (half: number) => {
     await command("history.undo");
   }
 };
-test("the first half of all filters can be kept, and both compositors agree", () => everyFilter(0));
-test("so can the other half", () => everyFilter(1));
+test("the first quarter of all filters can be kept, and both compositors agree", () => everyFilter(0));
+test("the second quarter of all filters can be kept, and both compositors agree", () => everyFilter(1));
+test("the third quarter of all filters can be kept, and both compositors agree", () => everyFilter(2));
+test("the last quarter of all filters can be kept, and both compositors agree", () => everyFilter(3));
 
 test("the graphics card shows filters with masks, styles and blend modes like the engine", async () => {
   await scene();
@@ -88,8 +90,8 @@ test("the graphics card shows filters with masks, styles and blend modes like th
 });
 
 test("painting on the filter mask, and on a layer with a slow filter", async () => {
-  await fresh(1200, 900, [255, 255, 255]);
-  await command("paint.gradient", { brush: { layer: 1 }, from: [0, 0], to: [1200, 0], end: [255, 255, 255] });
+  await fresh(800, 600, [255, 255, 255]);
+  await command("paint.gradient", { brush: { layer: 1 }, from: [0, 0], to: [800, 0], end: [255, 255, 255] });
   await command("layer.add_filter", { id: 1, filter: { radial_blur: { amount: 60 } } });
   await act("filter-mask-add");
   const stroke = (x: number, y: number) => page.run(async (x, y) => {
@@ -101,14 +103,14 @@ test("painting on the filter mask, and on a layer with a slow filter", async () 
     await app.endStroke(true);
     return [during, [...app.engine.composite(x, y, 1, 1)]];
   }, x, y) as Promise<number[][]>;
-  const [during, after] = await stroke(900, 300);
+  const [during, after] = await stroke(600, 200);
   // The dab shows at once, and the filter follows.
   expect(during).toEqual([0, 0, 0, 255]);
   expect(after![0]).toBeGreaterThan(20);
   expect(await difference()).toBeLessThanOrEqual(SOFT);
   await press("Paint on filter mask");
   expect(await page.run(() => (globalThis as any).webstudio.app.target)).toBe("filter_mask");
-  const [, bare] = await stroke(900, 300);
+  const [, bare] = await stroke(600, 200);
   expect(bare).toEqual([0, 0, 0, 255]);
   await act("filter-mask-delete");
   expect(await page.run(() => (globalThis as any).webstudio.app.target)).toBe("pixels");

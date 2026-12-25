@@ -185,7 +185,7 @@ uniform vec4 u_view; // document x and y at the top left, scale, target height
 uniform vec2 u_size;
 uniform vec3 u_around;
 uniform float u_time, u_dpr, u_shrink;
-uniform bool u_selected, u_plain;
+uniform bool u_selected, u_plain, u_cover; // u_cover: whether what is not selected shows in red
 out vec4 o;
 float sel(ivec2 p) { return texelFetch(u_selection, clamp(ivec2(vec2(p) * u_shrink), ivec2(0), textureSize(u_selection, 0) - 1), 0).r; }
 void main() {
@@ -198,6 +198,7 @@ void main() {
   ivec2 cell = at / int(8.0 * u_dpr);
   vec3 under = (cell.x + cell.y) % 2 == 0 ? vec3(0.80) : vec3(0.66);
   o = vec4(c.rgb + under * (1.0 - c.a), 1.0);
+  if (u_cover) { o.rgb = mix(o.rgb, vec3(0.9, 0.1, 0.2), 0.5 * (1.0 - sel(at))); return; }
   if (u_selected) {
     bool here = sel(at) >= 0.5;
     int w = int(max(1.0, u_dpr));

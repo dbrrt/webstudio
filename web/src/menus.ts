@@ -54,7 +54,7 @@ export const MENUS: Menu[] = [
     { title: "Arrange", items: list("layer-up", "layer-down", "-", "nudge") },
     ...list("-", "merge-down", "merge-group", "merge-copy", "flatten"),
   ] },
-  { title: "Select", items: list("select-all", "select-exact", "select-none", "select-invert", "-", "select-layer", "select-mask", "-", "select-grow", "select-shrink", "select-border", "select-feather") },
+  { title: "Select", items: list("select-all", "select-exact", "select-none", "select-invert", "-", "select-subject", "select-hue", "select-lightness", "select-layer", "select-mask", "-", "select-grow", "select-shrink", "select-border", "select-feather", "select-smooth", "select-refine", "-", "select-move", "select-transform", "select-paint", "-", "select-save", "select-load") },
   { title: "Filter", items: [
     ...list("filter-last", "keep-filters", "-"),
     { title: "Blur", items: list("filter-gaussian_blur", "filter-motion_blur", "filter-box_blur", "filter-surface_blur", "filter-radial_blur", "filter-lens_blur") },

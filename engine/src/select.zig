@@ -224,8 +224,11 @@ pub fn feather(gpa: Allocator, d: *Document, radius: f32) !void {
     if (d.selection == null) return error.NoSelection;
     const buf = try dense(gpa, d);
     defer gpa.free(buf);
-    const w: usize = @intCast(d.w);
-    const h: usize = @intCast(d.h);
+    try blur(gpa, buf, @intCast(d.w), @intCast(d.h), radius);
+    try set(gpa, d, buf);
+}
+
+fn blur(gpa: Allocator, buf: []u8, w: usize, h: usize, radius: f32) !void {
     const line = try gpa.alloc(u8, @max(w, h));
     defer gpa.free(line);
     const r: usize = @max(1, @as(usize, @intFromFloat(@round(radius))));
@@ -233,7 +236,30 @@ pub fn feather(gpa: Allocator, d: *Document, radius: f32) !void {
         for (0..h) |y| box(buf[y * w ..], 1, w, r, line);
         for (0..w) |x| box(buf[x..], w, h, r, line);
     }
-    try set(gpa, d, buf);
+}
+
+/// Removes what is smaller than about `radius`, and rounds corners. Edges end up one pixel soft.
+pub fn soften(gpa: Allocator, buf: []u8, w: usize, h: usize, radius: f32) !void {
+    try blur(gpa, buf, w, h, radius);
+    // Near the edge of the document, part of the blur came from outside. What a full one loses there is made up for.
+    const across = try gpa.alloc(u8, w + h);
+    defer gpa.free(across);
+    @memset(across, 255);
+    const down = across[w..];
+    try blurLine(gpa, across[0..w], radius);
+    try blurLine(gpa, down, radius);
+    const steep = @max(1, 2 * radius);
+    for (0..h) |y| for (0..w) |x| {
+        const o = &buf[y * w + x];
+        const v = @as(f32, @floatFromInt(o.*)) * 255 * 255 / (@as(f32, @floatFromInt(across[x])) * @as(f32, @floatFromInt(down[y])));
+        o.* = @intFromFloat(@round(std.math.clamp((v - 127.5) * steep + 127.5, 0, 255)));
+    };
+}
+
+fn blurLine(gpa: Allocator, buf: []u8, radius: f32) !void {
+    const line = try gpa.alloc(u8, buf.len);
+    defer gpa.free(line);
+    for (0..3) |_| box(buf, 1, buf.len, @max(1, @as(usize, @intFromFloat(@round(radius)))), line);
 }
 
 fn box(buf: []u8, step: usize, n: usize, r: usize, line: []u8) void {

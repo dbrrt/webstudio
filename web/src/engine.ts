@@ -104,6 +104,8 @@ export interface Doc {
   layer: number;
   layers: Layer[];
   selection: boolean;
+  /** Names of the selections that the document keeps. */
+  saved: string[];
   /** The states up to the current one that undo can still reach, oldest first. */
   states: { id: number; label: string }[];
   undo: string | null;
@@ -125,7 +127,7 @@ export interface State {
 
 export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "smudge" | "recolor" | "history" | "pattern" | "remove";
 
-export type Target = "pixels" | "mask" | "filter_mask";
+export type Target = "pixels" | "mask" | "filter_mask" | "selection";
 
 export interface Brush {
   layer: number;
@@ -223,6 +225,8 @@ interface Exports {
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
+  ws_trace(x0: number, y0: number, x1: number, y1: number, snap: number): number;
+  ws_selected(x: number, y: number): number;
   ws_tip_from_document(kind: number): number;
   ws_tip_add(ptr: number, len: number, w: number, h: number): number;
   ws_tip(id: number): number;
@@ -252,7 +256,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 5) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 6) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -442,6 +446,17 @@ export class Engine {
   /** Makes a TrueType font available to text, and returns its name. */
   addFont(file: Uint8Array): string {
     return this.#json<{ name: string }>(this.#with([file], this.#x.ws_add_font)).name;
+  }
+
+  /** The way between two points that keeps to edges. Its end moves to the strongest one within `snap` pixels. */
+  trace(from: [number, number], to: [number, number], snap: number): [number, number][] {
+    return this.#json(this.#x.ws_trace(...from, ...to, snap));
+  }
+
+  /** Whether a pixel is at least half selected. False without a selection. */
+  selected(x: number, y: number): boolean {
+    const v = this.#x.ws_selected(x, y);
+    return v >= 128 && v < 256;
   }
 
   /** Makes a brush tip or a pattern from what is visible in the selection. */

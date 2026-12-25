@@ -13,6 +13,8 @@ const font = @import("font.zig");
 const jobs = @import("jobs.zig");
 const psd = @import("psd.zig");
 const source = @import("source.zig");
+const select = @import("select.zig");
+const find = @import("find.zig");
 const transform = @import("transform.zig");
 const Session = @import("session.zig").Session;
 
@@ -1166,6 +1168,248 @@ test "erasing a color leaves other colors" {
     try t.expectEqual(0, (try pixel(&p, 10, 20))[3]);
     try t.expectEqual(255, (try pixel(&p, 45, 20))[3]);
     try t.expectEqual(255, (try pixel(&p, 75, 20))[3]);
+}
+
+fn chosen(s: *Session) ![]u8 {
+    return select.dense(gpa, cur(s));
+}
+
+/// The part of the area in both, out of the area in either.
+fn overlap(a: []const u8, b: []const u8) f64 {
+    var both: f64 = 0;
+    var either: f64 = 0;
+    for (a, b) |x, y| {
+        both += @floatFromInt(@min(x, y));
+        either += @floatFromInt(@max(x, y));
+    }
+    return both / either;
+}
+
+test "a hue is selected without its neighbors and grays" {
+    var s = try new(120, 20, .{ 255, 255, 255 });
+    defer s.deinit();
+    for ([_][3]u8{ .{ 220, 30, 30 }, .{ 120, 20, 20 }, .{ 230, 200, 20 }, .{ 20, 60, 220 }, .{ 128, 128, 128 } }, 0..) |c, i| {
+        try run(&s, "select.rectangle", .{ .x = 20 * i, .y = 0, .width = 20, .height = 20 });
+        try run(&s, "paint.fill", .{ .layer = 1, .color = c });
+    }
+    try run(&s, "select.hue", .{ .hue = 2, .width = 30, .softness = 10 });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    for ([_]u8{ 255, 255, 0, 0, 0, 0 }, 0..) |v, i| try t.expectEqual(v, got[10 * 120 + 20 * i + 10]);
+    try t.expectError(error.InvalidParams, run(&s, "select.hue", .{ .hue = 400, .width = 30 }));
+}
+
+test "a selection by lightness has smooth ends" {
+    var s = try new(256, 4, .{ 0, 0, 0 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 0, 0, 0 } }, .from = .{ 0, 0 }, .to = .{ 256, 0 }, .end = .{ 255, 255, 255 } });
+    try run(&s, "select.lightness", .{ .from = 60, .to = 100, .softness = 20 });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    try t.expectEqual(0, got[90]);
+    try t.expectEqual(255, got[160]);
+    try t.expectEqual(255, got[255]);
+    for (1..256) |x| {
+        try t.expect(got[x] >= got[x - 1]);
+        try t.expect(got[x] - got[x - 1] <= 10);
+    }
+}
+
+test "saved selections come back, move with the image, and stay in files" {
+    var s = try new(100, 80, .{ 255, 255, 255 });
+    defer s.deinit();
+    try t.expectError(error.NoSelection, run(&s, "select.save", .{ .name = "Eye" }));
+    try run(&s, "select.ellipse", .{ .x = 10, .y = 20, .width = 30, .height = 15 });
+    const want = try chosen(&s);
+    defer gpa.free(want);
+    try run(&s, "select.save", .{ .name = "Eye" });
+    try run(&s, "select.all", .{});
+    try run(&s, "select.load", .{ .name = "Eye" });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    try t.expectEqualSlices(u8, want, got);
+    try run(&s, "select.none", .{});
+    try run(&s, "document.crop", .{ .x = 5, .y = 10, .width = 60, .height = 50 });
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expectEqual(1, d.saved.items.len);
+    try t.expectEqualStrings("Eye", d.saved.items[0].name);
+    var px: [60 * 50]u8 = undefined;
+    d.saved.items[0].plane.read(d.canvas(), &px);
+    for (0..50) |y| for (0..60) |x| try t.expectEqual(want[(y + 10) * 100 + x + 5], px[y * 60 + x]);
+    // The same name replaces, and others are refused.
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 5, .height = 5 });
+    try run(&s, "select.save", .{ .name = "Eye" });
+    try t.expectEqual(1, cur(&s).saved.items.len);
+    try t.expectError(error.NoSuchSelection, run(&s, "select.load", .{ .name = "Nose" }));
+    try run(&s, "select.delete_saved", .{ .name = "Eye" });
+    try t.expectEqual(0, cur(&s).saved.items.len);
+}
+
+test "moving and transforming a selection leaves the pixels" {
+    var s = try speckled(200, 160);
+    defer s.deinit();
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "select.ellipse", .{ .x = 20, .y = 30, .width = 41, .height = 21 });
+    const from = try chosen(&s);
+    defer gpa.free(from);
+    try run(&s, "select.move", .{ .dx = 33, .dy = -12 });
+    const to = try chosen(&s);
+    defer gpa.free(to);
+    for (0..140) |y| for (0..160) |x| try t.expectEqual(from[(y + 12) * 200 + x], to[y * 200 + x + 33]);
+    // Beyond the edge and back again.
+    try run(&s, "select.move", .{ .dx = -150, .dy = 0 });
+    try run(&s, "select.move", .{ .dx = 150, .dy = 0 });
+    const back = try chosen(&s);
+    defer gpa.free(back);
+    try t.expectEqualSlices(u8, to, back);
+    try run(&s, "select.rectangle", .{ .x = 50, .y = 60, .width = 40, .height = 20 });
+    try run(&s, "select.transform", .{ .scale_x = 2, .scale_y = 1, .rotate = 90 });
+    const r = transform.content(&cur(&s).selection.?).?;
+    try t.expectEqual(tile.Rect{ .x = 60, .y = 30, .w = 20, .h = 80 }, r);
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+}
+
+test "smoothing removes specks and keeps straight edges" {
+    var s = try new(100, 100, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 50, .height = 100 });
+    const want = try chosen(&s);
+    defer gpa.free(want);
+    for ([_][2]i32{ .{ 70, 20 }, .{ 80, 60 } }) |p| try run(&s, "select.rectangle", .{ .x = p[0], .y = p[1], .width = 3, .height = 3, .combine = "add" });
+    for ([_][2]i32{ .{ 20, 20 }, .{ 30, 70 } }) |p| try run(&s, "select.rectangle", .{ .x = p[0], .y = p[1], .width = 3, .height = 3, .combine = "subtract" });
+    try run(&s, "select.smooth", .{ .radius = 4 });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    for (want, got, 0..) |a, b, i| if (i % 100 < 48 or i % 100 > 51) try t.expectEqual(a, b);
+}
+
+test "a subject is found, or its absence is admitted" {
+    var s = try new(300, 200, .{ 60, 120, 200 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 60, 120, 200 } }, .from = .{ 0, 0 }, .to = .{ 300, 0 }, .end = .{ 90, 150, 220 } });
+    try run(&s, "select.none", .{});
+    try t.expectError(error.NoSubject, run(&s, "select.subject", .{ .combine = "replace" }));
+    try run(&s, "select.ellipse", .{ .x = 90, .y = 50, .width = 100, .height = 110 });
+    const want = try chosen(&s);
+    defer gpa.free(want);
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 210, 90, 60 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 5, .seed = 4 } });
+    try run(&s, "select.subject", .{ .combine = "replace" });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    try t.expect(overlap(want, got) > 0.96);
+    // Noise alone has no subject.
+    var n = try new(300, 200, .{ 128, 128, 128 });
+    defer n.deinit();
+    try run(&n, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 80, .gray = false, .seed = 9 } });
+    try t.expectError(error.NoSubject, run(&n, "select.subject", .{ .combine = "replace" }));
+}
+
+test "refining an edge finds hair" {
+    const w = 160;
+    const h = 100;
+    const front = [3]f32{ 90, 50, 30 };
+    const behind = [3]f32{ 170, 200, 230 };
+    var truth: [w * h]f32 = undefined;
+    var px: [w * h * 4]u8 = undefined;
+    for (0..h) |y| for (0..w) |x| {
+        // A solid body with strands that get thinner to the right.
+        const strand = 0.5 + 0.5 * @sin(@as(f32, @floatFromInt(y)) * 1.1);
+        const out: f32 = if (x < 70) 1 else if (x < 90) strand * (1 - @as(f32, @floatFromInt(x - 70)) / 20) else 0;
+        truth[y * w + x] = out;
+        for (0..3) |k| px[(y * w + x) * 4 + k] = @intFromFloat(@round(front[k] * out + behind[k] * (1 - out)));
+        px[(y * w + x) * 4 + 3] = 255;
+    };
+    var s = try new(w, h, null);
+    defer s.deinit();
+    try cur(&s).nodes.items[0].pixels.write(gpa, .{ .x = 0, .y = 0, .w = w, .h = h }, &px);
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 78, .height = h });
+    const far = struct {
+        fn f(a: []const f32, b: []const u8) f32 {
+            var sum: f32 = 0;
+            for (a, b) |x, y| sum += @abs(x - @as(f32, @floatFromInt(y)) / 255);
+            return sum;
+        }
+    }.f;
+    const hard = try chosen(&s);
+    defer gpa.free(hard);
+    try run(&s, "select.refine", .{ .radius = 14 });
+    const soft = try chosen(&s);
+    defer gpa.free(soft);
+    try t.expect(far(&truth, soft) < far(&truth, hard) / 5);
+}
+
+test "a traced line follows a hard edge within one pixel" {
+    var s = try new(300, 300, .{ 240, 240, 240 });
+    defer s.deinit();
+    try run(&s, "select.ellipse", .{ .x = 50, .y = 50, .width = 200, .height = 200 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 40, 80, 60 } });
+    try run(&s, "select.none", .{});
+    // Both ends are a few pixels off the edge, and snap to it.
+    const first = try find.trace(gpa, cur(&s), .{ 253, 152 }, .{ 253, 152 }, 8);
+    defer gpa.free(first);
+    const path = try find.trace(gpa, cur(&s), first[first.len - 1], .{ 147, 46 }, 8);
+    defer gpa.free(path);
+    try t.expect(path.len > 20);
+    for (path) |p| try t.expectApproxEqAbs(100, std.math.hypot(p[0] - 150, p[1] - 150), 1);
+    // It takes the short way around.
+    for (path) |p| try t.expect(p[0] > 145 and p[1] < 155);
+}
+
+test "a quick selection stops at an edge" {
+    var s = try new(200, 100, .{ 230, 230, 220 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 60, .y = 10, .width = 80, .height = 70 });
+    const want = try chosen(&s);
+    defer gpa.free(want);
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 180, 50, 40 } }, .from = .{ 60, 0 }, .to = .{ 140, 0 }, .end = .{ 195, 65, 40 } });
+    try run(&s, "select.none", .{});
+    // The brush reaches over the edge, but its middle does not.
+    try run(&s, "select.quick", .{ .points = .{ .{ 66, 30 }, .{ 90, 40 } }, .size = 30, .tolerance = 24 });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    try t.expectEqualSlices(u8, want, got);
+    try run(&s, "select.quick", .{ .points = .{.{ 90, 40 }}, .size = 30, .combine = "subtract" });
+    const none = try chosen(&s);
+    defer gpa.free(none);
+    try t.expect(std.mem.allEqual(u8, none, 0));
+}
+
+test "painting on the selection is the selection" {
+    var s = try speckled(120, 90);
+    defer s.deinit();
+    const before = try image(&s);
+    defer gpa.free(before);
+    const points = .{ .{ 30, 30, 1 }, .{ 80, 60, 1 } };
+    try run(&s, "layer.move", .{ .id = 1, .dx = 9, .dy = 5 });
+    try run(&s, "layer.move", .{ .id = 1, .dx = -9, .dy = -5 });
+    try run(&s, "select.empty", .{});
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .target = "selection", .color = .{ 255, 255, 255 }, .size = 25, .hardness = 0.5, .opacity = 0.8 }, .points = points });
+    const got = try chosen(&s);
+    defer gpa.free(got);
+    const same = try image(&s);
+    defer gpa.free(same);
+    try t.expectEqualSlices(u8, before, same);
+    // The same stroke on an empty layer has the same coverage.
+    var other = try new(120, 90, null);
+    defer other.deinit();
+    try run(&other, "paint.stroke", .{ .brush = .{ .layer = 1, .size = 25, .hardness = 0.5, .opacity = 0.8 }, .points = points });
+    const px = try image(&other);
+    defer gpa.free(px);
+    for (got, 0..) |v, i| try t.expectEqual(px[i * 4 + 3], v);
+    // A part that is selected already does not limit it, and the eraser takes away.
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .target = "selection", .erase = true, .size = 200, .hardness = 1 }, .points = points });
+    const none = try chosen(&s);
+    defer gpa.free(none);
+    try t.expect(std.mem.allEqual(u8, none, 0));
+    try t.expectError(error.InvalidParams, run(&s, "filter.box_blur", .{ .layer = 1, .target = "selection" }));
 }
 
 test "opacity, visibility and groups" {

@@ -438,6 +438,7 @@ pub const Run = struct {
     /// Returns null when there is nothing to change.
     pub fn init(gpa: Allocator, d: *Document, id: u32, which: paint.Target, f: Filter) doc.Error!?Run {
         if (!f.valid()) return error.InvalidParams;
+        if (which == .selection) return error.InvalidParams;
         const p = try paint.target(d, id, which);
         const n = try d.node(id);
         const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };

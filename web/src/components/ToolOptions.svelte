@@ -10,6 +10,7 @@
   const o = $derived(app.options);
   const t = $derived(app.tool);
   const brush = $derived(!!STROKES[t]);
+  const selects = $derived(["rectangle", "ellipse", "lasso", "polygon", "magnetic", "quick", "similar"].includes(t));
   const shape = $derived(t === "box" || t === "oval" || t === "line");
   const copies = $derived(t === "clone" || t === "heal");
   const states = $derived(app.doc?.states ?? []);
@@ -65,10 +66,12 @@
   {/if}
   {#if t === "wipe"}<span>Erases the color that you start on.</span>{/if}
   {#if copies}<span>{app.source ? "Alt+click sets a new source." : "Alt+click where to copy from."}</span>{/if}
-  {#if brush}
+  {#if app.target === "selection" && (brush || t === "fill")}<span>Painting selects, and the eraser takes away.</span><ActionButton {app} action={action("select-paint")} text="Finish" />{/if}
+  {#if t === "polygon" || t === "magnetic"}<span>Click to add points. Click the first one or press Enter to close, Backspace to go back.</span>{/if}
+  {#if brush || t === "quick"}
     <!-- The scale is exponential, so that small sizes are easy to reach. -->
     <Slider label="Size" value={Math.log2(o.size)} min={0} max={10} step={0.05} show={(v) => `${Math.round(2 ** v)} px`} set={(v) => (app.options.size = Math.round(2 ** v))} />
-    {#if t !== "pencil"}<Slider label="Hardness" value={o.hardness} min={0} max={1} step={0.01} show={percent} set={(v) => (app.options.hardness = v)} />{/if}
+    {#if t !== "pencil" && t !== "quick"}<Slider label="Hardness" value={o.hardness} min={0} max={1} step={0.01} show={percent} set={(v) => (app.options.hardness = v)} />{/if}
   {/if}
   {#if brush || t === "fill" || t === "gradient"}
     <Slider label={brush && t !== "brush" && t !== "pencil" && t !== "eraser" && t !== "history" && t !== "pattern" && !copies ? "Strength" : "Opacity"} value={o.opacity} min={0.01} max={1} step={0.01} show={percent} set={(v) => (app.options.opacity = v)} />
@@ -77,13 +80,13 @@
     <label class="check"><input type="checkbox" bind:checked={app.options.pressureSize} />Pen changes size</label>
     <label class="check"><input type="checkbox" bind:checked={app.options.pressureOpacity} />Pen changes opacity</label>
   {/if}
-  {#if t === "fill" || t === "similar" || t === "wipe"}
+  {#if t === "fill" || t === "similar" || t === "wipe" || t === "quick"}
     <Slider label="Tolerance" value={o.tolerance} min={0} max={255} step={1} set={(v) => (app.options.tolerance = v)} />
   {/if}
   {#if t === "fill" || t === "similar"}
     <label class="check"><input type="checkbox" bind:checked={app.options.contiguous} />Connected only</label>
   {/if}
-  {#if t === "rectangle" || t === "ellipse" || t === "lasso" || t === "similar"}
+  {#if selects}
     <select aria-label="How to combine selections" bind:value={app.options.combine}>
       {#each COMBINE as [value, text] (value)}<option {value}>{text}</option>{/each}
     </select>

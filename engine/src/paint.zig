@@ -12,7 +12,8 @@ const heal = @import("heal.zig");
 const random = @import("warp.zig").random;
 const tips = @import("tips.zig");
 
-pub const Target = enum { pixels, mask, filter_mask };
+/// `selection` is the one thing here that belongs to no layer.
+pub const Target = enum { pixels, mask, filter_mask, selection };
 
 /// What a stroke does. All but `paint` start from the layer's own pixels, and work on pixels only.
 pub const Effect = enum { paint, clone, heal, dodge, burn, blur, sharpen, smudge, recolor, history, pattern, remove };
@@ -88,6 +89,10 @@ const Wide = @Vector(4, f32);
 
 /// The plane an edit applies to, or the reason it cannot apply.
 pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
+    if (which == .selection) {
+        if (d.selection == null) d.selection = .{ .bpp = 1 };
+        return &d.selection.?;
+    }
     const n = try d.node(id);
     var at = id;
     while (at != 0) {
@@ -101,6 +106,13 @@ pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
     if (n.kind != .pixel) return error.NotPaintable;
     if (n.source != null) return error.Generated;
     return &n.pixels;
+}
+
+/// Where the plane that an edit applies to starts in the document.
+fn origin(d: *const Document, b: Brush) doc.Error![2]i32 {
+    if (b.target == .selection) return .{ 0, 0 };
+    const n = try d.node(b.layer);
+    return .{ n.x, n.y };
 }
 
 fn gray(c: [3]u8) u8 {
@@ -437,14 +449,14 @@ pub const Stroke = struct {
     /// Recomputes the target from the untouched base, tile by tile where the stroke has reached.
     fn apply(s: *Stroke, gpa: Allocator, d: *Document, r: Rect) !void {
         const p = try target(d, s.brush.layer, s.brush.target);
-        const n = try d.node(s.brush.layer);
+        const at = try origin(d, s.brush);
         var ty = @divFloor(r.y, tile.size);
         while (ty * tile.size < r.y + r.h) : (ty += 1) {
             var tx = @divFloor(r.x, tile.size);
             while (tx * tile.size < r.x + r.w) : (tx += 1) {
                 if (!s.coverage.tiles.contains(.{ .x = tx, .y = ty })) continue;
                 const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
-                try cover(gpa, d, p, &s.base, .{ n.x, n.y }, c, &s.coverage, s.brush, null, if (s.past) |*v| v else null);
+                try cover(gpa, d, p, &s.base, at, c, &s.coverage, s.brush, null, if (s.past) |*v| v else null);
             }
         }
     }
@@ -476,7 +488,8 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
     const local: Rect = .{ .x = r.x - offset[0], .y = r.y - offset[1], .w = r.w, .h = r.h };
     base.read(local, px[0 .. n * bpp]);
     if (coverage) |c| c.read(r, cov[0..n]) else @memset(cov[0..n], 255);
-    if (d.selection) |*s| s.read(r, sel[0..n]) else @memset(sel[0..n], 255);
+    // A selection limits every change but those to itself.
+    if (d.selection != null and b.target != .selection) d.selection.?.read(r, sel[0..n]) else @memset(sel[0..n], 255);
     if (std.mem.allEqual(u8, cov[0..n], 0) or std.mem.allEqual(u8, sel[0..n], 0)) return;
     if (b.effect != .paint and b.effect != .pattern) {
         var new: [tile.size * tile.size * 4]u8 = undefined;
@@ -546,8 +559,8 @@ pub const Fill = struct {
         if (!b.valid() or b.effect == .smudge or b.effect == .history) return error.InvalidParams;
         if (shade) |*g| if (!g.valid()) return error.InvalidParams;
         const p = try target(d, b.layer, b.target);
-        const n = try d.node(b.layer);
-        var f: Fill = .{ .brush = b, .shade = shade, .base = try p.clone(gpa), .x = -n.x, .y = -n.y };
+        const at = try origin(d, b);
+        var f: Fill = .{ .brush = b, .shade = shade, .base = try p.clone(gpa), .x = -at[0], .y = -at[1] };
         errdefer f.deinit(gpa);
         if (shape) |s| {
             f.shape = .{ .bpp = 1 };
@@ -562,21 +575,21 @@ pub const Fill = struct {
     }
 
     pub fn progress(f: *const Fill, d: *Document) f64 {
-        const n = d.node(f.brush.layer) catch return 1;
-        return @as(f64, @floatFromInt(f.y + n.y)) / @as(f64, @floatFromInt(d.h));
+        const at = origin(d, f.brush) catch return 1;
+        return @as(f64, @floatFromInt(f.y + at[1])) / @as(f64, @floatFromInt(d.h));
     }
 
     /// Returns whether everything is filled.
     pub fn step(f: *Fill, gpa: Allocator, d: *Document) !bool {
         const b = f.brush;
         const p = try target(d, b.layer, b.target);
-        const n = try d.node(b.layer);
-        const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
+        const at = try origin(d, b);
+        const canvas: Rect = .{ .x = -at[0], .y = -at[1], .w = d.w, .h = d.h };
         // Parts follow the layer's tiles, so that each step touches only one of them.
         const r = canvas.intersect(.{ .x = @divFloor(f.x, tile.size) * tile.size, .y = @divFloor(f.y, rows) * rows, .w = tile.size, .h = rows });
-        if (f.shape == null and f.shade == null and d.selection == null and b.opacity == 1 and b.effect == .paint) try flood(gpa, p, r, b) else {
-            const on: Rect = .{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h };
-            try cover(gpa, d, p, &f.base, .{ n.x, n.y }, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null, null);
+        if (f.shape == null and f.shade == null and (d.selection == null or b.target == .selection) and b.opacity == 1 and b.effect == .paint) try flood(gpa, p, r, b) else {
+            const on: Rect = .{ .x = r.x + at[0], .y = r.y + at[1], .w = r.w, .h = r.h };
+            try cover(gpa, d, p, &f.base, at, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null, null);
         }
         f.x = r.x + r.w;
         if (f.x < canvas.x + canvas.w) return false;

@@ -201,8 +201,8 @@ function formValues(fields: Field[], from: Record<string, unknown>): Field[] {
 /** How a filter goes on the active layer: into its list, or straight into what is painted on. */
 function filterChange(app: App, id: string): [command: string, params: (settings: object) => object] {
   const layer = app.layer!;
-  if (app.keepFilters && app.target === "pixels" && layer.kind === "pixel") return ["layer.add_filter", (v) => ({ id: layer.id, filter: { [id]: v } })];
-  const on = { layer: layer.id, target: app.target };
+  if (app.keepFilters && (app.target === "pixels" || app.target === "selection") && layer.kind === "pixel") return ["layer.add_filter", (v) => ({ id: layer.id, filter: { [id]: v } })];
+  const on = { layer: layer.id, target: app.target === "selection" ? "pixels" : app.target };
   return [`filter.${id}`, (v) => ({ ...on, settings: v })];
 }
 
@@ -374,6 +374,17 @@ function mergedDown(app: App): Layer[] {
   if (baseOf(doc, layer)) return [below, layer];
   const base = baseOf(doc, below) ?? below;
   return siblings.filter((l) => l === base || l === layer || [base, layer].includes(baseOf(doc, l)!));
+}
+
+const COMBINE: Field = { key: "combine", label: "Combine", value: "replace", options: [["replace", "New selection"], ["add", "Add"], ["subtract", "Subtract"], ["intersect", "Overlap"]] };
+
+/** In degrees, and 0 for grays. */
+function hueOf([r, g, b]: Color): number {
+  const top = Math.max(r, g, b);
+  const range = top - Math.min(r, g, b);
+  if (!range) return 0;
+  const sixth = top === r ? ((g - b) / range + 6) % 6 : top === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  return Math.round(sixth * 60);
 }
 
 async function amount(app: App, title: string, submit: string, command: string, label: string, key: string, value: number): Promise<void> {
@@ -614,6 +625,47 @@ export function actions(app: App): Action[] {
     { id: "select-grow", title: "Grow selection", asks: true, needs: "selection", run: () => amount(app, "Grow selection", "Grow", "select.grow", "By (px)", "radius", 5) },
     { id: "select-shrink", title: "Shrink selection", asks: true, needs: "selection", run: () => amount(app, "Shrink selection", "Shrink", "select.shrink", "By (px)", "radius", 5) },
     { id: "select-border", title: "Select a band along the edge", asks: true, needs: "selection", run: () => amount(app, "Select a band along the edge", "Select", "select.border", "Width (px)", "width", 10) },
+    { id: "select-smooth", title: "Smooth selection", asks: true, needs: "selection", run: () => withPreview(app, { title: "Smooth selection", submit: "Smooth", note: "Removes specks and rounds corners.",
+      fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 1, max: 100 }] }, "select.smooth", (v) => v) },
+    { id: "select-refine", title: "Refine edge of selection", asks: true, needs: "selection", run: () => withPreview(app, { title: "Refine edge of selection", submit: "Refine", note: "Finds hair and other soft edges by their color. The radius has to reach over all of them.",
+      fields: [{ key: "radius", label: "Radius (px)", value: 12, min: 1, max: 100 }] }, "select.refine", (v) => v) },
+    { id: "select-transform", title: "Scale and rotate selection", asks: true, needs: "selection", run: async () => {
+      await withPreview(app, { title: "Scale and rotate selection", submit: "Apply", fields: [
+        { key: "x", label: "Width (%)", value: 100, min: 1, max: 1000 }, { key: "y", label: "Height (%)", value: 100, min: 1, max: 1000 },
+        { key: "rotate", label: "Rotate (°)", value: 0, min: -360, max: 360 }] }, "select.transform", (v) => ({ scale_x: Number(v.x) / 100, scale_y: Number(v.y) / 100, rotate: v.rotate }));
+    } },
+    { id: "select-move", title: "Move selection by an exact distance", asks: true, needs: "selection", run: async () => {
+      const v = await app.ask({ title: "Move selection", submit: "Move", fields: [{ key: "dx", label: "Right (px)", value: 0, min: -16384, max: 16384 }, { key: "dy", label: "Down (px)", value: 0, min: -16384, max: 16384 }] });
+      if (v) app.run("select.move", v);
+    } },
+    { id: "select-hue", title: "Select a hue", asks: true, needs: "document", run: async () => {
+      await withPreview(app, { title: "Select a hue", submit: "Select", note: "Starts with the hue of the main color. Grays are left out.", fields: [
+        { key: "hue", label: "Hue (°)", value: hueOf(app.options.color), min: 0, max: 360 }, { key: "width", label: "Range (°)", value: 40, min: 1, max: 360 },
+        { key: "softness", label: "Softness (°)", value: 15, min: 0, max: 180 }, COMBINE] }, "select.hue", (v) => v);
+    } },
+    { id: "select-lightness", title: "Select by lightness", asks: true, needs: "document", run: async () => {
+      await withPreview(app, { title: "Select by lightness", submit: "Select", note: "From 0 for black to 100 for white.", fields: [
+        { key: "from", label: "From (%)", value: 70, min: 0, max: 100 }, { key: "to", label: "To (%)", value: 100, min: 0, max: 100 },
+        { key: "softness", label: "Softness (%)", value: 20, min: 0, max: 100 }, COMBINE] }, "select.lightness", (v) => ({ ...v, from: Math.min(Number(v.from), Number(v.to)), to: Math.max(Number(v.from), Number(v.to)) }));
+    } },
+    { id: "select-subject", title: "Select the subject", needs: "document", run: run("select.subject") },
+    { id: "select-paint", title: "Paint on the selection", needs: "document", on: () => app.target === "selection", run: () => app.paintOn(app.target === "selection" ? "pixels" : "selection") },
+    { id: "select-save", title: "Save selection", asks: true, needs: "selection", run: async () => {
+      let n = 1;
+      while (app.doc!.saved.includes(`Selection ${n}`)) n++;
+      const v = await app.ask({ title: "Save selection", submit: "Save", note: "The document keeps it. The same name replaces an earlier one.", fields: [{ key: "name", label: "Name", value: `Selection ${n}` }] });
+      if (v) app.run("select.save", v);
+    } },
+    { id: "select-load", title: "Load or delete a saved selection", asks: true, needs: "document", run: async () => {
+      const { saved } = app.doc!;
+      if (!saved.length) return app.notice("This document has no saved selections. Choose “Save selection” in the Select menu.");
+      const v = await app.ask({ title: "Saved selections", submit: "Continue", fields: [
+        { key: "name", label: "Selection", value: saved[0]!, options: saved.map((s): [string, string] => [s, s]) },
+        { key: "what", label: "What to do", value: "replace", options: [...COMBINE.options!, ["delete", "Delete it"]] }] });
+      if (!v) return;
+      if (v.what === "delete") app.run("select.delete_saved", { name: v.name });
+      else app.run("select.load", { name: v.name, combine: v.what });
+    } },
     { id: "select-layer", title: "Select the shape of the layer", needs: "pixels", run: run("select.from_layer", () => ({ id: id() })) },
     { id: "select-mask", title: "Select what the mask shows", needs: "mask", run: run("select.from_layer", () => ({ id: id(), from: "mask" })) },
     ...(["color", "brush", "histogram", "properties", "layers"] as const).map((p): Action => ({

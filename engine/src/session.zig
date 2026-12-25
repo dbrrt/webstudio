@@ -168,7 +168,7 @@ pub const Session = struct {
     pub fn visible(s: *Session) doc.Error!*Document {
         if (s.stroke) |*k| {
             // Many points can arrive between two frames, so effects follow only when they are seen.
-            if (k.stale) try style.update(s.gpa, &k.doc, try k.doc.node(k.stroke.brush.layer), true);
+            if (k.stale and k.stroke.brush.target != .selection) try style.update(s.gpa, &k.doc, try k.doc.node(k.stroke.brush.layer), true);
             k.stale = false;
             return &k.doc;
         }
