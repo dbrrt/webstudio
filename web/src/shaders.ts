@@ -106,7 +106,7 @@ export const COMBINE_FRAGMENT = `${HEAD}
 uniform sampler2D u_back, u_source, u_mask, u_lut;
 uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance
 uniform float u_opacity;
-uniform bool u_masked, u_stepped, u_clip;
+uniform bool u_masked, u_stepped, u_clip, u_through;
 uniform vec3 u_params;
 out vec4 o;
 ${BLEND}
@@ -145,7 +145,9 @@ void main() {
     o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
     return;
   }
-  vec4 s = texelFetch(u_source, at, 0) * k;
+  vec4 s = texelFetch(u_source, at, 0);
+  if (u_through) { o = mix(b, s, k); return; }
+  s *= k;
   o = u_clip ? atop(u_mode, b, s) : over(u_mode, b, s);
 }`;
 

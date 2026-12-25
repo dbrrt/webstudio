@@ -62,6 +62,7 @@ const SetLayer = struct {
     opacity: ?f32 = null,
     mode: ?Mode = null,
     clip: ?bool = null,
+    through: ?bool = null,
     mask_enabled: ?bool = null,
 };
 const MoveBy = struct { id: u32, dx: i32, dy: i32 };
@@ -380,7 +381,15 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
         if (!(v >= 0 and v <= 1)) return error.InvalidParams;
         n.opacity = v;
     }
-    if (p.mode) |v| n.mode = v;
+    if (p.mode) |v| {
+        n.mode = v;
+        n.through = false;
+    }
+    if (p.through) |v| {
+        if (n.kind != .group or (v and p.mode != null and p.mode != .normal)) return error.InvalidParams;
+        n.through = v;
+        if (v) n.mode = .normal;
+    }
     if (p.clip) |v| {
         n.clip = v;
         if (v and d.base(try d.index(p.id)) == null) return error.NothingBelow;
@@ -450,6 +459,8 @@ fn groupLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     // The group takes the layer's place among those clipped to each other.
     const n = try d.node(p.id);
     g.clip = n.clip;
+    // So grouping does not change the image.
+    g.through = true;
     n.clip = false;
     n.parent = g.id;
 }

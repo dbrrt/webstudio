@@ -56,6 +56,9 @@ pub const Node = struct {
     mode: Mode = .normal,
     /// Shows only where the layer below does; see `Document.base`.
     clip: bool = false,
+    /// For groups: what is inside works directly on what lies below the group. Where the group is clipped or
+    /// others are clipped to it, it is an image of its own regardless.
+    through: bool = false,
     x: i32 = 0,
     y: i32 = 0,
     pixels: Plane = .{ .bpp = 4 },

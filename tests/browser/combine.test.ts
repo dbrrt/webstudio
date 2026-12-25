@@ -50,6 +50,49 @@ test("GPU and engine agree for clipped groups, adjustments, masks and effects", 
   expect(await difference()).toBeLessThanOrEqual(SOFT);
 });
 
+test("GPU and engine agree for pass-through groups", async () => {
+  await scene();
+  await command("layer.set", { id: 3, mode: "multiply" });
+  await command("layer.group", { id: 3 });
+  await command("layer.activate", { id: 3 });
+  await command("layer.add_adjustment", { settings: { hue_saturation: { hue: 80, saturation: 20, lightness: 0 } } });
+  const group = (await active()).layers.find((l: any) => l.kind === "group");
+  expect(group.through).toBe(true);
+  expect(await difference()).toBeLessThanOrEqual(SOFT);
+  // Faded, masked, one inside another, and as the base of a clipped layer.
+  await command("layer.set", { id: group.id, opacity: 0.6 });
+  await command("select.ellipse", { x: 40, y: 30, width: 220, height: 230 });
+  await command("mask.add", { id: group.id });
+  await command("select.none");
+  expect(await difference()).toBeLessThanOrEqual(SOFT);
+  await command("layer.group", { id: group.id });
+  expect(await difference()).toBeLessThanOrEqual(SOFT);
+  const outer = (await active()).layer;
+  await command("layer.add");
+  const top = (await active()).layer;
+  await command("layer.arrange", { id: top, parent: 0, above: outer });
+  await stroke(top, [250, 240, 30], [[20, 150, 1], [300, 150, 1]]);
+  await command("layer.set", { id: top, clip: true });
+  expect(await difference()).toBeLessThanOrEqual(SOFT);
+});
+
+test("a group passes through or gets a blend mode in the layer panel", async () => {
+  await scene();
+  await command("layer.group", { id: 3 });
+  const choose = (v: string) => page.run((v) => {
+    const s = document.querySelector<HTMLSelectElement>('[aria-label="Blend mode"]')!;
+    const was = s.value;
+    s.value = v;
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    return was;
+  }, v);
+  const group = async () => (await active()).layers.find((l: any) => l.kind === "group");
+  expect(await choose("screen")).toBe("through");
+  expect(await group()).toMatchObject({ through: false, mode: "screen" });
+  expect(await choose("through")).toBe("screen");
+  expect(await group()).toMatchObject({ through: true, mode: "normal" });
+});
+
 test("painting on a clipped layer shows at once", async () => {
   await fresh(300, 300, [255, 255, 255]);
   await command("layer.add");

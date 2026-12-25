@@ -63,6 +63,8 @@ export interface Layer {
   mode: Mode;
   /** Shows only where the layer below does; see `baseOf`. */
   clip: boolean;
+  /** For groups: what is inside works directly on what lies below the group. */
+  through: boolean;
   x: number;
   y: number;
   mask: boolean;

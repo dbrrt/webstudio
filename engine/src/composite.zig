@@ -105,9 +105,29 @@ fn shows(n: *const Node) bool {
     return n.visible and n.opacity > 0;
 }
 
-/// `r` is at most one tile in size.
+/// Draws what is in a group as an image of its own. `r` is at most one tile in size.
 fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) error{OutOfMemory}!void {
     @memset(out, @splat(0));
+    try onto(gpa, d, parent, r, out);
+}
+
+/// Draws a pass-through group: its opacity and mask set how much of the change is kept.
+fn through(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, out: *Buf, mask: *[area]u8) error{OutOfMemory}!void {
+    const count: usize = @intCast(r.w * r.h);
+    const g = try gpa.create(Buf);
+    defer gpa.destroy(g);
+    @memcpy(g[0..count], out[0..count]);
+    try onto(gpa, d, n.id, r, g);
+    const m = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
+    if (m) |p| p.read(.{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h }, mask);
+    for (out[0..count], g[0..count], 0..) |*o, p, i| {
+        const k = n.opacity * if (m != null) unit(mask[i]) else 1;
+        if (k >= 1) o.* = p else for (o, p) |*a, b| a.* += (b - a.*) * k;
+    }
+}
+
+/// Draws what is in a group on top of what is in `out`.
+fn onto(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) error{OutOfMemory}!void {
     const count: usize = @intCast(r.w * r.h);
     const scratch = try gpa.create(Scratch);
     defer gpa.destroy(scratch);
@@ -122,7 +142,7 @@ fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) er
             if (shows(&d.nodes.items[j])) break j;
         } else null;
         if (first == null) {
-            try draw(gpa, d, n, r, .plain, out, out, scratch);
+            if (n.through) try through(gpa, d, n, r, out, &scratch.mask) else try draw(gpa, d, n, r, .plain, out, out, scratch);
             continue;
         }
         const g = joint orelse try gpa.create(Buf);

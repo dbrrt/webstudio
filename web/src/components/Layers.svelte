@@ -50,7 +50,9 @@
   {#if layer}
     <section class="properties" aria-label="Layer settings">
       <label class="row"><span>Blend</span>
-        <select aria-label="Blend mode" value={layer.mode} onchange={(e) => app.run("layer.set", { id: layer.id, mode: e.currentTarget.value as Mode })}>
+        <select aria-label="Blend mode" value={layer.through ? "through" : layer.mode}
+          onchange={(e) => app.run("layer.set", { id: layer.id, ...(e.currentTarget.value === "through" ? { through: true } : { mode: e.currentTarget.value as Mode }) })}>
+          {#if layer.kind === "group"}<option value="through">Pass through</option>{/if}
           {#each MODES as m (m)}<option value={m}>{sentence(m)}</option>{/each}
         </select>
       </label>

@@ -219,7 +219,7 @@ pub const Writer = struct {
             try w.put(u32, size);
         }
         try out.appendSlice(w.gpa, "8BIM");
-        const key: []const u8 = if (it.kind == .effects or n == null) "norm" else psd.modeKey(n.?.mode);
+        const key: []const u8 = if (it.kind == .effects or n == null) "norm" else if (n.?.through) "pass" else psd.modeKey(n.?.mode);
         try out.appendSlice(w.gpa, key);
         const opacity: u8 = if (n) |v| @intFromFloat(@round(v.opacity * 255)) else 255;
         const hidden = if (n) |v| !v.visible else false;

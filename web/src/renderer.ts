@@ -344,8 +344,9 @@ export class Renderer {
     return tex;
   }
 
-  #group(doc: Doc, parent: number, view: View, keep = true): Target {
-    let back: Target | null = null;
+  /** Draws what is in a group, on top of `start` if there is one, which must not be used afterwards. */
+  #group(doc: Doc, parent: number, view: View, keep = true, start: Target | null = null): Target {
+    let back = start;
     let key = "";
     // Layers that are clipped to each other are drawn together, so nothing can be reused in between.
     const active = parent === 0 && keep ? doc.layers.find((l) => l.id === doc.layer) : undefined;
@@ -354,7 +355,7 @@ export class Renderer {
       key = [this.engine.structure, doc.id, from, view.x, view.y, view.scale].join();
       if (this.#below?.key === key) back = this.#copy(this.#below.image);
     }
-    let skip = back !== null;
+    let skip = back !== null && !start;
     back ??= this.#take();
     const siblings = doc.layers.filter((l) => l.parent === parent);
     for (const [i, layer] of siblings.entries()) {
@@ -403,17 +404,18 @@ export class Renderer {
       if (below) this.#free.push(below);
       return back;
     }
-    const source = layer.kind === "group" ? this.#group(doc, layer.id, view) : null;
+    const through = layer.through && how === "plain";
+    const source = layer.kind === "group" ? this.#group(doc, layer.id, view, true, through ? this.#copy(back) : null) : null;
     let mask: Target | null = null;
     if (layer.mask && layer.mask_enabled) {
       mask = this.#take(layer.mask_fill / 255);
       this.#tiles(layer.id, PLANE.mask, layer.x, layer.y, view, undefined, undefined, layer.mask_fill);
     }
-    return this.#merge(back, source, mask, layer, clip);
+    return this.#merge(back, source, mask, layer, clip, through);
   }
 
   /** Puts an image onto `back` with a layer's settings or, without one, the layer's adjustment. */
-  #merge(back: Target, source: Target | null, mask: Target | null, layer: Layer, clip: boolean): Target {
+  #merge(back: Target, source: Target | null, mask: Target | null, layer: Layer, clip: boolean, through = false): Target {
     const gl = this.#gl;
     const a = layer.adjustment;
     const lut = a ? this.#lut(layer) : null;
@@ -431,6 +433,7 @@ export class Renderer {
     gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
     gl.uniform1i(p.at("u_stepped"), a && ("threshold" in a || "posterize" in a) ? 1 : 0);
     gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
+    gl.uniform1i(p.at("u_through"), through ? 1 : 0);
     gl.uniform1f(p.at("u_opacity"), layer.opacity);
     gl.uniform1i(p.at("u_masked"), mask ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

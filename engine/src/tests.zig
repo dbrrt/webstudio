@@ -478,7 +478,9 @@ test "layered PSD files open" {
     try t.expectEqual([4]u8{ 20, 4, 8, 0 }, n.pixels.rgba(2, 1));
     try t.expectEqual(0x40, n.mask.?.byte(1, 1));
     try t.expectEqual(0, n.mask.?.byte(3, 0));
-    try t.expectEqual(2, w.len);
+    // Only about the text; the group passes through.
+    try t.expectEqual(1, w.len);
+    try t.expect(g.through);
 }
 
 test "damaged PSD files are refused without crashing" {
@@ -1088,6 +1090,58 @@ test "a clipped layer shows only where the one below does" {
     try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 5, 5));
     try run(&s, "layer.set", .{ .id = 2, .visible = false });
     try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 15, 15));
+}
+
+test "a pass-through group works on what lies below it" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 3, .mode = "multiply" });
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .invert = struct {}{} } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    // Grouping changes nothing.
+    try run(&s, "layer.group", .{ .id = 4 });
+    try run(&s, "layer.arrange", .{ .id = 3, .parent = 5 });
+    try t.expect((try cur(&s).node(5)).through);
+    const grouped = try image(&s);
+    defer gpa.free(grouped);
+    try t.expectEqualSlices(u8, before, grouped);
+    // The gray below was multiplied with green and inverted: 255 - 100 * 1, and 255 elsewhere.
+    try t.expectEqual([4]u8{ 255, 155, 255, 255 }, try pixel(&s, 100, 5));
+    // The opacity of the group fades the change, not the image.
+    try run(&s, "layer.set", .{ .id = 5, .opacity = 0.5 });
+    try t.expectEqual([4]u8{ 178, 128, 178, 255 }, try pixel(&s, 100, 5));
+    // A blend mode makes it an image of its own again.
+    try run(&s, "layer.set", .{ .id = 5, .opacity = 1, .mode = "normal" });
+    try t.expect(!(try cur(&s).node(5)).through);
+    try t.expectEqual([4]u8{ 255, 0, 255, 255 }, try pixel(&s, 100, 5));
+    try t.expectError(error.InvalidParams, run(&s, "layer.set", .{ .id = 3, .through = true }));
+}
+
+test "pass-through groups are kept in files" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 3, .mode = "multiply" });
+    try run(&s, "layer.group", .{ .id = 3 });
+    try run(&s, "layer.set", .{ .id = 4, .opacity = 0.6 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    try s.addDocument(try format.load(gpa, file), "native");
+    const native = try image(&s);
+    defer gpa.free(native);
+    try t.expectEqualSlices(u8, before, native);
+    var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+    defer j.destroy();
+    const other = while (true) if (try j.step()) |f| break f;
+    defer gpa.free(other);
+    var w: psd.Warnings = .{};
+    try s.addDocument(try psd.load(gpa, other, &w), "psd");
+    try t.expectEqual(0, w.len);
+    const after = try image(&s);
+    defer gpa.free(after);
+    try expectNear(before, after);
 }
 
 test "clipping needs a layer below, and new layers join it" {

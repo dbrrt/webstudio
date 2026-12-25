@@ -40,6 +40,7 @@ const NodeInfo = struct {
     text: ?source.Text = null,
     style: ?style.Style = null,
     clip: bool = false,
+    through: bool = false,
 };
 const Manifest = struct {
     width: i32,
@@ -106,6 +107,7 @@ pub const Writer = struct {
             .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
             .style = n.style,
             .clip = n.clip,
+            .through = n.through,
         };
         const json = try std.json.Stringify.valueAlloc(arena, Manifest{
             .width = d.w,
@@ -256,6 +258,8 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         if (n.adjustment) |a| o.adjustment = commands.parseSettings(a) catch return error.BadFile;
         o.style = n.style;
         o.clip = n.clip;
+        if (n.through and n.kind != .group) return error.BadFile;
+        o.through = n.through;
         if (n.shape != null and n.text != null) return error.BadFile;
         const matrix = n.matrix orelse transform.Matrix{};
         if (n.shape) |s| o.source = .{ .matrix = matrix, .what = .{ .shape = s } };

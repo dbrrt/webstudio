@@ -73,6 +73,7 @@ const Record = struct {
     opacity: u8,
     hidden: bool,
     clip: bool,
+    through: bool,
     /// Whether this was an adjustment, which is not kept.
     adjusts: bool = false,
     name: []const u8,
@@ -83,13 +84,13 @@ const Record = struct {
 };
 
 const modes = std.StaticStringMap(Mode).initComptime(.{
-    .{ "norm", .normal },     .{ "mul ", .multiply },   .{ "scrn", .screen },      .{ "over", .overlay },
-    .{ "dark", .darken },     .{ "lite", .lighten },    .{ "div ", .color_dodge }, .{ "idiv", .color_burn },
-    .{ "hLit", .hard_light }, .{ "sLit", .soft_light }, .{ "diff", .difference },  .{ "smud", .exclusion },
-    .{ "hue ", .hue },        .{ "sat ", .saturation }, .{ "colr", .color },       .{ "lum ", .luminosity },
-    .{ "fsub", .subtract }, .{ "fdiv", .divide }, .{ "dkCl", .darker_color }, .{ "lgCl", .lighter_color },
-    .{ "vLit", .vivid_light }, .{ "lLit", .linear_light }, .{ "pLit", .pin_light }, .{ "hMix", .hard_mix },
-    .{ "lddg", .add }, .{ "lbrn", .linear_burn },
+    .{ "norm", .normal },      .{ "mul ", .multiply },     .{ "scrn", .screen },       .{ "over", .overlay },
+    .{ "dark", .darken },      .{ "lite", .lighten },      .{ "div ", .color_dodge },  .{ "idiv", .color_burn },
+    .{ "hLit", .hard_light },  .{ "sLit", .soft_light },   .{ "diff", .difference },   .{ "smud", .exclusion },
+    .{ "hue ", .hue },         .{ "sat ", .saturation },   .{ "colr", .color },        .{ "lum ", .luminosity },
+    .{ "fsub", .subtract },    .{ "fdiv", .divide },       .{ "dkCl", .darker_color }, .{ "lgCl", .lighter_color },
+    .{ "vLit", .vivid_light }, .{ "lLit", .linear_light }, .{ "pLit", .pin_light },    .{ "hMix", .hard_mix },
+    .{ "lddg", .add },         .{ "lbrn", .linear_burn },
 });
 
 pub fn modeKey(m: Mode) []const u8 {
@@ -151,11 +152,10 @@ fn record(arena: Allocator, r: *Reader, w: *Warnings) !Record {
         .opacity = (try r.take(1))[0],
         .hidden = undefined,
         .clip = undefined,
+        .through = std.mem.eql(u8, key, "pass"),
         .name = "Layer",
     };
-    if (std.mem.eql(u8, key, "pass")) {
-        w.add("Pass-through groups are blended as separate images.");
-    } else if (modes.get(key) == null) w.add("Some blend modes were replaced with Normal.");
+    if (!out.through and modes.get(key) == null) w.add("Some blend modes were replaced with Normal.");
     out.clip = (try r.take(1))[0] != 0;
     out.hidden = (try r.take(1))[0] & 2 != 0;
     _ = try r.take(1);
@@ -297,6 +297,7 @@ fn readLayers(gpa: Allocator, arena: Allocator, d: *Document, r: *Reader, w: *Wa
         n.visible = !rec.hidden;
         n.opacity = @as(f32, @floatFromInt(rec.opacity)) / 255;
         n.mode = rec.mode;
+        n.through = rec.through and n.kind == .group;
         // What was clipped to an adjustment would disappear with it.
         const base = &loose[depth];
         if (!rec.clip) base.* = rec.adjusts;
