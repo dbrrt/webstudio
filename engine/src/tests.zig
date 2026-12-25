@@ -1412,6 +1412,192 @@ test "painting on the selection is the selection" {
     try t.expectError(error.InvalidParams, run(&s, "filter.box_blur", .{ .layer = 1, .target = "selection" }));
 }
 
+/// Three boxes on layers 2 to 4, at (10, 10), (50, 30) and (120, 71), with sides 20, 30 and 11.
+fn boxes() !Session {
+    var s = try new(200, 100, .{ 255, 255, 255 });
+    errdefer s.deinit();
+    for ([_][3]i32{ .{ 10, 10, 20 }, .{ 50, 30, 30 }, .{ 120, 71, 11 } }, 2..) |b, id| {
+        try run(&s, "layer.add", .{});
+        try run(&s, "select.rectangle", .{ .x = b[0], .y = b[1], .width = b[2], .height = b[2] });
+        try run(&s, "paint.fill", .{ .layer = id, .color = .{ 200, 20, 20 } });
+        try run(&s, "select.none", .{});
+    }
+    return s;
+}
+
+fn placed(s: *Session, id: u32) tile.Rect {
+    return transform.extent(cur(s), id).?;
+}
+
+test "several layers move, change and go together, in one step" {
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "layer.group", .{ .id = 4 });
+    // The group and the layer inside it move once.
+    try run(&s, "layer.move", .{ .id = 5, .dx = 5, .dy = 7, .also = .{ 4, 2 } });
+    try t.expectEqual(tile.Rect{ .x = 125, .y = 78, .w = 11, .h = 11 }, placed(&s, 4));
+    try t.expectEqual(tile.Rect{ .x = 15, .y = 17, .w = 20, .h = 20 }, placed(&s, 2));
+    try t.expectEqual(50, placed(&s, 3).x);
+    const o = try s.open();
+    const pos = o.pos;
+    try run(&s, "batch", .{ .steps = .{ .{ .name = "layer.set", .params = .{ .id = 2, .opacity = 0.5 } }, .{ .name = "layer.delete", .params = .{ .id = 3 } }, .{ .name = "layer.delete", .params = .{ .id = 5 } } } });
+    try t.expectEqual(pos + 1, o.pos);
+    try t.expectEqual(2, cur(&s).nodes.items.len);
+    try s.undo();
+    try t.expectEqual(5, cur(&s).nodes.items.len);
+    // One step that fails leaves everything as it was.
+    try t.expectError(error.NoSuchLayer, run(&s, "batch", .{ .steps = .{ .{ .name = "layer.delete", .params = .{ .id = 3 } }, .{ .name = "layer.delete", .params = .{ .id = 99 } } } }));
+    try t.expectEqual(5, cur(&s).nodes.items.len);
+    for ([_][]const u8{ "history.undo", "paint.fill", "batch" }) |name| try t.expectError(error.InvalidParams, run(&s, "batch", .{ .steps = .{.{ .name = name, .params = .{ .layer = 1, .steps = .{} } }} }));
+    // Grouping keeps the order.
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "layer.group", .{ .id = 5, .also = .{2} });
+    const g = cur(&s).active;
+    try t.expectEqual(g, (try cur(&s).node(2)).parent);
+    try t.expectEqual(g, (try cur(&s).node(5)).parent);
+    try t.expect(try cur(&s).index(2) < try cur(&s).index(5));
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+}
+
+test "aligning and distributing is exact" {
+    var s = try boxes();
+    defer s.deinit();
+    const all = .{ 2, 3, 4 };
+    const at = struct {
+        fn f(q: *Session, x: bool) [3]i32 {
+            var out: [3]i32 = undefined;
+            for (&out, 2..) |*o, id| o.* = if (x) placed(q, @intCast(id)).x else placed(q, @intCast(id)).y;
+            return out;
+        }
+    }.f;
+    for ([_]struct { []const u8, []const u8, bool, [3]i32 }{
+        .{ "left", "layers", true, .{ 10, 10, 10 } }, .{ "right", "layers", true, .{ 111, 101, 120 } }, .{ "center", "layers", true, .{ 60, 55, 65 } },
+        .{ "left", "canvas", true, .{ 0, 0, 0 } },    .{ "right", "canvas", true, .{ 180, 170, 189 } }, .{ "center", "canvas", true, .{ 90, 85, 94 } },
+        .{ "top", "layers", false, .{ 10, 10, 10 } }, .{ "bottom", "layers", false, .{ 62, 52, 71 } },  .{ "middle", "canvas", false, .{ 40, 35, 44 } },
+    }) |c| {
+        try run(&s, "layer.align", .{ .ids = all, .edge = c[0], .to = c[1] });
+        try t.expectEqual(c[3], at(&s, c[2]));
+        try s.undo();
+    }
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 0, .width = 100, .height = 50 });
+    try run(&s, "layer.align", .{ .ids = .{2}, .edge = "right", .to = "selection" });
+    try t.expectEqual(110, placed(&s, 2).x);
+    try s.undo();
+    // The gaps become equal, and the outer layers stay.
+    try run(&s, "layer.distribute", .{ .ids = all, .axis = "horizontal" });
+    try t.expectEqual([3]i32{ 10, 60, 120 }, at(&s, true));
+    try run(&s, "layer.distribute", .{ .ids = all, .axis = "vertical" });
+    try t.expectEqual([3]i32{ 10, 35, 71 }, at(&s, false));
+    try t.expectError(error.InvalidParams, run(&s, "layer.distribute", .{ .ids = .{ 2, 3 }, .axis = "vertical" }));
+}
+
+test "linked layers move together" {
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "layer.link", .{ .ids = .{ 2, 4 } });
+    try run(&s, "layer.move", .{ .id = 2, .dx = 3, .dy = 0, .also = .{4} });
+    try t.expectEqual(13, placed(&s, 2).x);
+    try t.expectEqual(123, placed(&s, 4).x);
+    try t.expectEqual(50, placed(&s, 3).x);
+    try run(&s, "layer.transform", .{ .id = 4, .scale_x = 1, .scale_y = 1, .rotate = 180 });
+    // Both turn around the middle of both.
+    try t.expectEqual(tile.Rect{ .x = 114, .y = 62, .w = 20, .h = 20 }, placed(&s, 2));
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expect((try d.node(2)).link != 0 and (try d.node(2)).link == (try d.node(4)).link);
+    try run(&s, "layer.unlink", .{ .ids = .{2} });
+    try run(&s, "layer.move", .{ .id = 2, .dx = 1, .dy = 0 });
+    try t.expectEqual(13, placed(&s, 4).x);
+    try t.expectError(error.InvalidParams, run(&s, "layer.link", .{ .ids = .{2} }));
+}
+
+test "each lock refuses only its own" {
+    var s = try boxes();
+    defer s.deinit();
+    const brush = .{ .layer = 2, .color = .{ 0, 200, 0 }, .size = 30, .hardness = 1 };
+    const points = .{.{ 25, 25, 1 }};
+    const move = .{ .id = 2, .dx = 1, .dy = 0 };
+    try run(&s, "layer.set", .{ .id = 2, .lock_pixels = true });
+    try t.expectError(error.PixelsLocked, run(&s, "paint.stroke", .{ .brush = brush, .points = points }));
+    try t.expectError(error.PixelsLocked, run(&s, "filter.box_blur", .{ .layer = 2 }));
+    try run(&s, "layer.move", move);
+    try run(&s, "layer.set", .{ .id = 2, .lock_pixels = false, .lock_position = true });
+    try t.expectError(error.PositionLocked, run(&s, "layer.move", move));
+    try t.expectError(error.PositionLocked, run(&s, "layer.move", .{ .id = 3, .dx = 1, .dy = 0, .also = .{2} }));
+    try t.expectError(error.PositionLocked, run(&s, "layer.transform", .{ .id = 2, .rotate = 90 }));
+    try t.expectError(error.PositionLocked, run(&s, "layer.align", .{ .ids = .{2}, .edge = "left", .to = "canvas" }));
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = points });
+    try s.undo();
+    try run(&s, "layer.set", .{ .id = 2, .lock_position = false, .lock_alpha = true });
+    try run(&s, "layer.move", move);
+    const n = try cur(&s).node(2);
+    const old = try n.pixels.clone(gpa);
+    var before = old;
+    defer before.deinit(gpa);
+    const same = struct {
+        fn f(q: *Session, a: *const tile.Plane) !void {
+            const b = &(try cur(q).node(2)).pixels;
+            for (0..60) |y| for (0..80) |x| try t.expectEqual(a.rgba(@intCast(x), @intCast(y))[3], b.rgba(@intCast(x), @intCast(y))[3]);
+        }
+    }.f;
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = points });
+    try t.expectEqual([4]u8{ 0, 200, 0, 255 }, try pixel(&s, 25, 25));
+    try same(&s, &before);
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 1, 2, 3 } });
+    try t.expectEqual([4]u8{ 1, 2, 3, 255 }, try pixel(&s, 25, 25));
+    try same(&s, &before);
+    try run(&s, "filter.gaussian_blur", .{ .layer = 2, .settings = .{ .radius = 6 } });
+    try same(&s, &before);
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 2, .effect = "smudge", .size = 20 }, .points = .{ .{ 20, 20, 1 }, .{ 60, 20, 1 } } });
+    try same(&s, &before);
+    try t.expectError(error.AlphaLocked, run(&s, "paint.stroke", .{ .brush = .{ .layer = 2, .erase = true }, .points = points }));
+    try t.expectError(error.AlphaLocked, run(&s, "layer.clear", .{ .id = 2 }));
+}
+
+test "labels and versions are kept in files" {
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 2, .label = "red" });
+    const first = try image(&s);
+    defer gpa.free(first);
+    try run(&s, "version.save", .{ .name = "A" });
+    try run(&s, "layer.set", .{ .id = 2, .visible = false });
+    try run(&s, "layer.set", .{ .id = 3, .opacity = 0.4, .mode = "multiply" });
+    try run(&s, "layer.move", .{ .id = 4, .dx = -30, .dy = 5 });
+    try run(&s, "layer.set_style", .{ .id = 4, .style = .{ .overlay = .{ .color = .{ 0, 0, 250 }, .opacity = 1 } } });
+    const second = try image(&s);
+    defer gpa.free(second);
+    try run(&s, "version.save", .{ .name = "B" });
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    const loaded = try format.load(gpa, bytes);
+    try s.addDocument(loaded, "Copy");
+    try t.expectEqual(.red, (try cur(&s).node(2)).label);
+    for ([_][]const u8{ "A", "B", "A" }) |name| {
+        try run(&s, "version.apply", .{ .name = name });
+        const got = try image(&s);
+        defer gpa.free(got);
+        try t.expectEqualSlices(u8, if (name[0] == 'A') first else second, got);
+    }
+    // Versions follow the canvas, and skip layers that are gone.
+    try run(&s, "document.crop", .{ .x = 5, .y = 5, .width = 150, .height = 90 });
+    try run(&s, "layer.delete", .{ .id = 3 });
+    try run(&s, "version.apply", .{ .name = "B" });
+    try t.expectEqual(120 - 30 - 5, placed(&s, 4).x);
+    // Turned pixels have no earlier position to go back to.
+    try run(&s, "layer.transform", .{ .id = 4, .rotate = 90 });
+    const at = placed(&s, 4);
+    try run(&s, "version.apply", .{ .name = "A" });
+    try t.expectEqual(at, placed(&s, 4));
+    try run(&s, "version.delete", .{ .name = "A" });
+    try t.expectError(error.NoSuchVersion, run(&s, "version.apply", .{ .name = "A" }));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

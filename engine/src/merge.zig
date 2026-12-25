@@ -67,6 +67,7 @@ pub const Merge = struct {
         for (ids) |id| {
             if (!(try d.node(id)).visible) return error.LayerHidden;
             for (d.nodes.items) |*n| if (n.locked and d.inside(n.id, id)) return error.LayerLocked;
+            if ((try d.node(id)).lock_pixels) return error.PixelsLocked;
         }
     }
 

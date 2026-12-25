@@ -4,7 +4,7 @@ import { START } from "./brushes.svelte.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
-import { baseOf, EngineError, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
+import { LABELS, baseOf, EngineError, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
 
 export interface Action {
   id: string;
@@ -451,6 +451,17 @@ async function manageBrushes(app: App): Promise<void> {
   else download(new Blob([app.brushes.file(chosen)], { type: "application/json" }), `${v.name || "Brushes"}.json`);
 }
 
+/** The chosen layers, without those inside a chosen group. */
+export function roots(app: App): Layer[] {
+  const { chosen, doc } = app;
+  const ids = new Set(chosen.map((l) => l.id));
+  const parent = (l: Layer) => doc!.layers.find((x) => x.id === l.parent);
+  return chosen.filter((l) => {
+    for (let p = parent(l); p; p = parent(p)) if (ids.has(p.id)) return false;
+    return true;
+  });
+}
+
 export async function closeDocument(app: App, id: number): Promise<void> {
   if (app.unsaved(id)) {
     const title = app.state.documents.find((d) => d.id === id)!.name;
@@ -537,15 +548,20 @@ export function actions(app: App): Action[] {
     ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
       id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "pixels", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
     })),
-    { id: "layer-duplicate", title: "Duplicate layer", keys: "Mod+J", needs: "layer", run: run("layer.duplicate", () => ({ id: id() })) },
-    { id: "layer-group", title: "Group layer", keys: "Mod+G", needs: "layer", run: run("layer.group", () => ({ id: id() })) },
+    { id: "layer-duplicate", title: "Duplicate layer", keys: "Mod+J", needs: "layer", run: () => void app.each("layer.duplicate", (l) => ({ id: l.id }), "", roots(app)) },
+    { id: "layer-group", title: "Group layers", keys: "Mod+G", needs: "layer", run: () => {
+      // The group takes the place of the topmost one.
+      const top = roots(app).at(-1)!;
+      const also = roots(app).slice(0, -1).map((l) => l.id);
+      app.run("layer.group", { id: top.id, ...(also.length ? { also } : {}) });
+    } },
     { id: "layer-clip", title: "Clip to layer below", keys: "Mod+Shift+G", needs: "below", on: () => !!app.layer?.clip, run: run("layer.set", () => ({ id: id(), clip: !app.layer!.clip })) },
     { id: "merge-down", title: "Merge with layer below", keys: "Mod+Shift+E", needs: "below", run: () => merge(app, "layer.merge_down", { id: id() }, mergedDown(app)) },
     { id: "merge-group", title: "Merge group, mask and effects", needs: "group", run: () => merge(app, "layer.merge", { id: id() }, [app.layer!]) },
     { id: "merge-copy", title: "Add merged copy of everything", needs: "layer", run: change("layer.add_merged", () => ({})) },
     { id: "selection-copy", title: "Copy selection to new layer", needs: "selection", run: run("layer.copy_selection", () => ({ id: app.layer?.id ?? 0 })) },
     { id: "selection-cut", title: "Cut selection to new layer", needs: "selection", run: run("layer.copy_selection", () => ({ id: app.layer?.id ?? 0, cut: true })) },
-    { id: "layer-delete", title: "Delete layer", keys: "Shift+Delete", needs: "layer", run: run("layer.delete", () => ({ id: id() })) },
+    { id: "layer-delete", title: "Delete layer", keys: "Shift+Delete", needs: "layer", run: () => void app.each("layer.delete", (l) => ({ id: l.id }), "", roots(app)) },
     { id: "layer-up", title: "Move layer up", keys: "Shift+ArrowUp", needs: "layer", run: () => step(app, 1) },
     { id: "layer-down", title: "Move layer down", keys: "Shift+ArrowDown", needs: "layer", run: () => step(app, -1) },
     { id: "layer-out", title: "Move layer out of its group", needs: "layer", run: () => {
@@ -558,15 +574,50 @@ export function actions(app: App): Action[] {
       const v = await app.ask({ title: "Rename layer", submit: "Rename", fields: [{ key: "name", label: "Name", value: app.layer!.name }] });
       if (v) app.run("layer.set", { id: target, name: v.name });
     } },
-    { id: "toggle-visible", title: "Show or hide layer", needs: "layer", run: run("layer.set", () => ({ id: id(), visible: !app.layer!.visible })) },
-    { id: "toggle-lock", title: "Lock or unlock layer", needs: "layer", run: run("layer.set", () => ({ id: id(), locked: !app.layer!.locked })) },
+    { id: "toggle-visible", title: "Show or hide layer", needs: "layer", run: () => void app.setLayers({ visible: !app.layer!.visible }) },
+    { id: "toggle-lock", title: "Lock or unlock layer", needs: "layer", run: () => void app.setLayers({ locked: !app.layer!.locked }) },
+    ...([["alpha", "transparency"], ["pixels", "pixels"], ["position", "position"]] as const).map(([k, what]): Action => ({
+      id: `lock-${k}`, title: `Lock ${what} of layer`, needs: "layer", on: () => !!app.layer?.[`lock_${k}`], run: () => void app.setLayers({ [`lock_${k}`]: !app.layer![`lock_${k}`] }),
+    })),
+    { id: "choose-all", title: "Choose all layers", needs: "layer", run: () => (app.also = app.doc!.layers.map((l) => l.id).filter((x) => x !== id())) },
+    { id: "choose-one", title: "Choose only the current layer", needs: "layer", run: () => (app.also = []) },
+    ...(["left", "center", "right", "top", "middle", "bottom"] as const).map((edge): Action => ({
+      id: `align-${edge}`, title: `Align ${{ left: "left edges", center: "centers across", right: "right edges", top: "top edges", middle: "centers down", bottom: "bottom edges" }[edge]}`, needs: "layer",
+      // One layer has nothing to be aligned with but the selection or the canvas.
+      run: () => void app.run("layer.align", { ids: roots(app).map((l) => l.id), edge, to: app.doc!.selection ? "selection" : app.also.length ? "layers" : "canvas" }),
+    })),
+    ...(["horizontal", "vertical"] as const).map((axis): Action => ({
+      id: `distribute-${axis}`, title: `Even gaps ${axis === "horizontal" ? "across" : "down"}`, needs: "layer",
+      run: () => roots(app).length < 3 ? app.notice("Choose at least three layers first, with Ctrl and a click in the Layers panel.") : void app.run("layer.distribute", { ids: roots(app).map((l) => l.id), axis }),
+    })),
+    { id: "layer-link", title: "Link layers, so that they move together", needs: "layer", run: () =>
+      app.also.length ? void app.run("layer.link", { ids: app.chosen.map((l) => l.id) }) : app.notice("Choose at least two layers first, with Ctrl and a click in the Layers panel.") },
+    { id: "layer-unlink", title: "Unlink layers", needs: "layer", run: () => void app.run("layer.unlink", { ids: app.chosen.map((l) => l.id) }) },
+    { id: "layer-label", title: "Color label of layer", asks: true, needs: "layer", run: async () => {
+      const v = await app.ask({ title: "Color label", submit: "Set", fields: [{ key: "label", label: "Label", value: app.layer!.label, options: LABELS.map((l): [string, string] => [l, l[0]!.toUpperCase() + l.slice(1)]) }] });
+      if (v) app.setLayers(v);
+    } },
+    { id: "version-save", title: "Save version of the layers", asks: true, needs: "layer", run: async () => {
+      let n = 1;
+      while (app.doc!.versions.includes(`Version ${n}`)) n++;
+      const v = await app.ask({ title: "Save version", submit: "Save", note: "Keeps which layers show, where they are, and how they are blended and styled. The same name replaces an earlier version.", fields: [{ key: "name", label: "Name", value: `Version ${n}` }] });
+      if (v) app.run("version.save", v);
+    } },
+    { id: "version-switch", title: "Switch to or delete a version", asks: true, needs: "layer", run: async () => {
+      const { versions } = app.doc!;
+      if (!versions.length) return app.notice("This document has no versions. Choose “Save version of the layers” in the Layer menu.");
+      const v = await app.ask({ title: "Versions", submit: "Continue", fields: [
+        { key: "name", label: "Version", value: versions[0]!, options: versions.map((s): [string, string] => [s, s]) },
+        { key: "what", label: "What to do", value: "apply", options: [["apply", "Switch to it"], ["delete", "Delete it"]] }] });
+      if (v) app.run(`version.${v.what}`, { name: v.name });
+    } },
     { id: "transform", title: "Scale and rotate layer", asks: true, keys: "Mod+T", needs: "layer", run: () => transform(app) },
-    { id: "flip-h", title: "Flip layer left to right", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_x: -1 })) },
-    { id: "flip-v", title: "Flip layer top to bottom", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_y: -1 })) },
+    { id: "flip-h", title: "Flip layer left to right", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_x: -1, ...(app.also.length ? { also: app.also } : {}) })) },
+    { id: "flip-v", title: "Flip layer top to bottom", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_y: -1, ...(app.also.length ? { also: app.also } : {}) })) },
     { id: "nudge", title: "Move layer by an exact distance", asks: true, needs: "layer", run: async () => {
       const target = id();
       const v = await app.ask({ title: "Move layer", submit: "Move", fields: [{ key: "dx", label: "Right (px)", value: 0 }, { key: "dy", label: "Down (px)", value: 0 }] });
-      if (v) app.run("layer.move", { id: target, dx: v.dx, dy: v.dy });
+      if (v) app.run("layer.move", { id: target, dx: v.dx, dy: v.dy, ...(app.also.length ? { also: app.also } : {}) });
     } },
     { id: "fill", title: "Fill with the current color", keys: "Shift+F", needs: "layer", run: change("paint.fill", () => brush(app.options.color)) },
     { id: "fill-back", title: "Fill with the second color", needs: "layer", run: change("paint.fill", () => brush(app.options.back)) },

@@ -67,7 +67,7 @@
       e.preventDefault();
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
       if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
-      else if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy }, `nudge-${app.layer.id}`);
+      else if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
       else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
       return;
     }

@@ -105,7 +105,41 @@ pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
     if (which == .filter_mask) return if (n.filter_mask) |*m| m else error.NoMask;
     if (n.kind != .pixel) return error.NotPaintable;
     if (n.source != null) return error.Generated;
+    if (n.lock_pixels) return error.PixelsLocked;
     return &n.pixels;
+}
+
+/// Whether an edit has to leave transparency alone. Fails when that is all it would change.
+fn solid(d: *const Document, b: Brush) doc.Error!bool {
+    if (b.target != .pixels or !(try d.node(b.layer)).lock_alpha) return false;
+    if (b.erase or b.effect == .remove) return error.AlphaLocked;
+    return true;
+}
+
+/// Puts the transparency of `old` back, in the area `r` of the layer.
+pub fn keepAlpha(gpa: Allocator, p: *Plane, old: *const Plane, r: Rect) !void {
+    var a: [tile.size * 4]u8 = undefined;
+    var b: [tile.size * 4]u8 = undefined;
+    var y = r.y;
+    while (y < r.y + r.h) : (y += 1) {
+        var x = r.x;
+        while (x < r.x + r.w) {
+            const w = @min(r.x + r.w - x, tile.size);
+            const line: Rect = .{ .x = x, .y = y, .w = w, .h = 1 };
+            x += w;
+            const n: usize = @intCast(w * 4);
+            p.read(line, b[0..n]);
+            old.read(line, a[0..n]);
+            var any = false;
+            for (std.mem.bytesAsSlice([4]u8, a[0..n]), std.mem.bytesAsSlice([4]u8, b[0..n])) |was, *q| {
+                if (was[3] == q[3]) continue;
+                any = true;
+                // What was removed has no color any more.
+                if (q[3] == 0 or was[3] == 0) q.* = was else q[3] = was[3];
+            }
+            if (any) try p.write(gpa, line, b[0..n]);
+        }
+    }
 }
 
 /// Where the plane that an edit applies to starts in the document.
@@ -174,6 +208,7 @@ pub const Stroke = struct {
     pub fn begin(gpa: Allocator, d: *Document, brush: Brush, past: ?*Document) !Stroke {
         if (!brush.valid()) return error.InvalidParams;
         const p = try target(d, brush.layer, brush.target);
+        _ = try solid(d, brush);
         var s: Stroke = .{ .brush = brush, .base = try p.clone(gpa) };
         errdefer s.deinit(gpa);
         if (brush.effect == .history) {
@@ -426,7 +461,9 @@ pub const Stroke = struct {
                 };
                 q[3] = @intFromFloat(@round(std.math.clamp(o[3], 0, 255)));
             }
-            if (any) try p.write(gpa, local, px);
+            if (!any) continue;
+            try p.write(gpa, local, px);
+            if (n.lock_alpha) try keepAlpha(gpa, p, &s.base, local);
         }
         // The next mark starts from nothing.
         const none = buf[0..@intCast(r.w)];
@@ -457,6 +494,7 @@ pub const Stroke = struct {
                 if (!s.coverage.tiles.contains(.{ .x = tx, .y = ty })) continue;
                 const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
                 try cover(gpa, d, p, &s.base, at, c, &s.coverage, s.brush, null, if (s.past) |*v| v else null);
+                if (try solid(d, s.brush)) try keepAlpha(gpa, p, &s.base, .{ .x = c.x - at[0], .y = c.y - at[1], .w = c.w, .h = c.h });
             }
         }
     }
@@ -559,6 +597,7 @@ pub const Fill = struct {
         if (!b.valid() or b.effect == .smudge or b.effect == .history) return error.InvalidParams;
         if (shade) |*g| if (!g.valid()) return error.InvalidParams;
         const p = try target(d, b.layer, b.target);
+        _ = try solid(d, b);
         const at = try origin(d, b);
         var f: Fill = .{ .brush = b, .shade = shade, .base = try p.clone(gpa), .x = -at[0], .y = -at[1] };
         errdefer f.deinit(gpa);
@@ -591,6 +630,7 @@ pub const Fill = struct {
             const on: Rect = .{ .x = r.x + at[0], .y = r.y + at[1], .w = r.w, .h = r.h };
             try cover(gpa, d, p, &f.base, at, on, if (f.shape) |*s| s else null, b, if (f.shade) |*g| g else null, null);
         }
+        if (try solid(d, b)) try keepAlpha(gpa, p, &f.base, r);
         f.x = r.x + r.w;
         if (f.x < canvas.x + canvas.w) return false;
         f.x = canvas.x;

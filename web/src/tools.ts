@@ -377,7 +377,7 @@ export class Tools {
     let ok = true;
     const to = (x: number, y: number) => {
       if (!ok || (x === dx && y === dy)) return;
-      ok = app.run("layer.move", { id, dx: x - dx, dy: y - dy }, key);
+      ok = app.run("layer.move", { id, dx: x - dx, dy: y - dy, ...(app.also.length ? { also: app.also } : {}) }, key);
       [dx, dy] = [x, y];
     };
     return {

@@ -5,6 +5,7 @@ import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
+import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
 
@@ -135,6 +136,9 @@ export class App {
 
   readonly recorder: Recorder;
   readonly brushes: Brushes;
+  readonly thumbs = new Thumbs(this);
+  /** Layers chosen together with the active one. */
+  also: number[] = $state.raw([]);
   /** Goes up whenever the person cancels a change. */
   stops = 0;
   /** What each engine command is called. */
@@ -162,6 +166,38 @@ export class App {
   get dpr(): number {
     return globalThis.devicePixelRatio || 1;
   }
+  /** The active layer and those chosen with it, lowest first. */
+  get chosen(): Layer[] {
+    const active = this.doc?.layer;
+    return this.doc?.layers.filter((l) => l.id === active || this.also.includes(l.id)) ?? [];
+  }
+
+  /** Makes a layer the active one. With `keep`, it joins or leaves those chosen. */
+  choose(id: number, keep = false): void {
+    const { doc } = this;
+    if (!doc) return;
+    if (!keep) {
+      this.also = [];
+      if (id !== doc.layer) this.run("layer.activate", { id });
+    } else if (id !== doc.layer) this.also = this.also.includes(id) ? this.also.filter((x) => x !== id) : [...this.also, id];
+    else if (this.also.length) {
+      const [next, ...rest] = this.also;
+      this.also = rest;
+      this.run("layer.activate", { id: next });
+    }
+  }
+
+  /** Changes a setting of every chosen layer. */
+  setLayers(values: object, coalesce = ""): boolean {
+    return this.each("layer.set", (l) => ({ id: l.id, ...values }), coalesce);
+  }
+
+  /** Runs a command for every chosen layer, in one step. */
+  each(name: string, params: (l: Layer) => object, coalesce = "", layers = this.chosen): boolean {
+    if (layers.length === 1) return this.run(name, params(layers[0]!), coalesce);
+    return this.run("batch", { steps: layers.map((l) => ({ name, params: params(l) })) }, coalesce && `${coalesce}-all`);
+  }
+
   get target(): Target {
     if (this.editSelection && this.doc?.selection) return "selection";
     if (this.editFilterMask && this.layer?.filter_mask) return "filter_mask";
@@ -209,6 +245,7 @@ export class App {
     this.state = this.engine.state();
     if (!this.#fonts && this.doc?.layers.some((l) => l.text)) void this.loadFonts();
     if (!this.doc?.selection) this.editSelection = false;
+    if (this.also.length) this.also = this.also.filter((id) => id !== this.doc?.layer && this.doc?.layers.some((l) => l.id === id));
     if (!this.layer?.mask) this.editMask = false;
     if (!this.layer?.filter_mask) this.editFilterMask = false;
     if (this.doc && !this.views.has(this.doc.id)) {

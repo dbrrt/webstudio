@@ -1,15 +1,23 @@
 <script lang="ts">
   import { available, NEW_ADJUSTMENTS, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { baseOf, MODES, type Doc, type Layer, type Mode } from "../engine.ts";
+  import { baseOf, LABELS, MODES, type Doc, type Layer, type Mode } from "../engine.ts";
   import type { Icon } from "../icons.ts";
   import IconButton from "./IconButton.svelte";
   import Panel from "./Panel.svelte";
   import Slider from "./Slider.svelte";
+  import Thumb from "./Thumb.svelte";
   let { app, doc, action }: { app: App; doc: Doc; action: (id: string) => Action } = $props();
 
   let dragged = $state(0);
   let over = $state(0);
+  let words = $state("");
+  let kind = $state("");
+  const KINDS: [string, string, (l: Layer) => boolean][] = [
+    ["pixel", "Pixels", (l) => l.kind === "pixel" && !l.text && !l.shape], ["text", "Text", (l) => !!l.text], ["shape", "Shapes", (l) => !!l.shape],
+    ["group", "Groups", (l) => l.kind === "group"], ["adjustment", "Adjustments", (l) => l.kind === "adjustment"],
+    ...LABELS.slice(1).map((c): [string, string, (l: Layer) => boolean] => [c, `${c[0]!.toUpperCase()}${c.slice(1)} label`, (l) => l.label === c]),
+  ];
   const layer = $derived(app.layer);
   const sentence = (s: string) => (s[0]!.toUpperCase() + s.slice(1)).replaceAll("_", " ");
   const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -24,12 +32,15 @@
       }
     };
     walk(0, 0);
-    return out;
+    const find = words.trim().toLowerCase();
+    if (!find && !kind) return out;
+    const fits = KINDS.find(([k]) => k === kind)?.[2] ?? (() => true);
+    return out.filter(({ layer: l }) => l.name.toLowerCase().includes(find) && fits(l)).map(({ layer: l }) => ({ layer: l, depth: 0 }));
   });
 
   const about = (l: Layer) =>
     [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : "") : sentence(l.kind), l.style ? "Styled" : "", l.filters.length ? "Filtered" : "", baseOf(doc, l) ? "Clipped" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
-      l.mask ? (l.mask_enabled ? "Masked" : "Mask off") : ""].filter(Boolean).join(", ");
+      l.link ? "Linked" : "", locks(l) ? "Partly locked" : "", l.mask ? (l.mask_enabled ? "Masked" : "Mask off") : ""].filter(Boolean).join(", ");
 
   function drop(e: DragEvent, on: Layer) {
     if (!dragged) return;
@@ -43,6 +54,21 @@
     } else app.run("layer.arrange", { id, parent: on.parent, above: on.id });
   }
 
+  /** Ctrl adds or takes away one layer, and Shift adds all up to it. */
+  function choose(e: MouseEvent, l: Layer) {
+    if (!e.shiftKey) return app.choose(l.id, e.ctrlKey || e.metaKey);
+    const ids = rows.map((r) => r.layer.id);
+    const [a, b] = [ids.indexOf(doc.layer), ids.indexOf(l.id)].sort((x, y) => x - y) as [number, number];
+    app.also = ids.slice(Math.max(0, a), b + 1).filter((id) => id !== doc.layer);
+  }
+
+  /** The canvas in small, at most 28 pixels each way. */
+  const small = $derived.by(() => {
+    const k = 28 / Math.max(doc.width, doc.height);
+    return { width: Math.max(1, Math.round(doc.width * k)), height: Math.max(1, Math.round(doc.height * k)) };
+  });
+  const locks = (l: Layer) => l.lock_alpha || l.lock_pixels || l.lock_position;
+
   const BUTTONS: [string, Icon][] = [["layer-add", "plus"], ["layer-group", "group"], ["layer-duplicate", "copy"], ["mask-add", "mask"], ["layer-up", "up"], ["layer-down", "down"], ["layer-delete", "trash"]];
 </script>
 
@@ -51,13 +77,13 @@
     <section class="properties" aria-label="Layer settings">
       <label class="row"><span>Blend</span>
         <select aria-label="Blend mode" value={layer.through ? "through" : layer.mode}
-          onchange={(e) => app.run("layer.set", { id: layer.id, ...(e.currentTarget.value === "through" ? { through: true } : { mode: e.currentTarget.value as Mode }) })}>
+          onchange={(e) => e.currentTarget.value === "through" ? app.run("layer.set", { id: layer.id, through: true }) : app.setLayers({ mode: e.currentTarget.value as Mode })}>
           {#if layer.kind === "group"}<option value="through">Pass through</option>{/if}
           {#each MODES as m (m)}<option value={m}>{sentence(m)}</option>{/each}
         </select>
       </label>
       {#key layer.id}
-        <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.run("layer.set", { id: layer.id, opacity }, key)} />
+        <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.setLayers({ opacity }, key)} />
         {#if layer.kind === "pixel" && (layer.style || layer.fill < 1)}
           <Slider label="Opacity without effects" value={layer.fill} min={0} max={1} step={0.01} show={percent} set={(fill, key) => app.run("layer.set", { id: layer.id, fill }, key)} />
         {/if}
@@ -70,18 +96,25 @@
         }} />Clip to layer below</label>
     </section>
   {/if}
+  <div class="find">
+    <input type="search" aria-label="Find layers" placeholder="Find" bind:value={words} />
+    <select aria-label="Show kind of layer" bind:value={kind}><option value="">All</option>{#each KINDS as [k, text] (k)}<option value={k}>{text}</option>{/each}</select>
+  </div>
   <ul class="stack" aria-label="Layers, top first">
     {#each rows as { layer: l, depth } (l.id)}
-      <li class={["layer", { active: l.id === doc.layer, over: over === l.id && dragged !== l.id }]} style:padding-inline-start={`${(depth + (baseOf(doc, l) ? 1 : 0)) * 16}px`} draggable="true"
+      <li class={["layer", l.label !== "none" && `label-${l.label}`, { active: l.id === doc.layer, also: app.also.includes(l.id), over: over === l.id && dragged !== l.id }]} style:padding-inline-start={`${(depth + (baseOf(doc, l) ? 1 : 0)) * 16}px`} draggable="true"
         ondragstart={() => (dragged = l.id)} ondragend={() => (dragged = over = 0)}
         ondragover={(e) => dragged && (e.preventDefault(), (over = l.id))} ondragleave={() => (over = 0)} ondrop={(e) => drop(e, l)}>
         <IconButton name={l.visible ? "eye" : "hidden"} label={`${l.visible ? "Hide" : "Show"} ${l.name}`} onclick={() => app.run("layer.set", { id: l.id, visible: !l.visible })} />
-        <button type="button" class="name" aria-label={`Layer ${l.name}`} aria-current={l.id === doc.layer ? "true" : undefined}
-          onclick={() => l.id !== doc.layer && app.run("layer.activate", { id: l.id })} ondblclick={() => action("rename").run()}>
+        {#if l.kind === "pixel"}<Thumb {app} id={l.id} {...small} />{/if}
+        <button type="button" class="name" aria-label={`Layer ${l.name}`} aria-current={l.id === doc.layer ? "true" : undefined} aria-pressed={app.also.length ? l.id === doc.layer || app.also.includes(l.id) : undefined}
+          onclick={(e) => choose(e, l)} ondblclick={() => action("rename").run()}>
           <span>{l.name}</span>{#if about(l)}<small>{about(l)}</small>{/if}
         </button>
         <IconButton name={l.locked ? "lock" : "unlock"} label={`${l.locked ? "Unlock" : "Lock"} ${l.name}`} onclick={() => app.run("layer.set", { id: l.id, locked: !l.locked })} />
       </li>
+    {:else}
+      <li class="note">No layer fits.</li>
     {/each}
   </ul>
   <footer>

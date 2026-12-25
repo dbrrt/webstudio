@@ -434,6 +434,8 @@ pub const Run = struct {
     y: i32,
     blur: ?Blur = null,
     taps: std.ArrayList(Tap) = .empty,
+    /// The layer before, when its transparency has to stay.
+    before: ?Plane = null,
 
     /// Returns null when there is nothing to change.
     pub fn init(gpa: Allocator, d: *Document, id: u32, which: paint.Target, f: Filter) doc.Error!?Run {
@@ -464,6 +466,7 @@ pub const Run = struct {
         return .{
             .layer = id,
             .which = which,
+            .before = if (which == .pixels and n.lock_alpha) try p.clone(gpa) else null,
             .origin = .{ n.x, n.y },
             .f = f,
             .area = area,
@@ -501,6 +504,7 @@ pub const Run = struct {
         gpa.free(r.src.before);
         if (r.blur) |*b| b.deinit(gpa);
         r.taps.deinit(gpa);
+        if (r.before) |*b| b.deinit(gpa);
     }
 
     pub fn progress(r: *const Run) f64 {
@@ -517,7 +521,9 @@ pub const Run = struct {
     /// Returns whether the filter is finished.
     pub fn step(r: *Run, gpa: Allocator, d: *Document) doc.Error!bool {
         const p = try paint.target(d, r.layer, r.which);
-        return r.on(gpa, p, p, if (d.selection) |*s| s else null);
+        if (!try r.on(gpa, p, p, if (d.selection) |*s| s else null)) return false;
+        if (r.before) |*b| try paint.keepAlpha(gpa, p, b, r.area);
+        return true;
     }
 
     /// The same for any plane. Where the filter writes, `p` holds the same as `from` at the start.

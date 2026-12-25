@@ -271,6 +271,7 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
         n.pixels.deinit(gpa);
         n.pixels = px;
         if (drawn) |w| n.source.?.matrix = w;
+        d.shiftVersions(n.id, null);
         n.x = 0;
         n.y = 0;
     }

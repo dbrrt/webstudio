@@ -85,6 +85,13 @@ export interface Layer {
   mask: boolean;
   mask_fill: number;
   mask_enabled: boolean;
+  label: Label;
+  /** Painting keeps the transparency, pixels stay, or the position stays. `locked` is all of that. */
+  lock_alpha: boolean;
+  lock_pixels: boolean;
+  lock_position: boolean;
+  /** Layers with the same number other than 0 move together. */
+  link: number;
   adjustment: Settings | null;
   /** What the pixels are drawn from, for layers that hold a shape or text. */
   shape: Required<Shape> | null;
@@ -97,6 +104,9 @@ export interface Layer {
   filter_mask: boolean;
 }
 
+export const LABELS = ["none", "red", "orange", "yellow", "green", "blue", "violet", "gray"] as const;
+export type Label = (typeof LABELS)[number];
+
 export interface Doc {
   id: number;
   width: number;
@@ -106,6 +116,8 @@ export interface Doc {
   selection: boolean;
   /** Names of the selections that the document keeps. */
   saved: string[];
+  /** Names of the versions of the layers that the document keeps. */
+  versions: string[];
   /** The states up to the current one that undo can still reach, oldest first. */
   states: { id: number; label: string }[];
   undo: string | null;
@@ -225,6 +237,7 @@ interface Exports {
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
+  ws_thumb(id: number, w: number, h: number): number;
   ws_trace(x0: number, y0: number, x1: number, y1: number, snap: number): number;
   ws_selected(x: number, y: number): number;
   ws_tip_from_document(kind: number): number;
@@ -256,7 +269,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 6) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 7) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -446,6 +459,12 @@ export class Engine {
   /** Makes a TrueType font available to text, and returns its name. */
   addFont(file: Uint8Array): string {
     return this.#json<{ name: string }>(this.#with([file], this.#x.ws_add_font)).name;
+  }
+
+  /** A picture of a layer on the canvas. */
+  thumb(id: number, w: number, h: number): Uint8ClampedArray<ArrayBuffer> {
+    this.#check(this.#x.ws_thumb(id, w, h));
+    return new Uint8ClampedArray(this.#result().slice().buffer);
   }
 
   /** The way between two points that keeps to edges. Its end moves to the strongest one within `snap` pixels. */

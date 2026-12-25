@@ -17,7 +17,7 @@ test("layer panel actions change the image and undo", async () => {
   await page.key("z", 2);
   expect((await active()).layers.map((l: any) => l.id)).toEqual([1, 2]);
   await press("Duplicate layer");
-  await press("Group layer");
+  await press("Group layers");
   await press("Delete layer");
   expect((await active()).layers.length).toBe(2);
 });

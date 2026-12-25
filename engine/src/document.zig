@@ -43,6 +43,11 @@ pub const Error = error{
     TooManySaved,
     NoSuchSelection,
     NoSubject,
+    PixelsLocked,
+    AlphaLocked,
+    PositionLocked,
+    TooManyVersions,
+    NoSuchVersion,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -52,6 +57,50 @@ pub fn checkSize(w: i64, h: i64) Error!void {
 
 pub const Kind = enum { pixel, group, adjustment };
 
+/// Only for finding layers again.
+pub const Label = enum { none, red, orange, yellow, green, blue, violet, gray };
+
+/// How the layers looked at one time.
+pub const Version = struct {
+    name: []const u8,
+    layers: []const Look,
+
+    pub const Look = struct {
+        id: u32,
+        visible: bool,
+        opacity: f32,
+        fill: f32,
+        mode: Mode,
+        through: bool,
+        mask_enabled: bool,
+        style: ?style.Style,
+        /// Missing once the pixels were turned or scaled, because they have no earlier position then.
+        at: ?[2]i32,
+    };
+
+    fn valid(v: *const Version) bool {
+        if (v.name.len == 0 or v.name.len > 255 or !std.unicode.utf8ValidateSlice(v.name) or v.layers.len > max_nodes) return false;
+        for (v.layers) |l| {
+            if (!(l.opacity >= 0 and l.opacity <= 1 and l.fill >= 0 and l.fill <= 1)) return false;
+            if (l.style) |s| if (!s.valid()) return false;
+            if (l.at) |p| if (@abs(@as(i64, p[0])) > 1 << 20 or @abs(@as(i64, p[1])) > 1 << 20) return false;
+        }
+        return true;
+    }
+
+    fn clone(v: *const Version, gpa: Allocator) !Version {
+        const name = try gpa.dupe(u8, v.name);
+        errdefer gpa.free(name);
+        return .{ .name = name, .layers = try gpa.dupe(Look, v.layers) };
+    }
+
+    pub fn deinit(v: *Version, gpa: Allocator) void {
+        gpa.free(v.name);
+        gpa.free(v.layers);
+    }
+};
+pub const max_versions = 64;
+
 pub const Node = struct {
     id: u32,
     parent: u32 = 0,
@@ -60,6 +109,13 @@ pub const Node = struct {
     name: []u8,
     visible: bool = true,
     locked: bool = false,
+    /// Partial locks: painting keeps the transparency, pixels stay, or the position stays.
+    lock_alpha: bool = false,
+    lock_pixels: bool = false,
+    lock_position: bool = false,
+    label: Label = .none,
+    /// Layers with the same number other than 0 move together.
+    link: u32 = 0,
     opacity: f32 = 1,
     /// Opacity of a pixel layer without its effects.
     fill: f32 = 1,
@@ -179,6 +235,7 @@ pub const Document = struct {
     next_id: u32 = 1,
     selection: ?Plane = null,
     saved: std.ArrayList(Saved) = .empty,
+    versions: std.ArrayList(Version) = .empty,
 
     pub fn deinit(d: *Document, gpa: Allocator) void {
         for (d.nodes.items) |*n| n.deinit(gpa);
@@ -186,6 +243,8 @@ pub const Document = struct {
         if (d.selection) |*s| s.deinit(gpa);
         for (d.saved.items) |*s| s.deinit(gpa);
         d.saved.deinit(gpa);
+        for (d.versions.items) |*v| v.deinit(gpa);
+        d.versions.deinit(gpa);
         d.* = undefined;
     }
 
@@ -194,13 +253,42 @@ pub const Document = struct {
         c.nodes = .empty;
         c.selection = null;
         c.saved = .empty;
+        c.versions = .empty;
         errdefer c.deinit(gpa);
         try c.nodes.ensureTotalCapacity(gpa, d.nodes.items.len);
         for (d.nodes.items) |*n| c.nodes.appendAssumeCapacity(try n.clone(gpa));
         if (d.selection) |*s| c.selection = try s.clone(gpa);
         try c.saved.ensureTotalCapacity(gpa, d.saved.items.len);
         for (d.saved.items) |*s| try c.save(gpa, s.name, &s.plane);
+        try c.versions.ensureTotalCapacity(gpa, d.versions.items.len);
+        for (d.versions.items) |*v| c.versions.appendAssumeCapacity(try v.clone(gpa));
         return c;
+    }
+
+    pub fn version(d: *const Document, name: []const u8) ?usize {
+        for (d.versions.items, 0..) |*v, i| if (std.mem.eql(u8, v.name, name)) return i;
+        return null;
+    }
+
+    /// Keeps a copy of a version, in place of an earlier one with the same name.
+    pub fn keepVersion(d: *Document, gpa: Allocator, v: Version) Error!void {
+        if (!v.valid()) return error.InvalidParams;
+        const old = d.version(v.name);
+        if (old == null and d.versions.items.len >= max_versions) return error.TooManyVersions;
+        try d.versions.ensureUnusedCapacity(gpa, 1);
+        const own = try v.clone(gpa);
+        if (old) |i| {
+            d.versions.items[i].deinit(gpa);
+            d.versions.items[i] = own;
+        } else d.versions.appendAssumeCapacity(own);
+    }
+
+    /// Changes the positions that versions remember, for one layer or for all when `id` is 0.
+    pub fn shiftVersions(d: *Document, id: u32, by: ?[2]i32) void {
+        for (d.versions.items) |*v| for (@constCast(v.layers)) |*l| {
+            if (id != 0 and l.id != id) continue;
+            l.at = if (by) |b| (if (l.at) |p| .{ p[0] + b[0], p[1] + b[1] } else null) else null;
+        };
     }
 
     pub fn find(d: *const Document, name: []const u8) ?*Saved {

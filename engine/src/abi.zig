@@ -65,6 +65,11 @@ fn message(e: doc.Error) []const u8 {
         error.TooManySaved => "A document can keep 64 selections. Delete one first.",
         error.NoSuchSelection => "There is no saved selection with that name.",
         error.NoSubject => "No clear subject stands out from the background here. Try the Quick select or Similar tool.",
+        error.PixelsLocked => "The pixels of this layer are locked. Unlock them before changing it.",
+        error.AlphaLocked => "The transparency of this layer is locked, so nothing can be erased.",
+        error.PositionLocked => "The position of this layer is locked. Unlock it before moving it.",
+        error.TooManyVersions => "A document can keep 64 versions. Delete one first.",
+        error.NoSuchVersion => "There is no version with that name.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -83,7 +88,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 6;
+    return 7;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -148,6 +153,11 @@ const LayerState = struct {
     mask: bool,
     mask_fill: u8,
     mask_enabled: bool,
+    label: doc.Label,
+    lock_alpha: bool,
+    lock_pixels: bool,
+    lock_position: bool,
+    link: u32,
     adjustment: ?commands.Settings,
     shape: ?source.Shape,
     text: ?source.Text,
@@ -186,6 +196,11 @@ fn state() doc.Error!void {
         .mask = n.mask != null,
         .mask_fill = if (n.mask) |m| m.fill else 255,
         .mask_enabled = n.mask_enabled,
+        .label = n.label,
+        .lock_alpha = n.lock_alpha,
+        .lock_pixels = n.lock_pixels,
+        .lock_position = n.lock_position,
+        .link = n.link,
         .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
         .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
@@ -202,6 +217,8 @@ fn state() doc.Error!void {
     const saved = try gpa.alloc([]const u8, d.saved.items.len);
     defer gpa.free(saved);
     for (saved, d.saved.items) |*v, *s| v.* = s.name;
+    const versions = try arena.alloc([]const u8, d.versions.items.len);
+    for (versions, d.versions.items) |*v, *s| v.* = s.name;
     try json(.{ .documents = tabs, .active = .{
         .id = o.id,
         .width = d.w,
@@ -211,6 +228,7 @@ fn state() doc.Error!void {
         .selection = d.selection != null,
         .states = states,
         .saved = saved,
+        .versions = versions,
         .undo = if (o.pos > 0) items[o.pos].label else null,
         .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
     } });
@@ -396,6 +414,35 @@ fn tiles(id: u32, which: u32) doc.Error!void {
 
 export fn ws_tiles(id: u32, which: u32) u32 {
     return finish(tiles(id, which));
+}
+
+/// A picture of a layer on the canvas, in `w` by `h` pixels, from a few samples of each.
+fn thumb(id: u32, w: u32, h: u32) doc.Error!void {
+    const d = try session.visible();
+    const n = try d.node(id);
+    if (w < 1 or h < 1 or w > 256 or h > 256 or n.kind != .pixel) return error.InvalidParams;
+    const out = try gpa.alloc(u8, w * h * 4);
+    const p = n.shown();
+    const grid = 3;
+    for (0..h) |y| for (0..w) |x| {
+        var sum: [4]u32 = @splat(0);
+        for (0..grid) |j| for (0..grid) |i| {
+            const c = p.rgba(
+                @as(i32, @intCast((@as(u64, x) * grid + i) * @as(u64, @intCast(d.w)) / (w * grid))) - n.x,
+                @as(i32, @intCast((@as(u64, y) * grid + j) * @as(u64, @intCast(d.h)) / (h * grid))) - n.y,
+            );
+            for (0..3) |k| sum[k] += @as(u32, c[k]) * c[3];
+            sum[3] += c[3];
+        };
+        const o = out[(y * w + x) * 4 ..][0..4];
+        for (0..3) |k| o[k] = if (sum[3] == 0) 0 else @intCast(sum[k] / sum[3]);
+        o[3] = @intCast(sum[3] / (grid * grid));
+    };
+    setResult(out);
+}
+
+export fn ws_thumb(id: u32, w: u32, h: u32) u32 {
+    return finish(thumb(id, w, h));
 }
 
 fn lut(id: u32) doc.Error!void {

@@ -82,11 +82,26 @@ const SetLayer = struct {
     clip: ?bool = null,
     through: ?bool = null,
     mask_enabled: ?bool = null,
+    label: ?doc.Label = null,
+    lock_alpha: ?bool = null,
+    lock_pixels: ?bool = null,
+    lock_position: ?bool = null,
 };
-const MoveBy = struct { id: u32, dx: i32, dy: i32 };
+/// Moves `also` as well, and what is linked to any of them.
+const MoveBy = struct { id: u32, dx: i32, dy: i32, also: []const u32 = &.{} };
+const Group = struct { id: u32, also: []const u32 = &.{} };
+const Ids = struct { ids: []const u32 };
+const Align = struct {
+    ids: []const u32,
+    edge: enum { left, center, right, top, middle, bottom },
+    to: enum { layers, canvas, selection } = .layers,
+};
+const Distribute = struct { ids: []const u32, axis: enum { horizontal, vertical } };
+/// Several changes to one document that count as one.
+const Batch = struct { steps: []const struct { name: []const u8, params: std.json.Value = .null } };
 /// Places a layer inside `parent`, directly above sibling `above`, or lowest when `above` is 0.
 const Arrange = struct { id: u32, parent: u32 = 0, above: u32 = 0 };
-const Transform = struct { id: u32, scale_x: f64 = 1, scale_y: f64 = 1, rotate: f64 = 0 };
+const Transform = struct { id: u32, scale_x: f64 = 1, scale_y: f64 = 1, rotate: f64 = 0, also: []const u32 = &.{} };
 const Area = struct { x: i32, y: i32, width: i32, height: i32 };
 const Size = struct { width: i32, height: i32 };
 const AddAdjustment = struct { settings: Settings };
@@ -140,6 +155,14 @@ const registry = .{
     command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
+    command("batch", "Change layers", batch),
+    command("layer.align", "Align layers", alignLayers),
+    command("layer.distribute", "Distribute layers", distributeLayers),
+    command("layer.link", "Link layers", linkLayers),
+    command("layer.unlink", "Unlink layers", unlinkLayers),
+    command("version.save", "Save version", saveVersion),
+    command("version.apply", "Switch version", applyVersion),
+    command("version.delete", "Delete version", deleteVersion),
     command("layer.add", "Add layer", addLayer),
     command("layer.add_adjustment", "Add adjustment", addAdjustment),
     command("layer.add_lookup", "Add color lookup table", addLookup),
@@ -416,6 +439,7 @@ fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
         n.x -= p.x;
         n.y -= p.y;
     }
+    d.shiftVersions(0, .{ -p.x, -p.y });
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     d.w = p.width;
     d.h = p.height;
@@ -486,6 +510,177 @@ fn mergeDown(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
 fn mergeInside(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
     try editable(d, p.id);
     return .{ .merge = try .inside(gpa, d, p.id) };
+}
+
+fn batch(gpa: Allocator, d: *Document, p: Batch) doc.Error!void {
+    if (p.steps.len == 0 or p.steps.len > 4096) return error.InvalidParams;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    next: for (p.steps) |s| {
+        inline for (registry) |c| {
+            // What works in steps, or looks at more than the document, has to stand alone.
+            if (c.in_steps or c.on_session or comptime std.mem.eql(u8, c.id, "batch") or @typeInfo(@TypeOf(c.run)).@"fn".params.len != 3) continue;
+            if (std.mem.eql(u8, c.id, s.name)) {
+                const func: fn (Allocator, *Document, c.Params) doc.Error!void = c.run;
+                try func(gpa, d, if (c.Params == None) None{} else try parse(c.Params, arena, s.params));
+                continue :next;
+            }
+        }
+        return error.InvalidParams;
+    }
+}
+
+/// The layers in `ids` and those linked to them, without what is inside another one of them.
+fn family(gpa: Allocator, d: *const Document, ids: []const u32) doc.Error![]u32 {
+    var out: std.ArrayList(u32) = .empty;
+    errdefer out.deinit(gpa);
+    for (ids) |id| _ = try d.index(id);
+    for (d.nodes.items) |*n| {
+        const in = for (ids) |id| {
+            if (n.id == id or (n.link != 0 and n.link == (try d.node(id)).link)) break true;
+        } else false;
+        if (in) try out.append(gpa, n.id);
+    }
+    var i: usize = 0;
+    while (i < out.items.len) {
+        const inner = for (out.items) |id| {
+            if (id != out.items[i] and d.inside(out.items[i], id)) break true;
+        } else false;
+        if (inner) _ = out.orderedRemove(i) else i += 1;
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+/// The same for one layer and others, when all of them can move.
+fn movable(gpa: Allocator, d: *const Document, id: u32, also: []const u32) doc.Error![]u32 {
+    var all: std.ArrayList(u32) = .empty;
+    defer all.deinit(gpa);
+    try all.append(gpa, id);
+    try all.appendSlice(gpa, also);
+    const out = try family(gpa, d, all.items);
+    errdefer gpa.free(out);
+    for (out) |v| try canMove(d, v);
+    return out;
+}
+
+fn canMove(d: *const Document, id: u32) doc.Error!void {
+    try editable(d, id);
+    for (d.nodes.items) |*n| if (n.lock_position and (d.inside(n.id, id) or d.inside(id, n.id))) return error.PositionLocked;
+}
+
+fn alignLayers(gpa: Allocator, d: *Document, p: Align) doc.Error!void {
+    const ids = try family(gpa, d, p.ids);
+    defer gpa.free(ids);
+    const frame: tile.Rect = switch (p.to) {
+        .canvas => d.canvas(),
+        .selection => if (d.selection) |*s| transform.content(s) orelse return error.NoSelection else return error.NoSelection,
+        .layers => blk: {
+            var r: ?tile.Rect = null;
+            for (ids) |id| if (transform.extent(d, id)) |e| {
+                r = if (r) |a| filter.unite(a, e) else e;
+            };
+            break :blk r orelse return error.Empty;
+        },
+    };
+    for (ids) |id| {
+        const e = transform.extent(d, id) orelse continue;
+        try canMove(d, id);
+        try shift(d, id, switch (p.edge) {
+            .left => frame.x - e.x,
+            .center => @divFloor(2 * frame.x + frame.w - e.w, 2) - e.x,
+            .right => frame.x + frame.w - e.w - e.x,
+            else => 0,
+        }, switch (p.edge) {
+            .top => frame.y - e.y,
+            .middle => @divFloor(2 * frame.y + frame.h - e.h, 2) - e.y,
+            .bottom => frame.y + frame.h - e.h - e.y,
+            else => 0,
+        });
+    }
+}
+
+/// Makes the gaps between layers equal. The outermost two stay.
+fn distributeLayers(gpa: Allocator, d: *Document, p: Distribute) doc.Error!void {
+    const ids = try family(gpa, d, p.ids);
+    defer gpa.free(ids);
+    const Part = struct { id: u32, at: i32, size: i32 };
+    var parts: std.ArrayList(Part) = .empty;
+    defer parts.deinit(gpa);
+    var room: i64 = 0;
+    for (ids) |id| {
+        const e = transform.extent(d, id) orelse continue;
+        try canMove(d, id);
+        const part: Part = if (p.axis == .horizontal) .{ .id = id, .at = e.x, .size = e.w } else .{ .id = id, .at = e.y, .size = e.h };
+        try parts.append(gpa, part);
+        room -= part.size;
+    }
+    if (parts.items.len < 3) return error.InvalidParams;
+    std.mem.sort(Part, parts.items, {}, struct {
+        fn less(_: void, a: Part, b: Part) bool {
+            return 2 * a.at + a.size < 2 * b.at + b.size;
+        }
+    }.less);
+    const last = parts.items[parts.items.len - 1];
+    room += last.at + last.size - parts.items[0].at;
+    var used: i64 = 0;
+    for (parts.items, 0..) |q, i| {
+        const to: i32 = @intCast(parts.items[0].at + used + @divFloor(room * @as(i64, @intCast(i)), @as(i64, @intCast(parts.items.len - 1))));
+        used += q.size;
+        try shift(d, q.id, if (p.axis == .horizontal) to - q.at else 0, if (p.axis == .vertical) to - q.at else 0);
+    }
+}
+
+fn linkLayers(_: Allocator, d: *Document, p: Ids) doc.Error!void {
+    if (p.ids.len < 2) return error.InvalidParams;
+    var next: u32 = 1;
+    for (d.nodes.items) |*n| next = @max(next, n.link +| 1);
+    for (p.ids) |id| (try d.node(id)).link = next;
+}
+
+fn unlinkLayers(_: Allocator, d: *Document, p: Ids) doc.Error!void {
+    for (p.ids) |id| (try d.node(id)).link = 0;
+}
+
+fn saveVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
+    const looks = try gpa.alloc(doc.Version.Look, d.nodes.items.len);
+    defer gpa.free(looks);
+    for (looks, d.nodes.items) |*o, *n| o.* = .{
+        .id = n.id,
+        .visible = n.visible,
+        .opacity = n.opacity,
+        .fill = n.fill,
+        .mode = n.mode,
+        .through = n.through,
+        .mask_enabled = n.mask_enabled,
+        .style = n.style,
+        .at = .{ n.x, n.y },
+    };
+    try d.keepVersion(gpa, .{ .name = p.name, .layers = looks });
+}
+
+/// Layers that are gone are skipped, and those that are newer stay as they are.
+fn applyVersion(_: Allocator, d: *Document, p: Name) doc.Error!void {
+    const v = &d.versions.items[d.version(p.name) orelse return error.NoSuchVersion];
+    for (v.layers) |l| {
+        const n = d.node(l.id) catch continue;
+        n.visible = l.visible;
+        n.opacity = l.opacity;
+        n.fill = if (n.kind == .pixel) l.fill else 1;
+        n.mode = l.mode;
+        n.through = l.through and n.kind == .group;
+        n.mask_enabled = l.mask_enabled;
+        n.style = if (n.kind == .pixel) l.style else null;
+        if (l.at) |at| {
+            n.x = at[0];
+            n.y = at[1];
+        }
+    }
+}
+
+fn deleteVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
+    var v = d.versions.orderedRemove(d.version(p.name) orelse return error.NoSuchVersion);
+    v.deinit(gpa);
 }
 
 fn addLayer(gpa: Allocator, d: *Document, _: None) doc.Error!void {
@@ -699,6 +894,10 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
     if (p.name) |v| try n.setName(gpa, v);
     if (p.visible) |v| n.visible = v;
     if (p.locked) |v| n.locked = v;
+    if (p.label) |v| n.label = v;
+    if (p.lock_alpha) |v| n.lock_alpha = v;
+    if (p.lock_pixels) |v| n.lock_pixels = v;
+    if (p.lock_position) |v| n.lock_position = v;
     if (p.opacity) |v| {
         if (!(v >= 0 and v <= 1)) return error.InvalidParams;
         n.opacity = v;
@@ -765,6 +964,7 @@ fn duplicateLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     for (ids.items) |pair| {
         var c = try (try d.node(pair[0])).clone(gpa);
         c.id = pair[1];
+        c.link = 0;
         for (ids.items) |q| if (q[0] == c.parent) {
             c.parent = q[1];
         };
@@ -777,9 +977,13 @@ fn duplicateLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     }
 }
 
-fn groupLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+/// The group takes the place of `id`, and the others in `also` move into it.
+fn groupLayer(gpa: Allocator, d: *Document, p: Group) doc.Error!void {
     try editable(d, p.id);
-    if (d.depth(p.id) + 1 > doc.max_depth) return error.TooLarge;
+    for (p.also) |id| {
+        try editable(d, id);
+        if (d.inside(id, p.id) or d.inside(p.id, id)) return error.InvalidParams;
+    }
     d.active = p.id;
     const g = try d.add(gpa, .group, "Group");
     // The group takes the layer's place among those clipped to each other.
@@ -789,6 +993,13 @@ fn groupLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     g.through = true;
     n.clip = false;
     n.parent = g.id;
+    const id = g.id;
+    for (p.also) |other| {
+        const m = try d.node(other);
+        m.parent = id;
+        m.clip = false;
+    }
+    for (d.nodes.items) |m| if (d.depth(m.id) > doc.max_depth) return error.TooLarge;
 }
 
 fn arrangeLayer(_: Allocator, d: *Document, p: Arrange) doc.Error!void {
@@ -807,13 +1018,18 @@ fn arrangeLayer(_: Allocator, d: *Document, p: Arrange) doc.Error!void {
     for (d.nodes.items) |m| if (d.depth(m.id) > doc.max_depth) return error.TooLarge;
 }
 
-fn moveLayer(_: Allocator, d: *Document, p: MoveBy) doc.Error!void {
-    try editable(d, p.id);
+fn moveLayer(gpa: Allocator, d: *Document, p: MoveBy) doc.Error!void {
+    const ids = try movable(gpa, d, p.id, p.also);
+    defer gpa.free(ids);
+    for (ids) |id| try shift(d, id, p.dx, p.dy);
+}
+
+fn shift(d: *Document, id: u32, dx: i32, dy: i32) doc.Error!void {
     const limit = 1 << 20;
-    if (@abs(@as(i64, p.dx)) > limit or @abs(@as(i64, p.dy)) > limit) return error.InvalidParams;
-    for (d.nodes.items) |*n| if (d.inside(n.id, p.id)) {
-        const x = n.x + p.dx;
-        const y = n.y + p.dy;
+    if (@abs(@as(i64, dx)) > limit or @abs(@as(i64, dy)) > limit) return error.InvalidParams;
+    for (d.nodes.items) |*n| if (d.inside(n.id, id)) {
+        const x = n.x + dx;
+        const y = n.y + dy;
         if (@abs(x) > limit or @abs(y) > limit) return error.InvalidParams;
         n.x = x;
         n.y = y;
@@ -821,13 +1037,18 @@ fn moveLayer(_: Allocator, d: *Document, p: MoveBy) doc.Error!void {
 }
 
 fn transformLayer(gpa: Allocator, d: *Document, p: Transform) doc.Error!void {
-    try editable(d, p.id);
+    const ids = try movable(gpa, d, p.id, p.also);
+    defer gpa.free(ids);
     for ([2]f64{ p.scale_x, p.scale_y }) |v| if (!(@abs(v) >= 0.001 and @abs(v) <= 1000)) return error.InvalidParams;
     if (!(@abs(p.rotate) <= 360)) return error.InvalidParams;
-    const r = transform.extent(d, p.id) orelse return;
+    var all: ?tile.Rect = null;
+    for (ids) |id| if (transform.extent(d, id)) |e| {
+        all = if (all) |a| filter.unite(a, e) else e;
+    };
+    const r = all orelse return;
     const cx = @as(f64, @floatFromInt(r.x)) + @as(f64, @floatFromInt(r.w)) / 2;
     const cy = @as(f64, @floatFromInt(r.y)) + @as(f64, @floatFromInt(r.h)) / 2;
-    try transform.nodes(gpa, d, p.id, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
+    for (ids) |id| try transform.nodes(gpa, d, id, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
 }
 
 /// Puts the selected part of a layer into a new one above it, as it shows through the layer's mask.
@@ -835,6 +1056,7 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
     const s = if (d.selection) |*v| v else return error.NoSelection;
     if (p.cut) _ = try paint.target(d, p.id, .pixels);
     const n = try d.node(p.id);
+    if (p.cut and n.lock_alpha) return error.AlphaLocked;
     if (n.kind != .pixel) return error.NotPaintable;
     var out: tile.Plane = .{ .bpp = 4 };
     errdefer out.deinit(gpa);

@@ -26,6 +26,7 @@ interface Entry {
 
 const VERSION = 1;
 const KEYS = ["id", "layer", "parent", "above", "from"];
+const LISTS = ["ids", "also"];
 /** Commands that do not change a document, or that change which one is open. */
 const session = (name: string) => /^(history\.|document\.(create|activate|close)$)/.test(name);
 const object = (v: unknown): v is Params => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -33,7 +34,10 @@ const object = (v: unknown): v is Params => typeof v === "object" && v !== null 
 /** Applies `f` to every place where a command names a layer. */
 function layers(params: Params, f: (v: unknown) => unknown): Params {
   const out: Params = {};
-  for (const [k, v] of Object.entries(params)) out[k] = k === "brush" && object(v) ? layers(v, f) : KEYS.includes(k) ? f(v) : v;
+  for (const [k, v] of Object.entries(params))
+    if (LISTS.includes(k) && Array.isArray(v)) out[k] = v.map(f);
+    else if (k === "steps" && Array.isArray(v)) out[k] = v.map((s) => (object(s) && object(s.params) ? { ...s, params: layers(s.params, f) } : s));
+    else out[k] = k === "brush" && object(v) ? layers(v, f) : KEYS.includes(k) ? f(v) : v;
   return out;
 }
 

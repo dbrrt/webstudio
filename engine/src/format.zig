@@ -46,6 +46,11 @@ const NodeInfo = struct {
     table: ?PlaneInfo = null,
     filters: []const Kept = &.{},
     filter_mask: ?PlaneInfo = null,
+    lock_alpha: bool = false,
+    lock_pixels: bool = false,
+    lock_position: bool = false,
+    label: doc.Label = .none,
+    link: u32 = 0,
 };
 const SavedInfo = struct { name: []const u8, plane: PlaneInfo };
 const Manifest = struct {
@@ -57,6 +62,7 @@ const Manifest = struct {
     nodes: []const NodeInfo,
     // Added later, so older files do not have them.
     saved: []const SavedInfo = &.{},
+    versions: []const doc.Version = &.{},
 };
 
 fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
@@ -119,6 +125,11 @@ pub const Writer = struct {
             .fill = n.fill,
             .table = if (n.table) |*p| try describe(arena, p, &w.tiles) else null,
             .filters = n.filters,
+            .lock_alpha = n.lock_alpha,
+            .lock_pixels = n.lock_pixels,
+            .lock_position = n.lock_position,
+            .label = n.label,
+            .link = n.link,
             .filter_mask = if (n.filter_mask) |*m| try describe(arena, m, &w.tiles) else null,
         };
         const saved = try arena.alloc(SavedInfo, d.saved.items.len);
@@ -131,6 +142,7 @@ pub const Writer = struct {
             .selection = if (d.selection) |*s| try describe(arena, s, &w.tiles) else null,
             .nodes = infos,
             .saved = saved,
+            .versions = d.versions.items,
         }, .{});
         try w.out.appendSlice(gpa, magic);
         try put(gpa, &w.out, @intCast(json.len));
@@ -279,12 +291,21 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         if (n.through and n.kind != .group) return error.BadFile;
         o.through = n.through;
         o.fill = n.fill;
+        o.lock_alpha = n.lock_alpha;
+        o.lock_pixels = n.lock_pixels;
+        o.lock_position = n.lock_position;
+        o.label = n.label;
+        o.link = n.link;
         if (n.shape != null and n.text != null) return error.BadFile;
         const matrix = n.matrix orelse transform.Matrix{};
         if (n.shape) |s| o.source = .{ .matrix = matrix, .what = .{ .shape = s } };
         if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
+    for (m.versions) |v| {
+        if (d.version(v.name) != null) return error.BadFile;
+        d.keepVersion(gpa, v) catch |e| return if (e == error.OutOfMemory) e else error.BadFile;
+    }
     for (m.saved) |s| {
         if (d.find(s.name) != null) return error.BadFile;
         var p = try restore(gpa, s.plane, 1, &tiles);
