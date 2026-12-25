@@ -53,6 +53,7 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     const count: usize = @intCast(r.w * r.h);
     const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
     const lut = if (n.adjustment) |a| a.table() else undefined;
+    const cube = n.cube();
     const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
     if (mask) |m| m.read(local, &scratch.mask);
     const drawn = if (n.drawn) |*s| s else null;
@@ -96,7 +97,7 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
                 const b = out[i];
                 if (b[3] <= 0) continue;
                 const c: bl.Rgb = .{ b[0] / b[3], b[1] / b[3], b[2] / b[3] };
-                const m = bl.blend(n.mode, c, n.adjustment.?.apply(&lut, c));
+                const m = bl.blend(n.mode, c, if (cube) |*q| q.at(c) else n.adjustment.?.apply(&lut, c));
                 for (0..3) |j| out[i][j] = b[j] + (m[j] * b[3] - b[j]) * k;
             },
         }

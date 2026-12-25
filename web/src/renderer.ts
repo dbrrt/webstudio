@@ -53,6 +53,7 @@ function adjusting(a: Settings): [kind: number, params: number[]] {
   if ("black_white" in a) return [3, [a.black_white.red / 100, a.black_white.green / 100, a.black_white.blue / 100]];
   if ("threshold" in a || "gradient_map" in a) return [3, [0.3, 0.59, 0.11]];
   if ("vibrance" in a) return [4, [a.vibrance.vibrance / 100, a.vibrance.saturation / 100, 0]];
+  if ("lookup" in a) return [7, [0, 0, 0]];
   if ("channel_mixer" in a) return [5, [0, 0, 0]];
   if ("photo_filter" in a) return [a.photo_filter.keep ? 6 : 5, [0, 0, 0]];
   return [1, [0, 0, 0]];
@@ -84,6 +85,7 @@ export class Renderer {
   #float = false;
   #textures = new Map<string, { tex: WebGLTexture; used: number }>();
   #luts = new Map<string, WebGLTexture>();
+  #cubes = new Map<string, WebGLTexture>();
   #lists = new Map<string, Tile[]>();
   #pieces = new Map<string, Piece[]>();
   #lod: Lod = EXACT;
@@ -113,6 +115,7 @@ export class Renderer {
       this.lost = false;
       this.#textures.clear();
       this.#luts.clear();
+      this.#cubes.clear();
       this.#pools.clear();
       this.#canvasSize = "";
       this.#shown = null;
@@ -368,6 +371,36 @@ export class Renderer {
     return tex;
   }
 
+  /** The colors of a lookup table as a texture; see `Cube` in the engine. */
+  #cube(layer: Layer, size: number): WebGLTexture {
+    const gl = this.#gl;
+    const list = this.#list(layer.id, PLANE.table);
+    const key = list.map((t) => t.gen).join();
+    let tex = this.#cubes.get(key);
+    if (tex) return tex;
+    const colors = new Float32Array(size ** 3 * 3);
+    const room = (SIZE * SIZE) / 2;
+    for (const t of list) {
+      const data = this.engine.bytes(t.ptr, SIZE * SIZE * 4);
+      const from = t.x * room;
+      for (let i = from; i < Math.min(from + room, size ** 3); i++)
+        for (let c = 0; c < 3; c++) colors[i * 3 + c] = (data[(i - from) * 8 + c]! * 256 + data[(i - from) * 8 + 4 + c]!) / 65535;
+    }
+    gl.activeTexture(gl.TEXTURE4);
+    if (this.#cubes.size >= 8) {
+      for (const old of this.#cubes.values()) gl.deleteTexture(old);
+      this.#cubes.clear();
+    }
+    tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    // Mixed in the shader, because these cannot be filtered everywhere.
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB32F, size, size, size, 0, gl.RGB, gl.FLOAT, colors);
+    this.#cubes.set(key, tex);
+    return tex;
+  }
+
   /** Draws what is in a group, on top of `start` if there is one, which must not be used afterwards. */
   #group(doc: Doc, parent: number, view: View, keep = true, start: Target | null = null): Target {
     let back = start;
@@ -445,6 +478,8 @@ export class Renderer {
     const gl = this.#gl;
     const a = layer.adjustment;
     const lut = a ? this.#lut(layer) : null;
+    const table = a && "lookup" in a ? a.lookup : null;
+    const cube = table && this.#cube(layer, table.size);
     const out = this.#target();
     const p = this.#combine;
     gl.useProgram(p.id);
@@ -453,6 +488,14 @@ export class Renderer {
     this.#bind(2, (mask ?? back).tex);
     this.#bind(3, lut ?? back.tex);
     for (const [i, name] of ["u_back", "u_source", "u_mask", "u_lut"].entries()) gl.uniform1i(p.at(name), i);
+    // Always on a unit of its own, because samplers of different types must not share one.
+    gl.uniform1i(p.at("u_cube"), 4);
+    if (table) {
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_3D, cube);
+      gl.uniform3fv(p.at("u_low"), table.low);
+      gl.uniform3fv(p.at("u_high"), table.high);
+    }
     gl.uniform1i(p.at("u_mode"), MODES.indexOf(layer.mode));
     const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
     gl.uniform1i(p.at("u_kind"), kind);

@@ -3,6 +3,7 @@
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
+precision highp sampler3D;
 `;
 
 /** Places a tile in the view. Row 0 of every target is the top of the image. */
@@ -109,10 +110,12 @@ void main() {
 /** Combines a backdrop with a source image, or with an adjusted copy of itself. */
 export const COMBINE_FRAGMENT = `${HEAD}
 uniform sampler2D u_back, u_source, u_mask, u_lut;
-uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance, 5 matrix, 6 matrix that keeps lightness
+uniform sampler3D u_cube;
+uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance, 5 matrix, 6 matrix that keeps lightness, 7 lookup table
 uniform float u_opacity;
 uniform bool u_masked, u_stepped, u_clip, u_through;
 uniform vec3 u_params, u_add, u_range; // u_range: center, width and softness of the hues to change
+uniform vec3 u_low, u_high; // colors at the first and last step of a lookup table
 uniform mat3 u_matrix;
 out vec4 o;
 ${BLEND}
@@ -145,6 +148,18 @@ vec3 hueSat(vec3 c) {
   vec3 m = mod(h + vec3(0.0, 4.0, 2.0), 6.0);
   return mix(c, l + (1.0 - abs(2.0 * l - 1.0)) * s * (clamp(abs(m - 3.0) - 1.0, 0.0, 1.0) - 0.5), part);
 }
+vec3 lookup(vec3 c) {
+  int last = textureSize(u_cube, 0).x - 1;
+  vec3 p = clamp((c - u_low) / (u_high - u_low), 0.0, 1.0) * float(last);
+  ivec3 i = min(ivec3(p), last - 1);
+  vec3 f = p - vec3(i), sum = vec3(0.0);
+  for (int k = 0; k < 8; k++) {
+    ivec3 d = ivec3(k & 1, k >> 1 & 1, k >> 2);
+    vec3 w = mix(1.0 - f, f, vec3(d));
+    sum += w.x * w.y * w.z * texelFetch(u_cube, i + d, 0).rgb;
+  }
+  return sum;
+}
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
   vec4 b = texelFetch(u_back, at, 0);
@@ -152,7 +167,7 @@ void main() {
   if (u_kind > 0) {
     if (b.a <= 0.0) { o = b; return; }
     vec3 c = b.rgb / b.a;
-    vec3 a = u_kind == 1 ? tones(c) : u_kind == 2 ? hueSat(c) : u_kind == 3 ? tones(vec3(dot(c, u_params))) : u_kind == 4 ? vibrance(c) : clamp(u_matrix * c + u_add, 0.0, 1.0);
+    vec3 a = u_kind == 1 ? tones(c) : u_kind == 2 ? hueSat(c) : u_kind == 3 ? tones(vec3(dot(c, u_params))) : u_kind == 4 ? vibrance(c) : u_kind == 7 ? lookup(c) : clamp(u_matrix * c + u_add, 0.0, 1.0);
     if (u_kind == 6) a = setLum(a, lum(c));
     o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
     return;

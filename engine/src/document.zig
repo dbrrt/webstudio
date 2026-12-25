@@ -7,6 +7,7 @@ const Mode = @import("blend.zig").Mode;
 const Adjustment = @import("adjust.zig").Adjustment;
 const Source = @import("source.zig").Source;
 const style = @import("style.zig");
+const lookup = @import("lookup.zig");
 
 pub const max_side = 16384;
 pub const max_pixels = 100_000_000;
@@ -67,6 +68,8 @@ pub const Node = struct {
     mask: ?Plane = null,
     mask_enabled: bool = true,
     adjustment: ?Adjustment = null,
+    /// The colors of a lookup table; see `lookup.Cube`.
+    table: ?Plane = null,
     /// For shapes and text, what the pixels are drawn from.
     source: ?Source = null,
     style: ?style.Style = null,
@@ -77,6 +80,7 @@ pub const Node = struct {
         gpa.free(n.name);
         n.pixels.deinit(gpa);
         if (n.mask) |*m| m.deinit(gpa);
+        if (n.table) |*p| p.deinit(gpa);
         if (n.source) |*s| s.deinit(gpa);
         if (n.drawn) |*s| s.deinit(gpa);
     }
@@ -89,6 +93,8 @@ pub const Node = struct {
         errdefer c.pixels.deinit(gpa);
         c.mask = if (n.mask) |*m| try m.clone(gpa) else null;
         errdefer if (c.mask) |*m| m.deinit(gpa);
+        c.table = if (n.table) |*p| try p.clone(gpa) else null;
+        errdefer if (c.table) |*p| p.deinit(gpa);
         c.source = if (n.source) |s| try s.clone(gpa) else null;
         errdefer if (c.source) |*s| s.deinit(gpa);
         if (n.drawn) |*s| c.drawn = try s.clone(gpa);
@@ -98,6 +104,11 @@ pub const Node = struct {
     /// How much of what `drawn` or `pixels` holds shows, before opacity. An overlay has it applied already.
     pub fn faceFill(n: *const Node) f32 {
         return if (n.drawn) |*s| (if (s.face != null) 1 else n.fill) else n.fill;
+    }
+
+    pub fn cube(n: *const Node) ?lookup.Cube {
+        const a = n.adjustment orelse return null;
+        return if (a == .lookup) lookup.Cube.of(a.lookup, if (n.table) |*p| p else return null) else null;
     }
 
     pub fn setName(n: *Node, gpa: Allocator, name: []const u8) !void {
@@ -241,6 +252,8 @@ pub const Document = struct {
             if (@abs(@as(i64, n.x)) > 1 << 20 or @abs(@as(i64, n.y)) > 1 << 20) return error.BadFile;
             if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
             if (n.adjustment) |a| if (!a.valid()) return error.BadFile;
+            const looks = if (n.adjustment) |a| a == .lookup else false;
+            if (looks != (n.table != null) or looks and n.cube() == null) return error.BadFile;
             if (n.kind != .pixel and (n.source != null or n.style != null)) return error.BadFile;
             if (n.source) |*s| if (!s.valid()) return error.BadFile;
             if (n.style) |s| if (!s.valid()) return error.BadFile;

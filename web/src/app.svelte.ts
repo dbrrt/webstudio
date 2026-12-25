@@ -281,6 +281,12 @@ export class App {
           continue;
         }
         const name = file.name.replace(/\.[^.]*$/, "") || "Untitled";
+        if (/\.cube$/i.test(file.name)) {
+          this.engine.command("layer.add_lookup", { name: name.slice(0, 60), text: new TextDecoder().decode(bytes) });
+          this.panels.properties = true;
+          this.refresh();
+          continue;
+        }
         const info = this.engine.probe(bytes);
         if (info.format === "native" || info.format === "psd") {
           const warnings = this.engine.open(bytes, name);

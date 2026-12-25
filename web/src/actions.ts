@@ -135,8 +135,8 @@ async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
   await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (v) => ({ ...on, settings: { ...v, ...extra } }));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font" | "recording"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" ? ".json" : "image/png,image/jpeg,image/webp,.psd,.webstudio" });
+export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "lookup"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -386,6 +386,7 @@ export function actions(app: App): Action[] {
       id: `add-${title.toLowerCase().replaceAll(" ", "-")}`, title: `Add adjustment: ${title}`, needs: "document",
       run: run("layer.add_adjustment", () => ({ settings })),
     })),
+    { id: "add-lookup", title: "Add adjustment: Color lookup table", asks: true, needs: "document", run: () => openPicker(app, "lookup") },
     ...(["levels", "contrast", "color"] as const).map((kind): Action => ({
       id: `auto-${kind}`, title: `Automatic ${kind}`, needs: "document", run: run("layer.add_automatic", () => ({ kind })),
     })),

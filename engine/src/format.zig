@@ -42,6 +42,7 @@ const NodeInfo = struct {
     clip: bool = false,
     through: bool = false,
     fill: f32 = 1,
+    table: ?PlaneInfo = null,
 };
 const Manifest = struct {
     width: i32,
@@ -110,6 +111,7 @@ pub const Writer = struct {
             .clip = n.clip,
             .through = n.through,
             .fill = n.fill,
+            .table = if (n.table) |*p| try describe(arena, p, &w.tiles) else null,
         };
         const json = try std.json.Stringify.valueAlloc(arena, Manifest{
             .width = d.w,
@@ -257,6 +259,7 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         o.mask_enabled = n.mask_enabled;
         o.pixels = try restore(gpa, n.pixels, 4, &tiles);
         if (n.mask) |i| o.mask = try restore(gpa, i, 1, &tiles);
+        if (n.table) |i| o.table = try restore(gpa, i, 4, &tiles);
         if (n.adjustment) |a| o.adjustment = commands.parseSettings(a) catch return error.BadFile;
         o.style = n.style;
         o.clip = n.clip;

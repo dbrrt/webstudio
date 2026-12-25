@@ -112,6 +112,7 @@ export class Recovery {
         for (const l of doc.layers) {
           if (l.kind === "pixel") add(l.id, PLANE.pixels, 4);
           if (l.mask) add(l.id, PLANE.mask, 1);
+          if (l.adjustment && "lookup" in l.adjustment) add(l.id, PLANE.table, 4);
         }
         if (doc.selection) add(0, PLANE.selection, 1);
         const tx = this.#db.transaction(["copies", "tiles"], "readwrite");

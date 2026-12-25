@@ -25,6 +25,7 @@ const ADJUSTMENTS: Entry[] = [
   { id: "add-posterize", text: "Posterize" },
   { id: "add-threshold", text: "Threshold" },
   { id: "add-gradient-map", text: "Gradient map" },
+  { id: "add-lookup", text: "Color lookup table" },
 ];
 
 export const MENUS: Menu[] = [

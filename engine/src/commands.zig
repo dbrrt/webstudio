@@ -10,6 +10,7 @@ const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
 const composite = @import("composite.zig");
 const filter = @import("filter.zig");
+const lookup = @import("lookup.zig");
 const Merge = @import("merge.zig").Merge;
 const paint = @import("paint.zig");
 const select = @import("select.zig");
@@ -131,6 +132,7 @@ const registry = .{
     command("history.redo", "Redo", redo),
     command("layer.add", "Add layer", addLayer),
     command("layer.add_adjustment", "Add adjustment", addAdjustment),
+    command("layer.add_lookup", "Add color lookup table", addLookup),
     command("layer.add_automatic", "Automatic levels", addAutomatic),
     command("layer.set_adjustment", "Change adjustment", setAdjustment),
     command("layer.activate", "Choose layer", activateLayer),
@@ -358,6 +360,7 @@ fn addLayer(gpa: Allocator, d: *Document, _: None) doc.Error!void {
 
 fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void {
     const a = try parseSettings(p.settings);
+    if (a == .lookup) return error.InvalidParams; // needs a table
     const n = try d.add(gpa, .adjustment, switch (a) {
         .levels => "Levels",
         .curves => "Curves",
@@ -374,9 +377,23 @@ fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void 
         .black_white => "Black and white",
         .channel_mixer => "Channel mixer",
         .gradient_map => "Gradient map",
+        .lookup => unreachable,
     });
     n.adjustment = a;
     if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+const AddLookup = struct { name: []const u8 = "Color lookup", text: []const u8 };
+
+/// Adds an adjustment from the text of a .cube file.
+fn addLookup(gpa: Allocator, d: *Document, p: AddLookup) doc.Error!void {
+    const l, var table = try lookup.parse(gpa, p.text);
+    errdefer table.deinit(gpa);
+    if (p.name.len == 0 or p.name.len > 255 or !std.unicode.utf8ValidateSlice(p.name)) return error.InvalidParams;
+    const n = try d.add(gpa, .adjustment, p.name);
+    n.adjustment = .{ .lookup = l };
+    if (d.selection != null) try maskFromSelection(gpa, d, n);
+    n.table = table;
 }
 
 const Automatic = struct { kind: enum { levels, contrast, color } };
@@ -471,7 +488,10 @@ fn setAdjustment(_: Allocator, d: *Document, p: SetAdjustment) doc.Error!void {
     const n = try d.node(p.id);
     if (n.kind != .adjustment) return error.InvalidParams;
     if (n.locked) return error.LayerLocked;
-    n.adjustment = try parseSettings(p.settings);
+    const a = try parseSettings(p.settings);
+    // A table comes from a file, and belongs to its layer.
+    if (a == .lookup or n.table != null) return error.InvalidParams;
+    n.adjustment = a;
 }
 
 fn activateLayer(_: Allocator, d: *Document, p: Id) doc.Error!void {

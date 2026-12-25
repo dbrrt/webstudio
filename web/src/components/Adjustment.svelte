@@ -55,6 +55,8 @@
   <label class="row"><span>Color</span><input type="color" value={toHex(settings.photo_filter.color as Color)} oninput={(e) => photo({ color: fromHex(e.currentTarget.value) }, `photo-${id}`)} /></label>
   <Slider label="Density" value={settings.photo_filter.density} min={0} max={100} step={1} set={(density, key) => photo({ density }, key)} />
   <label class="check"><input type="checkbox" checked={settings.photo_filter.keep} onchange={(e) => photo({ keep: e.currentTarget.checked })} />Keep lightness</label>
+{:else if "lookup" in settings}
+  <p class="note">Colors come from a table with {settings.lookup.size} steps per side. To use another one, open its .cube file.</p>
 {:else if "invert" in settings}
   <p class="note">This adjustment has no settings.</p>
 {:else}

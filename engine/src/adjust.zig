@@ -2,6 +2,7 @@
 const std = @import("std");
 const bl = @import("blend.zig");
 const Rgb = bl.Rgb;
+const lookup = @import("lookup.zig");
 
 pub const Point = struct { x: f32, y: f32 };
 
@@ -187,6 +188,7 @@ pub const Kind = enum {
     channel_mixer,
     temperature,
     photo_filter,
+    lookup,
 };
 pub const Adjustment = union(Kind) {
     levels: Levels,
@@ -204,6 +206,7 @@ pub const Adjustment = union(Kind) {
     channel_mixer: ChannelMixer,
     temperature: Temperature,
     photo_filter: PhotoFilter,
+    lookup: lookup.Lookup,
 
     pub fn valid(a: Adjustment) bool {
         switch (a) {
@@ -213,6 +216,7 @@ pub const Adjustment = union(Kind) {
                 in(h.center, -360, 360) and in(h.width, 0, 360) and in(h.soft, 0, 180),
             .brightness_contrast => |b| return in(b.brightness, -100, 100) and in(b.contrast, -100, 100),
             .invert => return true,
+            .lookup => |v| return v.valid(),
             .gradient_map => |v| return v.valid(),
             .threshold => |v| return in(v.level, 1, 255),
             .posterize => |v| return in(v.levels, 2, 64) and @floor(v.levels) == v.levels,
@@ -282,19 +286,21 @@ pub const Adjustment = union(Kind) {
                     };
                 },
                 .gradient_map => |v| v.color(x),
-                .hue_saturation, .vibrance, .black_white, .channel_mixer, .photo_filter => @splat(x),
+                .hue_saturation, .vibrance, .black_white, .channel_mixer, .photo_filter, .lookup => @splat(x),
             };
             for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
         }
         return out;
     }
 
+    /// For everything but lookup tables, whose colors are not part of the settings; see `lookup.Cube.at`.
     pub fn apply(a: Adjustment, tables: *const Table, c: Rgb) Rgb {
         // Tables with jumps are read at the nearest entry. Between entries, a jump would become a slope.
         const stepped = a == .threshold or a == .posterize;
         const gray: f32 = switch (a) {
             .hue_saturation => |h| return hueSat(h, c),
             .vibrance => |v| return vibrance(v, c),
+            .lookup => unreachable,
             .photo_filter => |v| {
                 const k = v.density;
                 var m: [3][4]f32 = @splat(@splat(0));

@@ -27,7 +27,9 @@ export type Settings =
   | { color_balance: Record<`${"low" | "mid" | "high"}_${"red" | "green" | "blue"}`, number> }
   | { black_white: { red: number; green: number; blue: number } }
   | { channel_mixer: Record<string, number> }
-  | { gradient_map: GradientMap };
+  | { gradient_map: GradientMap }
+  /** The colors are in the plane `table`. */
+  | { lookup: { size: number; low: number[]; high: number[] } };
 
 export interface Shape {
   kind: "rectangle" | "ellipse" | "line";
@@ -136,7 +138,7 @@ export interface Tile {
 }
 
 export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native"; width: number; height: number };
-export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4 } as const;
+export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5 } as const;
 
 export class EngineError extends Error {
   constructor(readonly code: string, message: string) {

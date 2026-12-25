@@ -169,6 +169,82 @@ test "automatic levels use the whole range" {
     try t.expectError(error.Empty, run(&s, "layer.add_automatic", .{ .kind = "levels" }));
 }
 
+/// A table of `size` steps, made from a function of the input color.
+fn cube(size: usize, comptime f: fn ([3]f32) [3]f32) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.print(gpa, "# made here\nTITLE \"Test\"\n\nLUT_3D_SIZE {d}\r\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n", .{size});
+    const top: f32 = @floatFromInt(size - 1);
+    for (0..size) |b| for (0..size) |g| for (0..size) |r| {
+        const c = f(.{ @as(f32, @floatFromInt(r)) / top, @as(f32, @floatFromInt(g)) / top, @as(f32, @floatFromInt(b)) / top });
+        try out.print(gpa, "{d:.6} {d:.6}\t{d:.6}\n", .{ c[0], c[1], c[2] });
+    };
+    return out.toOwnedSlice(gpa);
+}
+
+fn sameColor(c: [3]f32) [3]f32 {
+    return c;
+}
+fn turnedColor(c: [3]f32) [3]f32 {
+    return .{ c[2], c[0] / 2, 1 - c[1] };
+}
+
+test "color lookup tables" {
+    var s = try new(64, 64, .{ 10, 20, 30 });
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 90, .gray = false } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    const same = try cube(17, sameColor);
+    defer gpa.free(same);
+    try run(&s, "layer.add_lookup", .{ .name = "Same", .text = same });
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+    try run(&s, "layer.delete", .{ .id = 2 });
+
+    const turned = try cube(2, turnedColor);
+    defer gpa.free(turned);
+    try run(&s, "layer.add_lookup", .{ .name = "Turned", .text = turned });
+    const c = before[0..4];
+    const got = try pixel(&s, 0, 0);
+    for (got[0..3], [3]f32{ @floatFromInt(c[2]), @as(f32, @floatFromInt(c[0])) / 2, 255 - @as(f32, @floatFromInt(c[1])) }) |a, b| try t.expect(@abs(@as(f32, @floatFromInt(a)) - b) <= 0.6);
+    // Files, copies and other settings.
+    const look = try image(&s);
+    defer gpa.free(look);
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    try run(&s, "layer.duplicate", .{ .id = cur(&s).active });
+    try run(&s, "layer.delete", .{ .id = cur(&s).active });
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_adjustment", .{ .id = 3, .settings = .{ .invert = struct {}{} } }));
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_adjustment", .{ .settings = .{ .lookup = .{ .size = 2 } } }));
+    try s.addDocument(try format.load(gpa, file), "again");
+    const again = try image(&s);
+    defer gpa.free(again);
+    try t.expectEqualSlices(u8, look, again);
+}
+
+test "damaged lookup tables are refused" {
+    var s = try new(4, 4, .{ 10, 20, 30 });
+    defer s.deinit();
+    const rows = "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n";
+    for ([_]struct { []const u8, anyerror }{
+        .{ "", error.BadFile },
+        .{ "LUT_3D_SIZE 2\n" ++ rows, error.BadFile }, // one is missing
+        .{ "LUT_3D_SIZE 2\n" ++ rows ++ "1 1 1\n1 1 1\n", error.BadFile },
+        .{ "LUT_3D_SIZE 2\n" ++ rows ++ "1 1\n", error.BadFile },
+        .{ "LUT_3D_SIZE 2\n" ++ rows ++ "1 1 nan\n", error.BadFile },
+        .{ "LUT_3D_SIZE 2\n" ++ rows ++ "1 1 x\n", error.BadFile },
+        .{ rows ++ "1 1 1\n", error.BadFile },
+        .{ "LUT_3D_SIZE 1\n0 0 0\n", error.Unsupported },
+        .{ "LUT_3D_SIZE 65\n", error.Unsupported },
+        .{ "LUT_3D_SIZE 99999999999\n", error.BadFile },
+        .{ "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n", error.Unsupported },
+        .{ "LUT_3D_SIZE 2\nDOMAIN_MIN 1 1 1\nDOMAIN_MAX 0 1 1\n" ++ rows ++ "1 1 1\n", error.BadFile },
+    }) |c| try t.expectError(c[1], run(&s, "layer.add_lookup", .{ .name = "Bad", .text = c[0] }));
+    try t.expectEqual(1, cur(&s).nodes.items.len);
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

@@ -334,6 +334,7 @@ fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
         2 => if (d.selection) |*s| s else null,
         3 => if ((try d.node(id)).drawn) |*s| &s.behind else null,
         4 => if ((try d.node(id)).drawn) |*s| (if (s.face) |*f| f else null) else null,
+        5 => if ((try d.node(id)).table) |*p| p else null,
         else => error.InvalidParams,
     };
 }
