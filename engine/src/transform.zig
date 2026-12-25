@@ -164,7 +164,46 @@ pub const Sampler = struct {
     }
 };
 
+/// Whether a matrix only turns by right angles, mirrors, or moves by whole pixels.
+fn exact(m: Matrix) bool {
+    for ([4]f64{ m.a, m.b, m.c, m.d }) |v| if (v != 0 and @abs(v) != 1) return false;
+    for ([2]f64{ m.e, m.f }) |v| if (v != @round(v) or @abs(v) > 1 << 21) return false;
+    return @abs(m.a) == @abs(m.d) and @abs(m.b) == @abs(m.c) and @abs(m.a) != @abs(m.b);
+}
+
+/// Rearranges pixels without changing any.
+fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
+    var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
+    errdefer out.deinit(gpa);
+    const buf = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
+    defer gpa.free(buf);
+    const step = [4]isize{ @intFromFloat(m.a), @intFromFloat(m.b), @intFromFloat(m.c), @intFromFloat(m.d) };
+    var it = p.tiles.iterator();
+    while (it.next()) |e| {
+        const x: f64 = @floatFromInt(e.key_ptr.x * tile.size);
+        const y: f64 = @floatFromInt(e.key_ptr.y * tile.size);
+        const a = m.map(x, y);
+        const b = m.map(x + tile.size, y + tile.size);
+        const to: Rect = .{ .x = @intFromFloat(@min(a[0], b[0])), .y = @intFromFloat(@min(a[1], b[1])), .w = tile.size, .h = tile.size };
+        // Where the first pixel goes, inside the target.
+        const left: isize = if (step[0] + step[2] < 0) tile.size - 1 else 0;
+        const top: isize = if (step[1] + step[3] < 0) tile.size - 1 else 0;
+        const data = e.value_ptr.*.data;
+        for (0..tile.size) |j| for (0..tile.size) |i| {
+            const px = left + step[0] * @as(isize, @intCast(i)) + step[2] * @as(isize, @intCast(j));
+            const py = top + step[1] * @as(isize, @intCast(i)) + step[3] * @as(isize, @intCast(j));
+            const o = @as(usize, @intCast(py * tile.size + px));
+            const from = j * tile.size + i;
+            if (p.bpp == 4) buf[o * 4 ..][0..4].* = data[from * 4 ..][0..4].* else buf[o] = data[from];
+        };
+        try out.write(gpa, to, buf);
+    }
+    out.trim(gpa);
+    return out;
+}
+
 pub fn resample(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
+    if (exact(m)) return rearrange(gpa, p, m);
     var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
     errdefer out.deinit(gpa);
     const s = try Sampler.init(p, m) orelse return out;

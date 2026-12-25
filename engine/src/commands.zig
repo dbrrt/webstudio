@@ -9,6 +9,7 @@ const Work = @import("session.zig").Work;
 const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
 const filter = @import("filter.zig");
+const Merge = @import("merge.zig").Merge;
 const paint = @import("paint.zig");
 const select = @import("select.zig");
 const source = @import("source.zig");
@@ -60,6 +61,7 @@ const SetLayer = struct {
     locked: ?bool = null,
     opacity: ?f32 = null,
     mode: ?Mode = null,
+    clip: ?bool = null,
     mask_enabled: ?bool = null,
 };
 const MoveBy = struct { id: u32, dx: i32, dy: i32 };
@@ -80,7 +82,13 @@ const Bucket = struct { brush: paint.Brush, x: i32, y: i32, tolerance: u8 = 24, 
 const Box = struct { x: f32, y: f32, width: f32, height: f32, combine: select.Combine = .replace };
 const Lasso = struct { points: []const select.Point, combine: select.Combine = .replace };
 const Similar = struct { x: i32, y: i32, tolerance: u8 = 24, contiguous: bool = true, combine: select.Combine = .replace };
-const Feather = struct { radius: f32 };
+const Radius = struct { radius: f32 };
+const Border = struct { width: f32 };
+const FromLayer = struct { id: u32, from: paint.Target = .pixels, combine: select.Combine = .replace };
+const CopySelection = struct { id: u32, cut: bool = false };
+/// Clockwise, in right angles.
+const Rotate = struct { turns: u32 };
+const Flip = struct { axis: enum { horizontal, vertical } };
 
 fn command(comptime name: []const u8, comptime title: []const u8, comptime func: anytype) type {
     return struct {
@@ -101,6 +109,9 @@ const registry = .{
     command("document.crop_to_selection", "Crop to selection", cropToSelection),
     command("document.resize_canvas", "Canvas size", resizeCanvas),
     command("document.resize_image", "Image size", resizeImage),
+    command("document.rotate", "Turn image", rotateImage),
+    command("document.flip", "Flip image", flipImage),
+    command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
     command("layer.add", "Add layer", addLayer),
@@ -114,6 +125,10 @@ const registry = .{
     command("layer.arrange", "Reorder layer", arrangeLayer),
     command("layer.move", "Move", moveLayer),
     command("layer.transform", "Transform", transformLayer),
+    command("layer.merge_down", "Merge down", mergeDown),
+    command("layer.merge", "Merge group and effects", mergeInside),
+    command("layer.add_merged", "Add merged copy", addMerged),
+    command("layer.copy_selection", "Copy selection to layer", copySelection),
     command("layer.clear", "Clear pixels", clearPixels),
     command("layer.rasterize", "Turn into pixels", rasterize),
     command("layer.add_shape", "Add shape", addShape),
@@ -142,7 +157,11 @@ const registry = .{
     command("select.ellipse", "Select ellipse", selectEllipse),
     command("select.lasso", "Select freehand", selectLasso),
     command("select.similar", "Select similar", selectSimilar),
+    command("select.from_layer", "Select layer shape", selectFromLayer),
     command("select.feather", "Feather selection", featherSelection),
+    command("select.grow", "Grow selection", growSelection),
+    command("select.shrink", "Shrink selection", shrinkSelection),
+    command("select.border", "Select edge", selectBorder),
 };
 
 pub const Info = struct { name: []const u8, title: []const u8 };
@@ -269,6 +288,52 @@ fn resizeImage(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
     d.h = p.height;
 }
 
+fn turn(gpa: Allocator, d: *Document, m: transform.Matrix) doc.Error!void {
+    try transform.nodes(gpa, d, 0, m);
+    if (d.selection) |*old| {
+        const p = try transform.resample(gpa, old, m);
+        old.deinit(gpa);
+        d.selection = p;
+    }
+}
+
+fn rotateImage(gpa: Allocator, d: *Document, p: Rotate) doc.Error!void {
+    const w: f64 = @floatFromInt(d.w);
+    const h: f64 = @floatFromInt(d.h);
+    try turn(gpa, d, switch (p.turns) {
+        1 => .{ .a = 0, .b = 1, .c = -1, .d = 0, .e = h },
+        2 => .{ .a = -1, .d = -1, .e = w, .f = h },
+        3 => .{ .a = 0, .b = -1, .c = 1, .d = 0, .f = w },
+        else => return error.InvalidParams,
+    });
+    if (p.turns != 2) std.mem.swap(i32, &d.w, &d.h);
+}
+
+fn flipImage(gpa: Allocator, d: *Document, p: Flip) doc.Error!void {
+    try turn(gpa, d, switch (p.axis) {
+        .horizontal => .{ .a = -1, .e = @floatFromInt(d.w) },
+        .vertical => .{ .d = -1, .f = @floatFromInt(d.h) },
+    });
+}
+
+fn flatten(gpa: Allocator, d: *Document, _: None) doc.Error!Work {
+    return .{ .merge = try .all(gpa, d, false) };
+}
+
+fn addMerged(gpa: Allocator, d: *Document, _: None) doc.Error!Work {
+    return .{ .merge = try .all(gpa, d, true) };
+}
+
+fn mergeDown(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
+    try editable(d, p.id);
+    return .{ .merge = try .down(gpa, d, p.id) };
+}
+
+fn mergeInside(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
+    try editable(d, p.id);
+    return .{ .merge = try .inside(gpa, d, p.id) };
+}
+
 fn addLayer(gpa: Allocator, d: *Document, _: None) doc.Error!void {
     var buf: [32]u8 = undefined;
     _ = try d.add(gpa, .pixel, std.fmt.bufPrint(&buf, "Layer {d}", .{d.next_id}) catch unreachable);
@@ -316,6 +381,10 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
         n.opacity = v;
     }
     if (p.mode) |v| n.mode = v;
+    if (p.clip) |v| {
+        n.clip = v;
+        if (v and d.base(try d.index(p.id)) == null) return error.NothingBelow;
+    }
     if (p.mask_enabled) |v| {
         if (n.mask == null) return error.NoMask;
         n.mask_enabled = v;
@@ -335,14 +404,7 @@ fn deleteLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     try editable(d, p.id);
     const at = try d.index(p.id);
     const parent = d.nodes.items[at].parent;
-    // Descendants are found before anything is removed, while parent links still resolve.
-    var doomed: std.ArrayList(u32) = .empty;
-    defer doomed.deinit(gpa);
-    for (d.nodes.items) |n| if (d.inside(n.id, p.id)) try doomed.append(gpa, n.id);
-    for (doomed.items) |id| {
-        var n = d.nodes.orderedRemove(try d.index(id));
-        n.deinit(gpa);
-    }
+    d.remove(gpa, p.id);
     if (d.node(d.active)) |_| {} else |_| {
         // Prefer the sibling that was just below, then the parent, then the topmost layer.
         d.active = parent;
@@ -364,13 +426,17 @@ fn duplicateLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     if (d.nodes.items.len + ids.items.len > doc.max_nodes) return error.TooLarge;
     try d.nodes.ensureUnusedCapacity(gpa, ids.items.len);
     var pos = at + 1;
+    const joins = if (d.above(at)) |i| d.base(i) != null else false;
     for (ids.items) |pair| {
         var c = try (try d.node(pair[0])).clone(gpa);
         c.id = pair[1];
         for (ids.items) |q| if (q[0] == c.parent) {
             c.parent = q[1];
         };
-        if (pair[0] == p.id) d.active = c.id;
+        if (pair[0] == p.id) {
+            d.active = c.id;
+            c.clip = c.clip or joins;
+        }
         d.nodes.insertAssumeCapacity(pos, c);
         pos += 1;
     }
@@ -380,8 +446,12 @@ fn groupLayer(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     try editable(d, p.id);
     if (d.depth(p.id) + 1 > doc.max_depth) return error.TooLarge;
     d.active = p.id;
-    const g = (try d.add(gpa, .group, "Group")).id;
-    (try d.node(p.id)).parent = g;
+    const g = try d.add(gpa, .group, "Group");
+    // The group takes the layer's place among those clipped to each other.
+    const n = try d.node(p.id);
+    g.clip = n.clip;
+    n.clip = false;
+    n.parent = g.id;
 }
 
 fn arrangeLayer(_: Allocator, d: *Document, p: Arrange) doc.Error!void {
@@ -421,6 +491,58 @@ fn transformLayer(gpa: Allocator, d: *Document, p: Transform) doc.Error!void {
     const cx = @as(f64, @floatFromInt(r.x)) + @as(f64, @floatFromInt(r.w)) / 2;
     const cy = @as(f64, @floatFromInt(r.y)) + @as(f64, @floatFromInt(r.h)) / 2;
     try transform.nodes(gpa, d, p.id, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
+}
+
+/// Puts the selected part of a layer into a new one above it, as it shows through the layer's mask.
+fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void {
+    const s = if (d.selection) |*v| v else return error.NoSelection;
+    if (p.cut) _ = try paint.target(d, p.id, .pixels);
+    const n = try d.node(p.id);
+    if (n.kind != .pixel) return error.NotPaintable;
+    var out: tile.Plane = .{ .bpp = 4 };
+    errdefer out.deinit(gpa);
+    const area = tile.size * tile.size;
+    const buf = try gpa.create(struct { px: [area * 4]u8, sel: [area]u8, mask: [area]u8 });
+    defer gpa.destroy(buf);
+    const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
+    // Cutting replaces tiles, so their places are listed first.
+    var keys: std.ArrayList(tile.Key) = .empty;
+    defer keys.deinit(gpa);
+    try keys.ensureTotalCapacity(gpa, n.pixels.tiles.count());
+    var it = n.pixels.tiles.keyIterator();
+    while (it.next()) |key| keys.appendAssumeCapacity(key.*);
+    for (keys.items) |key| {
+        const r: tile.Rect = .{ .x = key.x * tile.size, .y = key.y * tile.size, .w = tile.size, .h = tile.size };
+        s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, &buf.sel);
+        if (std.mem.allEqual(u8, &buf.sel, 0)) continue;
+        n.pixels.read(r, &buf.px);
+        if (mask) |m| m.read(r, &buf.mask) else @memset(&buf.mask, 255);
+        var any = false;
+        for (buf.sel, buf.mask, 0..) |v, m, i| {
+            const a = &buf.px[i * 4 + 3];
+            a.* = @intCast((@as(u32, a.*) * v * m + 255 * 255 / 2) / (255 * 255));
+            if (a.* == 0) buf.px[i * 4 ..][0..4].* = @splat(0) else any = true;
+        }
+        if (!any) continue;
+        try out.write(gpa, r, &buf.px);
+        if (!p.cut) continue;
+        const t = try n.pixels.writable(gpa, key);
+        for (buf.sel, 0..) |v, i| {
+            const a = &t.data[i * 4 + 3];
+            a.* = @intCast((@as(u32, a.*) * (255 - v) + 127) / 255);
+        }
+    }
+    if (out.tiles.count() == 0) return error.Empty;
+    if (p.cut) n.pixels.trim(gpa);
+    const from = n.*;
+    d.active = p.id;
+    const c = try d.add(gpa, .pixel, from.name);
+    c.pixels = out;
+    c.x = from.x;
+    c.y = from.y;
+    c.opacity = from.opacity;
+    c.mode = from.mode;
+    c.clip = c.clip or from.clip;
 }
 
 fn clearPixels(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
@@ -606,7 +728,54 @@ fn selectSimilar(gpa: Allocator, d: *Document, p: Similar) doc.Error!void {
     try select.combine(gpa, d, buf, p.combine);
 }
 
-fn featherSelection(gpa: Allocator, d: *Document, p: Feather) doc.Error!void {
+fn selectFromLayer(gpa: Allocator, d: *Document, p: FromLayer) doc.Error!void {
+    const n = try d.node(p.id);
+    const from = if (p.from == .mask) (if (n.mask) |*m| m else return error.NoMask) else &n.pixels;
+    if (p.from == .pixels and n.kind != .pixel) return error.NotPaintable;
+    const w: usize = @intCast(d.w);
+    const buf = try gpa.alloc(u8, w * @as(usize, @intCast(d.h)));
+    defer gpa.free(buf);
+    const row = try gpa.alloc(u8, w * from.bpp);
+    defer gpa.free(row);
+    for (0..@intCast(d.h)) |y| {
+        from.read(.{ .x = -n.x, .y = @as(i32, @intCast(y)) - n.y, .w = d.w, .h = 1 }, row);
+        for (buf[y * w ..][0..w], 0..) |*o, x| o.* = if (from.bpp == 1) row[x] else row[x * 4 + 3];
+    }
+    try select.combine(gpa, d, buf, p.combine);
+}
+
+fn growSelection(gpa: Allocator, d: *Document, p: Radius) doc.Error!void {
+    try resizeSelection(gpa, d, p.radius, 0);
+}
+
+fn shrinkSelection(gpa: Allocator, d: *Document, p: Radius) doc.Error!void {
+    try resizeSelection(gpa, d, 0, p.radius);
+}
+
+fn resizeSelection(gpa: Allocator, d: *Document, outward: f32, inward: f32) doc.Error!void {
+    if (d.selection == null) return error.NoSelection;
+    if (!(@max(outward, inward) >= 0.5 and @max(outward, inward) <= 500)) return error.InvalidParams;
+    const buf = try select.dense(gpa, d);
+    defer gpa.free(buf);
+    try select.offset(gpa, d, buf, if (outward > 0) outward else -inward);
+    try select.set(gpa, d, buf);
+}
+
+/// Half of the band lies on each side of the edge.
+fn selectBorder(gpa: Allocator, d: *Document, p: Border) doc.Error!void {
+    if (d.selection == null) return error.NoSelection;
+    if (!(p.width >= 1 and p.width <= 500)) return error.InvalidParams;
+    const inner = try select.dense(gpa, d);
+    defer gpa.free(inner);
+    const outer = try gpa.dupe(u8, inner);
+    defer gpa.free(outer);
+    try select.offset(gpa, d, inner, -p.width / 2);
+    try select.offset(gpa, d, outer, p.width / 2);
+    for (outer, inner) |*o, i| o.* = @min(o.*, 255 - i);
+    try select.set(gpa, d, outer);
+}
+
+fn featherSelection(gpa: Allocator, d: *Document, p: Radius) doc.Error!void {
     if (!(p.radius >= 0.5 and p.radius <= 500)) return error.InvalidParams;
     try select.feather(gpa, d, p.radius);
 }

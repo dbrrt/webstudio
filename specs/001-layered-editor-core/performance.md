@@ -18,6 +18,9 @@ Times include waiting for the GPU to finish. The budget is 16.7 ms at the 95th p
 | Zoom, first pass of each run | 7.7 and 5.6 ms | 18.2 and 15.7 ms | Met in 1 of 2 |
 | Zoom, second pass of each run | 6.4 and 6.1 ms | 13.9 and 11.4 ms | Met |
 
+Measured again on 2026-12-25, after clipping was added, in one run on a quieter machine. The 95th percentiles
+were 3.3, 5.2 and 6.1 ms for the three kinds of painting and 4.8 ms for panning.
+
 After a zoom, the sharp image is prepared over about 80 frames. The longest of them took 66 to 76 ms.
 
 ## Filters, fills and gradients
@@ -40,11 +43,18 @@ Showing the result afterwards took another 52 ms. Run in turns with the version 
 needs between 38% less time (reduce specks) and 15% more (Gaussian blur); a plain solid fill went from
 76 to 104 ms.
 
+Merging works the same way. On 2026-12-25, joining a 4000 × 3000 layer with the one below took 798 ms with a
+longest wait of 44 ms, and flattening both took 784 ms with 33 ms.
+
 ## Work that still blocks the interface
 
 On the same size of layer: selecting similar colors, and changing the layer effects of a very large layer
 (0.7 s for a shadow on a 3000 × 2500 oval, 1.6 s for a 100 px soft one with an outline). The engine can
 already draw effects in steps; the sliders in the panel do not use that yet.
+
+So do these, measured on 2026-12-25 with a 3300 × 2300 oval on 4000 × 3000 pixels: growing 317 ms, shrinking
+164 ms, a band along the edge 334 ms, feathering 305 ms, cutting to a new layer 71 ms, and turning two layers
+98 ms.
 
 One point of a 60 px stroke on a layer with a 12 px shadow takes 4.1 ms at the 95th percentile.
 

@@ -223,7 +223,8 @@ pub const Writer = struct {
         try out.appendSlice(w.gpa, key);
         const opacity: u8 = if (n) |v| @intFromFloat(@round(v.opacity * 255)) else 255;
         const hidden = if (n) |v| !v.visible else false;
-        try out.appendSlice(w.gpa, &.{ opacity, 0, if (hidden) 2 else 0, 0 });
+        const clipped = it.kind != .end and w.d.base(it.node) != null;
+        try out.appendSlice(w.gpa, &.{ opacity, @intFromBool(clipped), if (hidden) 2 else 0, 0 });
         const extra = out.items.len;
         try w.put(u32, 0);
         if (it.mask) |m| {

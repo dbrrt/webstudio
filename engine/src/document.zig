@@ -33,6 +33,8 @@ pub const Error = error{
     Working,
     Generated,
     NoFont,
+    NothingBelow,
+    Empty,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -52,6 +54,8 @@ pub const Node = struct {
     locked: bool = false,
     opacity: f32 = 1,
     mode: Mode = .normal,
+    /// Shows only where the layer below does; see `Document.base`.
+    clip: bool = false,
     x: i32 = 0,
     y: i32 = 0,
     pixels: Plane = .{ .bpp = 4 },
@@ -150,7 +154,51 @@ pub const Document = struct {
         return false;
     }
 
-    /// Adds a node directly above the active one and makes it active.
+    /// The next node above or below the one at `i`, inside the same parent.
+    fn beside(d: *const Document, i: usize, up: bool) ?usize {
+        var j = i;
+        while (if (up) j + 1 < d.nodes.items.len else j > 0) {
+            j = if (up) j + 1 else j - 1;
+            if (d.nodes.items[j].parent == d.nodes.items[i].parent) return j;
+        }
+        return null;
+    }
+
+    pub fn above(d: *const Document, i: usize) ?usize {
+        return d.beside(i, true);
+    }
+
+    pub fn below(d: *const Document, i: usize) ?usize {
+        return d.beside(i, false);
+    }
+
+    /// What the node at `i` is clipped to: the nearest sibling below that is not clipped. Without one, or
+    /// where that is an adjustment, clipping has no effect.
+    pub fn base(d: *const Document, i: usize) ?usize {
+        if (!d.nodes.items[i].clip) return null;
+        var at = d.below(i);
+        while (at) |j| : (at = d.below(j)) {
+            const n = &d.nodes.items[j];
+            if (!n.clip) return if (n.kind == .adjustment) null else j;
+        }
+        return null;
+    }
+
+    /// Removes a node and everything inside it. The active node has to be set afterwards.
+    pub fn remove(d: *Document, gpa: Allocator, id: u32) void {
+        // Contents go first, while parent links still resolve.
+        var i: usize = 0;
+        while (i < d.nodes.items.len) {
+            if (d.nodes.items[i].parent == id) {
+                d.remove(gpa, d.nodes.items[i].id);
+                i = 0;
+            } else i += 1;
+        }
+        var n = d.nodes.orderedRemove(d.index(id) catch return);
+        n.deinit(gpa);
+    }
+
+    /// Adds a node directly above the active one and makes it active. Between clipped nodes it is clipped too.
     pub fn add(d: *Document, gpa: Allocator, kind: Kind, name: []const u8) !*Node {
         if (d.nodes.items.len >= max_nodes) return error.TooLarge;
         var parent: u32 = 0;
@@ -162,6 +210,9 @@ pub const Document = struct {
         }
         var n: Node = .{ .id = d.next_id, .parent = parent, .kind = kind, .name = try gpa.dupe(u8, name) };
         errdefer n.deinit(gpa);
+        if (d.active != 0) if (d.above(pos - 1)) |j| {
+            n.clip = d.nodes.items[j].clip and d.base(j) != null;
+        };
         try d.nodes.insert(gpa, pos, n);
         d.next_id += 1;
         d.active = n.id;

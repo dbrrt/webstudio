@@ -2,7 +2,7 @@
   import { documentName, download } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
   import { fromHex } from "../color.ts";
-  import { encode } from "../images.ts";
+  import { encodeDocument } from "../images.ts";
   import Modal from "./Modal.svelte";
   let { app, done }: { app: App; done: () => void } = $props();
 
@@ -37,14 +37,9 @@
         const progress = (part: number) => {
           if (!stale) status = `Preparing the image, ${Math.round(part * 100)}%`;
         };
-        let out: Blob;
-        if (type === "png") out = new Blob([await app.engine.job("png", { scale: s, progress })], { type: "image/png" });
-        else if (type === "psd") out = new Blob([await app.engine.job("psd", { progress })], { type: "image/vnd.adobe.photoshop" });
-        else {
-          const px = await app.engine.job("rgba", { scale: s, progress, ...(type === "jpeg" ? { fill: fromHex(color) } : {}) });
-          if (stale) return;
-          out = await encode(new Uint8ClampedArray(px.buffer), w, h, `image/${type}`, q);
-        }
+        const out = type === "psd"
+          ? new Blob([await app.engine.job("psd", { progress })], { type: "image/vnd.adobe.photoshop" })
+          : await encodeDocument(app.engine, doc, type, { scale: s, quality: q, fill: fromHex(color), progress });
         if (stale) return;
         blob = out;
         const kb = out.size / 1024;

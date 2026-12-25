@@ -72,6 +72,9 @@ const Record = struct {
     mode: Mode,
     opacity: u8,
     hidden: bool,
+    clip: bool,
+    /// Whether this was an adjustment, which is not kept.
+    adjusts: bool = false,
     name: []const u8,
     section: Section = .none,
     mask: ?Bounds = null,
@@ -80,10 +83,10 @@ const Record = struct {
 };
 
 const modes = std.StaticStringMap(Mode).initComptime(.{
-    .{ "norm", .normal },      .{ "mul ", .multiply },   .{ "scrn", .screen },     .{ "over", .overlay },
-    .{ "dark", .darken },      .{ "lite", .lighten },    .{ "div ", .color_dodge }, .{ "idiv", .color_burn },
-    .{ "hLit", .hard_light },  .{ "sLit", .soft_light }, .{ "diff", .difference }, .{ "smud", .exclusion },
-    .{ "hue ", .hue },         .{ "sat ", .saturation }, .{ "colr", .color },      .{ "lum ", .luminosity },
+    .{ "norm", .normal },     .{ "mul ", .multiply },   .{ "scrn", .screen },      .{ "over", .overlay },
+    .{ "dark", .darken },     .{ "lite", .lighten },    .{ "div ", .color_dodge }, .{ "idiv", .color_burn },
+    .{ "hLit", .hard_light }, .{ "sLit", .soft_light }, .{ "diff", .difference },  .{ "smud", .exclusion },
+    .{ "hue ", .hue },        .{ "sat ", .saturation }, .{ "colr", .color },       .{ "lum ", .luminosity },
 });
 
 pub fn modeKey(m: Mode) []const u8 {
@@ -144,12 +147,13 @@ fn record(arena: Allocator, r: *Reader, w: *Warnings) !Record {
         .mode = modes.get(key) orelse .normal,
         .opacity = (try r.take(1))[0],
         .hidden = undefined,
+        .clip = undefined,
         .name = "Layer",
     };
     if (std.mem.eql(u8, key, "pass")) {
         w.add("Pass-through groups are blended as separate images.");
     } else if (modes.get(key) == null) w.add("Some blend modes were replaced with Normal.");
-    if ((try r.take(1))[0] != 0) w.add("Clipping between layers was left out.");
+    out.clip = (try r.take(1))[0] != 0;
     out.hidden = (try r.take(1))[0] & 2 != 0;
     _ = try r.take(1);
     var extra = try r.sub(try r.int(u32));
@@ -179,7 +183,10 @@ fn record(arena: Allocator, r: *Reader, w: *Warnings) !Record {
                 3 => .end,
                 else => .none,
             };
-        } else if (lost.get(k)) |message| w.add(message);
+        } else if (lost.get(k)) |message| {
+            w.add(message);
+            if (std.mem.startsWith(u8, message, "Adjustment")) out.adjusts = true;
+        }
     }
     return out;
 }
@@ -259,8 +266,11 @@ fn readLayers(gpa: Allocator, arena: Allocator, d: *Document, r: *Reader, w: *Wa
     // Records run bottom to top: a group's end marker comes first and its folder record last.
     var stack: [doc.max_depth]u32 = undefined;
     var depth: usize = 0;
+    // Whether the layer that others can be clipped to was not kept, at each depth.
+    var loose: [doc.max_depth + 1]bool = @splat(false);
     for (records) |rec| {
         if (rec.section == .end) {
+            if (depth < stack.len) loose[depth + 1] = false;
             if (depth == stack.len) return error.Unsupported;
             d.active = 0;
             const g = try d.add(gpa, .group, "Group");
@@ -284,6 +294,10 @@ fn readLayers(gpa: Allocator, arena: Allocator, d: *Document, r: *Reader, w: *Wa
         n.visible = !rec.hidden;
         n.opacity = @as(f32, @floatFromInt(rec.opacity)) / 255;
         n.mode = rec.mode;
+        // What was clipped to an adjustment would disappear with it.
+        const base = &loose[depth];
+        if (!rec.clip) base.* = rec.adjusts;
+        n.clip = rec.clip and !base.*;
         const px: ?[]u8 = if (rec.bounds.empty() or n.kind != .pixel) null else try gpa.alloc(u8, rec.bounds.count() * 4);
         defer if (px) |p| gpa.free(p);
         if (px) |p| @memset(p, 255);

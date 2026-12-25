@@ -58,6 +58,8 @@ export interface Layer {
   locked: boolean;
   opacity: number;
   mode: Mode;
+  /** Shows only where the layer below does; see `baseOf`. */
+  clip: boolean;
   x: number;
   y: number;
   mask: boolean;
@@ -81,6 +83,14 @@ export interface Doc {
   redo: string | null;
 }
 
+/** What a layer is clipped to, or null when it is not; see `Document.base` in the engine. */
+export function baseOf(doc: Doc, layer: Layer): Layer | null {
+  if (!layer.clip) return null;
+  const siblings = doc.layers.filter((l) => l.parent === layer.parent);
+  const base = siblings.slice(0, siblings.indexOf(layer)).findLast((l) => !l.clip);
+  return base && base.kind !== "adjustment" ? base : null;
+}
+
 export interface State {
   documents: { id: number; name: string; revision: number }[];
   active: Doc | null;
@@ -102,6 +112,9 @@ export interface Brush {
   /** Where clone and heal take pixels from, relative to where they put them. */
   offset?: [number, number];
 }
+
+/** Told about each change that was made: a command, or null for one that is not a command. */
+export type OnStep = (name: string | null, params: object, how: { coalesce: string; replace: boolean }) => void;
 
 export interface Tile {
   x: number;
@@ -174,6 +187,9 @@ export class Engine {
   /** Identifies the change in progress. */
   #change: object | null = null;
   #x: Exports;
+  onStep: OnStep | null = null;
+  /** The stroke in progress, while someone listens. */
+  #stroke: { brush: Brush; points: number[][] } | null = null;
 
   private constructor(exports: Exports) {
     this.#x = exports;
@@ -232,6 +248,7 @@ export class Engine {
   command(name: string, params: object = {}, coalesce = ""): void {
     this.#changed();
     this.#check(this.#with([JSON.stringify({ name, params, coalesce })], this.#x.ws_command));
+    this.onStep?.(name, params, { coalesce, replace: false });
   }
 
   /**
@@ -239,8 +256,8 @@ export class Engine {
    * stays as it is until the end. With `replace`, the change starts from the state before the newest one
    * and takes its place. Returns false when it was canceled.
    */
-  async change(name: string, params: object = {}, { replace = false, progress }: { replace?: boolean; progress?: (part: number) => void } = {}): Promise<boolean> {
-    let status = this.#with([JSON.stringify({ name, params, replace })], this.#x.ws_change_start);
+  async change(name: string, params: object = {}, { replace = false, coalesce = "", progress }: { replace?: boolean; coalesce?: string; progress?: (part: number) => void } = {}): Promise<boolean> {
+    let status = this.#with([JSON.stringify({ name, params, replace, coalesce })], this.#x.ws_change_start);
     if (status === 1) this.#check(status);
     const mine = (this.#change = {});
     // Short changes finish at once, so that nothing else can come in between.
@@ -251,6 +268,7 @@ export class Engine {
         this.#change = null;
         this.#check(status);
         this.#changed();
+        this.onStep?.(name, params, { coalesce, replace });
         return true;
       }
       progress?.(this.#x.ws_change_progress());
@@ -284,6 +302,7 @@ export class Engine {
   addImage(px: Uint8Array, w: number, h: number, name: string, asDocument: boolean): void {
     this.#changed();
     this.#check(this.#with([px, name], (p, _n, s, sn) => this.#x.ws_add_image(p!, w, h, s!, sn!, asDocument ? 1 : 0)));
+    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
   }
 
   open(file: Uint8Array, name: string): string[] {
@@ -361,15 +380,20 @@ export class Engine {
   strokeBegin(brush: Brush): void {
     this.#changed();
     this.#check(this.#with([JSON.stringify(brush)], this.#x.ws_stroke_begin));
+    this.#stroke = this.onStep ? { brush, points: [] } : null;
   }
 
   strokePoint(x: number, y: number, pressure: number): void {
     this.version++;
     this.#check(this.#x.ws_stroke_point(x, y, pressure));
+    this.#stroke?.points.push([x, y, pressure]);
   }
 
   strokeEnd(keep: boolean): void {
     this.#changed();
+    const stroke = this.#stroke;
+    this.#stroke = null;
     this.#check(this.#x.ws_stroke_end(keep ? 1 : 0));
+    if (keep && stroke) this.onStep?.("paint.stroke", stroke, { coalesce: "", replace: false });
   }
 }

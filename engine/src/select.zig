@@ -247,3 +247,74 @@ fn box(buf: []u8, step: usize, n: usize, r: usize, line: []u8) void {
         buf[i * step] = @intCast((sum + span / 2) / span);
     }
 }
+
+/// Moves the edge outward by `by` pixels, or inward when negative. Corners become round, and the edge of
+/// the document is not treated as an edge of the selection.
+pub fn offset(gpa: Allocator, d: *const Document, buf: []u8, by: f32) !void {
+    if (by < 0) for (buf) |*v| {
+        v.* = 255 - v.*;
+    };
+    try grow(gpa, buf, @intCast(d.w), @intCast(d.h), @abs(by));
+    if (by < 0) for (buf) |*v| {
+        v.* = 255 - v.*;
+    };
+}
+
+/// Finds the distance to the nearest covered pixel, first along columns and then across them, in a time
+/// that does not depend on the radius (Meijster, Roerdink and Hesselink, 2000).
+fn grow(gpa: Allocator, buf: []u8, w: usize, h: usize, radius: f32) !void {
+    const far = 40000; // more than any distance in a document
+    const dist = try gpa.alloc(u16, buf.len);
+    defer gpa.free(dist);
+    for (buf, dist, 0..) |v, *o, i| o.* = if (v >= 128) 0 else if (i < w) far else @min(far, dist[i - w] + 1);
+    var i = buf.len - w;
+    while (i > 0) {
+        i -= 1;
+        dist[i] = @min(dist[i], dist[i + w] + 1);
+    }
+    // The columns that are nearest somewhere in the row, and where each one starts to be.
+    const near = try gpa.alloc(i64, w);
+    defer gpa.free(near);
+    const from = try gpa.alloc(i64, w);
+    defer gpa.free(from);
+    const limit: i64 = @intFromFloat(@ceil((radius + 1) * (radius + 1)));
+    for (0..h) |y| {
+        const g = dist[y * w ..][0..w];
+        const square = struct {
+            fn f(row: []const u16, x: i64, c: i64) i64 {
+                const v: i64 = row[@intCast(c)];
+                return (x - c) * (x - c) + v * v;
+            }
+        }.f;
+        var n: usize = 1;
+        near[0] = 0;
+        from[0] = 0;
+        for (1..w) |xi| {
+            const x: i64 = @intCast(xi);
+            while (n > 0 and square(g, from[n - 1], near[n - 1]) > square(g, from[n - 1], x)) n -= 1;
+            if (n == 0) {
+                near[0] = x;
+                from[0] = 0;
+                n = 1;
+                continue;
+            }
+            const c = near[n - 1];
+            const at = 1 + @divFloor(square(g, 0, x) - square(g, 0, c), 2 * (x - c));
+            if (at >= @as(i64, @intCast(w))) continue;
+            near[n] = x;
+            from[n] = at;
+            n += 1;
+        }
+        var x = w;
+        while (x > 0) {
+            x -= 1;
+            const d2 = square(g, @intCast(x), near[n - 1]);
+            if (d2 < limit) {
+                const k = std.math.clamp(radius + 1 - @sqrt(@as(f32, @floatFromInt(d2))), 0, 1);
+                const o = &buf[y * w + x];
+                o.* = @max(o.*, @as(u8, @intFromFloat(@round(k * 255))));
+            }
+            if (x == from[n - 1]) n -= 1;
+        }
+    }
+}

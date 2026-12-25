@@ -246,7 +246,8 @@ another supported browser, and compare structure and pixels.
 - Documents in this slice are 8 bits per channel, edited in sRGB.
 - Desktop browsers with a mouse, trackpad or pen come first. Phone layouts are out of scope.
 - The interface is in English first, with text kept ready for translation.
-- Features 004 to 007 add filters, shapes, text, retouching, layer styles and PSD writing. The following
+- Features 004 to 010 add filters, shapes, text, retouching, layer styles, PSD writing, clipping, merging,
+  and recordings that can be played on many files. The following
   belong to later specifications: vector paths; smart objects; subject selection; 16- and 32-bit, CMYK
-  and Lab documents; soft proofing; PSB and other layered formats; recorded actions, batch processing, command-line and agent control.
+  and Lab documents; soft proofing; PSB and other layered formats; command-line and agent control.
 - Accounts, cloud storage, live collaboration and generative image features are not part of the goal.

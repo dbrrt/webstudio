@@ -1,4 +1,4 @@
-import { MODES, PLANE, type Doc, type Engine, type Layer, type Settings, type Tile } from "./engine.ts";
+import { baseOf, MODES, PLANE, type Doc, type Engine, type Layer, type Settings, type Tile } from "./engine.ts";
 import { COMBINE_FRAGMENT, FULL_VERTEX, PRESENT_FRAGMENT, TILE_FRAGMENT, TILE_VERTEX } from "./shaders.ts";
 
 const SIZE = 256;
@@ -34,6 +34,8 @@ interface Piece {
 const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
 /** The planes that show a pixel layer: its effects, then its pixels, which a color overlay replaces. */
 const planes = (l: Layer): number[] => [...(l.style ? [PLANE.behind] : []), l.style?.overlay ? PLANE.face : PLANE.pixels];
+
+const shows = (l: Layer) => l.visible && l.opacity > 0;
 
 interface Target {
   fbo: WebGLFramebuffer;
@@ -274,9 +276,10 @@ export class Renderer {
 
   /**
    * Draws the visible tiles of one plane into the bound target. With `layer`, its mask, opacity and
-   * blend mode apply; modes other than normal read the image below from `back`.
+   * blend mode apply; modes other than normal read the image below from `back`. With `clip`, only what is
+   * already there is painted on.
    */
-  #tiles(id: number, plane: number, x: number, y: number, view: View, layer?: Layer, back?: Target, fill = 0): void {
+  #tiles(id: number, plane: number, x: number, y: number, view: View, layer?: Layer, back?: Target, fill = 0, clip = false): void {
     const gl = this.#gl;
     const p = this.#tile;
     const [w, h] = this.#size as [number, number];
@@ -293,7 +296,9 @@ export class Renderer {
     gl.uniform1i(p.at("u_straight"), lod === EXACT && colored(plane) ? 1 : 0);
     this.#bind(1, this.#blank);
     this.#bind(2, back?.tex ?? this.#blank);
+    gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
     if (layer && mode === 0) gl.enable(gl.BLEND);
+    if (clip) gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     const span = SIZE << Math.max(0, lod); // document pixels per piece
     const size = span * view.scale;
     for (const t of this.#split(id, plane, lod, fill)) {
@@ -313,6 +318,7 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     gl.disable(gl.BLEND);
+    if (clip) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   #bind(unit: number, tex: WebGLTexture): void {
@@ -339,70 +345,97 @@ export class Renderer {
   }
 
   #group(doc: Doc, parent: number, view: View, keep = true): Target {
-    const gl = this.#gl;
     let back: Target | null = null;
     let key = "";
+    // Layers that are clipped to each other are drawn together, so nothing can be reused in between.
+    const active = parent === 0 && keep ? doc.layers.find((l) => l.id === doc.layer) : undefined;
+    const from = active && (baseOf(doc, active) ?? active).id;
     if (parent === 0 && keep) {
-      key = [this.engine.structure, doc.id, doc.layer, view.x, view.y, view.scale].join();
+      key = [this.engine.structure, doc.id, from, view.x, view.y, view.scale].join();
       if (this.#below?.key === key) back = this.#copy(this.#below.image);
     }
     let skip = back !== null;
     back ??= this.#take();
-    for (const layer of doc.layers) {
-      if (layer.parent !== parent) continue;
-      if (key && layer.id === doc.layer) {
+    const siblings = doc.layers.filter((l) => l.parent === parent);
+    for (const [i, layer] of siblings.entries()) {
+      if (baseOf(doc, layer)) continue;
+      if (key && layer.id === from) {
         if (!skip) {
           if (this.#below) this.#free.push(this.#below.image);
           this.#below = { key, image: this.#copy(back) };
         }
         skip = false;
       }
-      if (skip || !layer.visible || layer.opacity <= 0) continue;
-      const masked = layer.mask && layer.mask_enabled;
-      if (layer.kind === "pixel") {
-        const [face, behind] = planes(layer).reverse() as [number, number?];
-        if (behind !== undefined) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
-          this.#tiles(layer.id, behind, layer.x, layer.y, view, { ...layer, mode: "normal" });
-        }
-        let below: Target | undefined;
-        if (layer.mode !== "normal") {
-          below = back;
-          back = this.#copy(below);
-        }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
-        this.#tiles(layer.id, face, layer.x, layer.y, view, layer, below);
-        if (below) this.#free.push(below);
+      if (skip || !shows(layer)) continue;
+      const next = siblings.findIndex((l, j) => j > i && !l.clip);
+      const clipped = layer.kind === "adjustment" ? [] : siblings.slice(i + 1, next < 0 ? undefined : next).filter(shows);
+      if (!clipped.length) {
+        back = this.#layer(doc, layer, view, back);
         continue;
       }
-      const source: Target | null = layer.kind === "group" ? this.#group(doc, layer.id, view) : null;
-      let mask: Target | null = null;
-      if (masked) {
-        mask = this.#take(layer.mask_fill / 255);
-        this.#tiles(layer.id, PLANE.mask, layer.x, layer.y, view, undefined, undefined, layer.mask_fill);
-      }
-      const a = layer.adjustment;
-      const lut = a ? this.#lut(layer) : null;
-      const out = this.#target();
-      const p = this.#combine;
-      gl.useProgram(p.id);
-      this.#bind(0, back.tex);
-      this.#bind(1, (source ?? back).tex);
-      this.#bind(2, (mask ?? back).tex);
-      this.#bind(3, lut ?? back.tex);
-      for (const [i, name] of ["u_back", "u_source", "u_mask", "u_lut"].entries()) gl.uniform1i(p.at(name), i);
-      gl.uniform1i(p.at("u_mode"), MODES.indexOf(layer.mode));
-      const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
-      gl.uniform1i(p.at("u_kind"), kind);
-      gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
-      gl.uniform1i(p.at("u_stepped"), a && ("threshold" in a || "posterize" in a) ? 1 : 0);
-      gl.uniform1f(p.at("u_opacity"), layer.opacity);
-      gl.uniform1i(p.at("u_masked"), masked ? 1 : 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      for (const t of [back, source, mask]) if (t) this.#free.push(t);
-      back = out;
+      // Effects lie below everything that is clipped.
+      if (layer.style) this.#effects(layer, view, back);
+      let joint = this.#layer(doc, { ...layer, opacity: 1, mode: "normal" }, view, this.#take(), "base");
+      for (const l of clipped) joint = this.#layer(doc, l, view, joint, "clipped");
+      back = this.#merge(back, joint, null, layer, false);
     }
     return back;
+  }
+
+  #effects(layer: Layer, view: View, back: Target, clip = false): void {
+    this.#gl.bindFramebuffer(this.#gl.FRAMEBUFFER, back.fbo);
+    this.#tiles(layer.id, PLANE.behind, layer.x, layer.y, view, { ...layer, mode: "normal" }, undefined, 0, clip);
+  }
+
+  /** Draws a layer onto `back`, which must not be used afterwards, and returns the result. */
+  #layer(doc: Doc, layer: Layer, view: View, back: Target, how: "plain" | "base" | "clipped" = "plain"): Target {
+    const gl = this.#gl;
+    const clip = how === "clipped";
+    if (layer.kind === "pixel") {
+      if (layer.style && how !== "base") this.#effects(layer, view, back, clip);
+      let below: Target | undefined;
+      if (layer.mode !== "normal") {
+        below = back;
+        back = this.#copy(below);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
+      this.#tiles(layer.id, planes(layer).at(-1)!, layer.x, layer.y, view, layer, below, 0, clip);
+      if (below) this.#free.push(below);
+      return back;
+    }
+    const source = layer.kind === "group" ? this.#group(doc, layer.id, view) : null;
+    let mask: Target | null = null;
+    if (layer.mask && layer.mask_enabled) {
+      mask = this.#take(layer.mask_fill / 255);
+      this.#tiles(layer.id, PLANE.mask, layer.x, layer.y, view, undefined, undefined, layer.mask_fill);
+    }
+    return this.#merge(back, source, mask, layer, clip);
+  }
+
+  /** Puts an image onto `back` with a layer's settings or, without one, the layer's adjustment. */
+  #merge(back: Target, source: Target | null, mask: Target | null, layer: Layer, clip: boolean): Target {
+    const gl = this.#gl;
+    const a = layer.adjustment;
+    const lut = a ? this.#lut(layer) : null;
+    const out = this.#target();
+    const p = this.#combine;
+    gl.useProgram(p.id);
+    this.#bind(0, back.tex);
+    this.#bind(1, (source ?? back).tex);
+    this.#bind(2, (mask ?? back).tex);
+    this.#bind(3, lut ?? back.tex);
+    for (const [i, name] of ["u_back", "u_source", "u_mask", "u_lut"].entries()) gl.uniform1i(p.at(name), i);
+    gl.uniform1i(p.at("u_mode"), MODES.indexOf(layer.mode));
+    const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
+    gl.uniform1i(p.at("u_kind"), kind);
+    gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
+    gl.uniform1i(p.at("u_stepped"), a && ("threshold" in a || "posterize" in a) ? 1 : 0);
+    gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
+    gl.uniform1f(p.at("u_opacity"), layer.opacity);
+    gl.uniform1i(p.at("u_masked"), mask ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const t of [back, source, mask]) if (t) this.#free.push(t);
+    return out;
   }
 
   /** After panning by whole pixels, moves the finished image and composites only the exposed strips. */

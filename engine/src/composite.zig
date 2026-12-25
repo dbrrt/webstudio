@@ -5,6 +5,7 @@ const tile = @import("tile.zig");
 const Rect = tile.Rect;
 const bl = @import("blend.zig");
 const Document = @import("document.zig").Document;
+const Node = @import("document.zig").Node;
 
 const area = tile.size * tile.size;
 const Buf = [area][4]f32;
@@ -26,60 +27,116 @@ fn over(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
     return r;
 }
 
+/// Places `s` over `b` only where `b` is, which keeps the transparency of `b`.
+fn atop(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
+    if (s[3] <= 0 or b[3] <= 0) return b;
+    const m = bl.blend(mode, .{ b[0] / b[3], b[1] / b[3], b[2] / b[3] }, .{ s[0] / s[3], s[1] / s[3], s[2] / s[3] });
+    var r = b;
+    for (0..3) |i| r[i] = b[i] * (1 - s[3]) + s[3] * b[3] * m[i];
+    return r;
+}
+
+const Scratch = struct { pixels: [area * 4]u8, behind: [area * 4]u8, mask: [area]u8 };
+
+const How = enum {
+    /// On top of what is there.
+    plain,
+    /// Into an empty image, which later goes onto the others with the node's opacity and mode.
+    base,
+    /// Only where that image has something.
+    clipped,
+};
+
+/// Draws one node into `out`. The effects of a base lie below it, so they go into `under`.
+fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, out: *Buf, under: *Buf, scratch: *Scratch) error{OutOfMemory}!void {
+    const count: usize = @intCast(r.w * r.h);
+    const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
+    const lut = if (n.adjustment) |a| a.table() else undefined;
+    const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
+    if (mask) |m| m.read(local, &scratch.mask);
+    const drawn = if (n.drawn) |*s| s else null;
+    if (n.kind == .pixel) {
+        const face = if (drawn) |s| (if (s.face) |*f| f else &n.pixels) else &n.pixels;
+        face.read(local, &scratch.pixels);
+        if (drawn) |s| s.behind.read(local, &scratch.behind);
+    }
+    var group: ?*Buf = null;
+    defer if (group) |g| gpa.destroy(g);
+    if (n.kind == .group) {
+        group = try gpa.create(Buf);
+        try nodes(gpa, d, n.id, r, group.?);
+    }
+    const put = if (how == .clipped) &atop else &over;
+    const mode: bl.Mode = if (how == .base) .normal else n.mode;
+    for (0..count) |i| {
+        var cover: f32 = if (mask != null) unit(scratch.mask[i]) else 1;
+        if (cover <= 0) continue;
+        const k = cover * n.opacity;
+        if (how != .base) cover = k;
+        switch (n.kind) {
+            .pixel => {
+                if (drawn != null) {
+                    const to = if (how == .base) under else out;
+                    to[i] = put(.normal, to[i], premultiplied(scratch.behind[i * 4 ..][0..4].*, k));
+                }
+                out[i] = put(mode, out[i], premultiplied(scratch.pixels[i * 4 ..][0..4].*, cover));
+            },
+            .group => {
+                const g = group.?[i];
+                out[i] = put(mode, out[i], .{ g[0] * cover, g[1] * cover, g[2] * cover, g[3] * cover });
+            },
+            .adjustment => {
+                const b = out[i];
+                if (b[3] <= 0) continue;
+                const c: bl.Rgb = .{ b[0] / b[3], b[1] / b[3], b[2] / b[3] };
+                const m = bl.blend(n.mode, c, n.adjustment.?.apply(&lut, c));
+                for (0..3) |j| out[i][j] = b[j] + (m[j] * b[3] - b[j]) * k;
+            },
+        }
+    }
+}
+
+fn premultiplied(p: [4]u8, k: f32) [4]f32 {
+    const a = unit(p[3]) * k;
+    return .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a };
+}
+
+fn shows(n: *const Node) bool {
+    return n.visible and n.opacity > 0;
+}
+
 /// `r` is at most one tile in size.
 fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) error{OutOfMemory}!void {
     @memset(out, @splat(0));
-    const w: usize = @intCast(r.w);
-    const h: usize = @intCast(r.h);
-    const scratch = try gpa.create(struct { pixels: [area * 4]u8, behind: [area * 4]u8, mask: [area]u8 });
+    const count: usize = @intCast(r.w * r.h);
+    const scratch = try gpa.create(Scratch);
     defer gpa.destroy(scratch);
-    for (d.nodes.items) |*n| {
-        if (n.parent != parent or !n.visible or n.opacity <= 0) continue;
-        const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
-        const lut = if (n.adjustment) |a| a.table() else undefined;
-        const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
-        if (mask) |m| m.read(local, &scratch.mask);
-        const drawn = if (n.drawn) |*s| s else null;
-        if (n.kind == .pixel) {
-            const face = if (drawn) |s| (if (s.face) |*f| f else &n.pixels) else &n.pixels;
-            face.read(local, &scratch.pixels);
-            if (drawn) |s| s.behind.read(local, &scratch.behind);
+    var joint: ?*Buf = null;
+    defer if (joint) |j| gpa.destroy(j);
+    for (d.nodes.items, 0..) |*n, i| {
+        if (n.parent != parent or !shows(n) or d.base(i) != null) continue;
+        // What is clipped to this node, if anything of it shows.
+        var at = if (n.kind == .adjustment) null else d.above(i);
+        const first = while (at) |j| : (at = d.above(j)) {
+            if (!d.nodes.items[j].clip) break null;
+            if (shows(&d.nodes.items[j])) break j;
+        } else null;
+        if (first == null) {
+            try draw(gpa, d, n, r, .plain, out, out, scratch);
+            continue;
         }
-        var group: ?*Buf = null;
-        defer if (group) |g| gpa.destroy(g);
-        if (n.kind == .group) {
-            group = try gpa.create(Buf);
-            try nodes(gpa, d, n.id, r, group.?);
+        const g = joint orelse try gpa.create(Buf);
+        joint = g;
+        @memset(g, @splat(0));
+        try draw(gpa, d, n, r, .base, g, out, scratch);
+        at = first;
+        while (at) |j| : (at = d.above(j)) {
+            const c = &d.nodes.items[j];
+            if (!c.clip) break;
+            if (shows(c)) try draw(gpa, d, c, r, .clipped, g, g, scratch);
         }
-        for (0..h) |yi| for (0..w) |xi| {
-            const i = yi * w + xi;
-            var k = n.opacity;
-            if (mask != null) k *= unit(scratch.mask[i]);
-            if (k <= 0) continue;
-            switch (n.kind) {
-                .pixel => {
-                    if (drawn != null) {
-                        const p = scratch.behind[i * 4 ..][0..4].*;
-                        const a = unit(p[3]) * k;
-                        out[i] = over(.normal, out[i], .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a });
-                    }
-                    const p = scratch.pixels[i * 4 ..][0..4].*;
-                    const a = unit(p[3]) * k;
-                    out[i] = over(n.mode, out[i], .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a });
-                },
-                .group => {
-                    const g = group.?[i];
-                    out[i] = over(n.mode, out[i], .{ g[0] * k, g[1] * k, g[2] * k, g[3] * k });
-                },
-                .adjustment => {
-                    const b = out[i];
-                    if (b[3] <= 0) continue;
-                    const c: bl.Rgb = .{ b[0] / b[3], b[1] / b[3], b[2] / b[3] };
-                    const m = bl.blend(n.mode, c, n.adjustment.?.apply(&lut, c));
-                    for (0..3) |j| out[i][j] = b[j] + (m[j] * b[3] - b[j]) * k;
-                },
-            }
-        };
+        const k = n.opacity;
+        for (out[0..count], g[0..count]) |*o, p| o.* = over(n.mode, o.*, .{ p[0] * k, p[1] * k, p[2] * k, p[3] * k });
     }
 }
 

@@ -1,4 +1,7 @@
 /** Decoding and encoding with the browser's own codecs. */
+import type { Engine } from "./engine.ts";
+
+export type ImageType = "png" | "jpeg" | "webp";
 
 export interface Pixels {
   data: Uint8Array<ArrayBuffer>;
@@ -51,7 +54,7 @@ function readCanvas(bitmap: ImageBitmap): Pixels {
   return { data: new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
 }
 
-export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: "image/jpeg" | "image/webp", quality: number): Promise<Blob> {
+async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: "image/jpeg" | "image/webp", quality: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("There is not enough memory to export this image.");
@@ -59,4 +62,14 @@ export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, 
   const blob = await canvas.convertToBlob({ type, quality });
   if (blob.type !== type) throw new Error("This browser cannot write that format. Choose PNG or JPEG.");
   return blob;
+}
+
+/** Flattens the active document into an image file. */
+export async function encodeDocument(engine: Engine, doc: { width: number; height: number }, type: ImageType,
+  { scale = 1, quality = 0.9, fill = [255, 255, 255], progress }: { scale?: number; quality?: number; fill?: readonly number[]; progress?: (part: number) => void } = {}): Promise<Blob> {
+  if (type === "png") return new Blob([await engine.job("png", { scale, progress })], { type: "image/png" });
+  // JPEG has no transparency.
+  const px = await engine.job("rgba", { scale, progress, ...(type === "jpeg" ? { fill } : {}) });
+  const [w, h] = [doc.width, doc.height].map((v) => Math.max(1, Math.round(v * scale))) as [number, number];
+  return encode(new Uint8ClampedArray(px.buffer), w, h, `image/${type}`, quality);
 }
