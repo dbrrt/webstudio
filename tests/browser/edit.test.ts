@@ -89,6 +89,7 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { color_balance: { low_red: 40, mid_green: -60, high_blue: 80 } },
     { black_white: { red: 60, green: 20, blue: 30 } },
     { temperature: { warmth: 45, tint: -30 } },
+    { levels: { in_black: 10, channels: [{ in_black: 40 }, { gamma: 1.8 }, { out_white: 180 }] } },
     { photo_filter: { color: [236, 138, 0], density: 60, keep: true } },
     { photo_filter: { color: [0, 90, 236], density: 80, keep: false } },
     { channel_mixer: { red_red: 40, red_green: 80, red_blue: -20, green_red: 10, green_green: 90, green_blue: 0, blue_red: 0, blue_green: 60, blue_blue: 70, red_add: 5, green_add: -8, blue_add: 0 } },
@@ -145,4 +146,20 @@ test("pen pressure changes the stroke", async () => {
   }
   const [light, heavy] = [await width(80), await width(200)];
   expect(heavy).toBeGreaterThan(light * 2);
+});
+
+test("levels can change one channel", async () => {
+  await fresh(20, 20, [100, 100, 100]);
+  await command("layer.add_adjustment", { settings: { levels: {} } });
+  await page.wait("the panel", () => !!document.querySelector('[aria-label="Lightest output"]'));
+  await page.run(async () => {
+    const s = [...document.querySelectorAll("label")].find((l) => l.textContent!.startsWith("Channel"))!.querySelector("select")!;
+    s.value = "1";
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    const i = document.querySelector<HTMLInputElement>('[aria-label="Lightest output"]')!;
+    i.value = "0";
+    i.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await pixel(5, 5)).toEqual([100, 0, 100, 255]);
 });

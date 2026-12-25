@@ -582,6 +582,19 @@ test "adjustments that map tones" {
     for (0..3) |c| for (1..256) |x| try t.expect(b[c][x] >= b[c][x - 1]);
 }
 
+test "levels for each channel come before those for all" {
+    const l = tones(.{ .levels = .{ .out_black = 50, .channels = .{ .{ .in_black = 100 }, .{ .gamma = 2 }, .{ .out_white = 0 } } } });
+    try t.expectEqual([3]u8{ 50, 50, 50 }, .{ l[0][100], l[1][0], l[2][255] });
+    try t.expectEqual([2]u8{ 255, 255 }, .{ l[0][255], l[1][255] });
+    try t.expect(l[1][64] > l[0][164] - 50 and l[0][90] == 50);
+    // Settings from before the channels existed mean the same as they did.
+    const old = try std.json.parseFromSlice(commands.Settings, gpa, "{\"levels\":{\"in_black\":20,\"gamma\":1.5}}", .{});
+    defer old.deinit();
+    const a = try commands.parseSettings(old.value);
+    try t.expectEqual(tones(.{ .levels = .{ .in_black = 20, .gamma = 1.5 } }), a.table());
+    try t.expect(!(adj.Adjustment{ .levels = .{ .channels = .{ .{}, .{ .in_black = 255 }, .{} } } }).valid());
+}
+
 test "warmth and tint change the light" {
     const f: adj.Adjustment = .{ .photo_filter = .{ .color = .{ 236, 138, 0 }, .density = 60 } };
     const c: bl.Rgb = .{ 0.3, 0.5, 0.6 };

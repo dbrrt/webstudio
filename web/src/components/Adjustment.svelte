@@ -23,14 +23,19 @@
     brightness_contrast: [["brightness", "Brightness", -100, 100, 1], ["contrast", "Contrast", -100, 100, 1]],
   };
   const kind = $derived(Object.keys(settings)[0]!);
-  const values = $derived(Object.values(settings)[0] as Record<string, number>);
+  /** For levels, which channel the sliders change; -1 stands for all. */
+  let channel = $state(-1);
+  const whole = $derived(Object.values(settings)[0] as Record<string, number>);
+  const parts = $derived("levels" in settings ? (settings.levels.channels as Record<string, number>[]) : null);
+  const values = $derived((channel >= 0 && parts?.[channel]) || whole);
 
   function set(field: string, v: number, key: string) {
     const next = { ...values, [field]: v };
     // The black point has to stay below the white point.
     if (field === "in_black") next.in_white = Math.max(next.in_white!, v + 1);
     if (field === "in_white") next.in_black = Math.min(next.in_black!, v - 1);
-    app.run("layer.set_adjustment", { id, settings: { [kind]: next } }, key);
+    const all = parts && channel >= 0 ? { ...whole, channels: parts.map((p, i) => (i === channel ? next : p)) } : next;
+    app.run("layer.set_adjustment", { id, settings: { [kind]: all } }, key);
   }
 
   const photo = (next: object, key = "") => app.run("layer.set_adjustment", { id, settings: { photo_filter: { ...values, ...next } } as unknown as Settings }, key);
@@ -50,6 +55,11 @@
 {:else if "invert" in settings}
   <p class="note">This adjustment has no settings.</p>
 {:else}
+  {#if parts}
+    <label class="row"><span>Channel</span><select value={channel} onchange={(e) => (channel = Number(e.currentTarget.value))}>
+      {#each ["All", "Red", "Green", "Blue"] as name, i (name)}<option value={i - 1}>{name}</option>{/each}
+    </select></label>
+  {/if}
   {#each SPECS[kind]! as [field, label, min, max, step] (field)}
     <Slider {label} value={values[field]!} {min} {max} {step} set={(v, key) => set(field, v, key)} />
   {/each}

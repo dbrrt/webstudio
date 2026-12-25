@@ -5,7 +5,35 @@ const Rgb = bl.Rgb;
 
 pub const Point = struct { x: f32, y: f32 };
 
-pub const Levels = struct { in_black: f32 = 0, in_white: f32 = 255, gamma: f32 = 1, out_black: f32 = 0, out_white: f32 = 255 };
+pub const Tones = struct {
+    in_black: f32 = 0,
+    in_white: f32 = 255,
+    gamma: f32 = 1,
+    out_black: f32 = 0,
+    out_white: f32 = 255,
+
+    fn valid(l: Tones) bool {
+        return in(l.in_black, 0, 254) and in(l.in_white, l.in_black + 1, 255) and in(l.gamma, 0.1, 10) and in(l.out_black, 0, 255) and in(l.out_white, 0, 255);
+    }
+
+    fn at(l: Tones, x: f32) f32 {
+        const t = std.math.clamp((x - l.in_black) / (l.in_white - l.in_black), 0, 1);
+        return l.out_black + std.math.pow(f32, t, 1 / l.gamma) * (l.out_white - l.out_black);
+    }
+};
+pub const Levels = struct {
+    in_black: f32 = 0,
+    in_white: f32 = 255,
+    gamma: f32 = 1,
+    out_black: f32 = 0,
+    out_white: f32 = 255,
+    /// For red, green and blue alone. These come first.
+    channels: [3]Tones = @splat(.{}),
+
+    fn all(l: Levels) Tones {
+        return .{ .in_black = l.in_black, .in_white = l.in_white, .gamma = l.gamma, .out_black = l.out_black, .out_white = l.out_white };
+    }
+};
 /// Up to 16 points in 0..255, in increasing x order.
 pub const Curves = struct {
     points: [16]Point = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 255, .y = 255 } } ++ [_]Point{.{ .x = 0, .y = 0 }} ** 14,
@@ -65,6 +93,10 @@ pub const GradientMap = struct { from: Color = .{ 0, 0, 0 }, to: Color = .{ 255,
 /// Light through colored glass. `density` in percent; `keep` restores the lightness.
 pub const PhotoFilter = struct { color: Color = .{ 236, 138, 0 }, density: f32 = 25, keep: bool = true };
 
+fn in(v: f32, lo: f32, hi: f32) bool {
+    return v >= lo and v <= hi; // false for NaN
+}
+
 /// Red, green and blue tables.
 pub const Table = [3][256]u8;
 
@@ -103,14 +135,8 @@ pub const Adjustment = union(Kind) {
     photo_filter: PhotoFilter,
 
     pub fn valid(a: Adjustment) bool {
-        const in = struct {
-            fn f(v: f32, lo: f32, hi: f32) bool {
-                return v >= lo and v <= hi; // false for NaN
-            }
-        }.f;
         switch (a) {
-            .levels => |l| return in(l.in_black, 0, 254) and in(l.in_white, l.in_black + 1, 255) and
-                in(l.gamma, 0.1, 10) and in(l.out_black, 0, 255) and in(l.out_white, 0, 255),
+            .levels => |l| return l.all().valid() and l.channels[0].valid() and l.channels[1].valid() and l.channels[2].valid(),
             .curves => |c| {
                 if (c.len < 2 or c.len > c.points.len) return false;
                 for (c.points[0..c.len], 0..) |p, i| {
@@ -148,8 +174,9 @@ pub const Adjustment = union(Kind) {
             const x: f32 = @floatFromInt(i);
             const y: [3]f32 = switch (a) {
                 .levels => |l| blk: {
-                    const t = std.math.clamp((x - l.in_black) / (l.in_white - l.in_black), 0, 1);
-                    break :blk @splat(l.out_black + std.math.pow(f32, t, 1 / l.gamma) * (l.out_white - l.out_black));
+                    var c: [3]f32 = undefined;
+                    for (&c, l.channels) |*o, one| o.* = l.all().at(one.at(x));
+                    break :blk c;
                 },
                 .curves => |c| @splat(curve(c.points[0..c.len], x)),
                 .brightness_contrast => |b| blk: {
