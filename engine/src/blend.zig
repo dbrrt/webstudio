@@ -26,6 +26,10 @@ pub const Mode = enum(u8) {
     linear_light,
     pin_light,
     hard_mix,
+    subtract,
+    divide,
+    darker_color,
+    lighter_color,
 };
 
 pub const Rgb = [3]f32;
@@ -53,6 +57,8 @@ fn channel(mode: Mode, b: f32, s: f32) f32 {
         .linear_light => std.math.clamp(b + 2 * s - 1, 0, 1),
         .pin_light => if (s <= 0.5) @min(b, 2 * s) else @max(b, 2 * s - 1),
         .hard_mix => if (b + s >= 0.999) 1 else 0,
+        .subtract => @max(0, b - s),
+        .divide => if (b <= 0) 0 else if (s <= 0) 1 else @min(1, b / s),
         else => unreachable,
     };
 }
@@ -92,6 +98,8 @@ pub fn blend(mode: Mode, b: Rgb, s: Rgb) Rgb {
         .saturation => setLum(setSat(b, sat(s)), lum(b)),
         .color => setLum(s, lum(b)),
         .luminosity => setLum(b, lum(s)),
+        .darker_color => if (lum(s) < lum(b)) s else b,
+        .lighter_color => if (lum(s) > lum(b)) s else b,
         else => .{ channel(mode, b[0], s[0]), channel(mode, b[1], s[1]), channel(mode, b[2], s[2]) },
     };
 }

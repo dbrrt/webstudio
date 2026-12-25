@@ -5,6 +5,7 @@ export const MODES = [
   "hard_light", "soft_light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
   "add", "linear_burn",
   "vivid_light", "linear_light", "pin_light", "hard_mix",
+  "subtract", "divide", "darker_color", "lighter_color",
 ] as const;
 export type Mode = (typeof MODES)[number];
 

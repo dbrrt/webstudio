@@ -50,6 +50,8 @@ float channel(int m, float b, float s) {
       : b + (2.0 * s - 1.0) * ((b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b)) - b);
     case 10: return abs(b - s);
     case 11: return b + s - 2.0 * b * s;
+    case 22: return max(0.0, b - s);
+    case 23: return b <= 0.0 ? 0.0 : s <= 0.0 ? 1.0 : min(1.0, b / s);
     case 18: return s <= 0.5 ? burn(b, 2.0 * s) : dodge(b, 2.0 * s - 1.0);
     case 19: return clamp(b + 2.0 * s - 1.0, 0.0, 1.0);
     case 20: return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
@@ -65,6 +67,8 @@ vec3 blend(int m, vec3 b, vec3 s) {
     case 13: return setLum(setSat(b, top(s) - low(s)), lum(b));
     case 14: return setLum(s, lum(b));
     case 15: return setLum(b, lum(s));
+    case 24: return lum(s) < lum(b) ? s : b;
+    case 25: return lum(s) > lum(b) ? s : b;
   }
   return vec3(channel(m, b.r, s.r), channel(m, b.g, s.g), channel(m, b.b, s.b));
 }
