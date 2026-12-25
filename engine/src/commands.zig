@@ -19,6 +19,7 @@ const select = @import("select.zig");
 const find = @import("find.zig");
 const source = @import("source.zig");
 const tips = @import("tips.zig");
+const reshape = @import("reshape.zig");
 const style = @import("style.zig");
 const transform = @import("transform.zig");
 
@@ -102,7 +103,12 @@ const Distribute = struct { ids: []const u32, axis: enum { horizontal, vertical 
 const Batch = struct { steps: []const struct { name: []const u8, params: std.json.Value = .null } };
 /// Places a layer inside `parent`, directly above sibling `above`, or lowest when `above` is 0.
 const Arrange = struct { id: u32, parent: u32 = 0, above: u32 = 0 };
-const Transform = struct { id: u32, scale_x: f64 = 1, scale_y: f64 = 1, rotate: f64 = 0, also: []const u32 = &.{} };
+const Transform = struct { id: u32, scale_x: f64 = 1, scale_y: f64 = 1, rotate: f64 = 0, dx: f64 = 0, dy: f64 = 0, also: []const u32 = &.{} };
+/// The corners of the box around the layers, from the top left clockwise.
+const Distort = struct { id: u32, corners: [4][2]f64, also: []const u32 = &.{} };
+/// The points of an even mesh over the box around the layers, row by row, and where they go.
+const WarpBy = struct { id: u32, columns: u32, rows: u32, points: []const [2]f64, also: []const u32 = &.{} };
+const ScaleContent = struct { id: u32, width: i32, height: i32 };
 const Area = struct { x: i32, y: i32, width: i32, height: i32 };
 const Size = struct { width: i32, height: i32 };
 const AddAdjustment = struct { settings: Settings };
@@ -160,6 +166,9 @@ const registry = .{
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
     command("batch", "Change layers", batch),
+    command("layer.distort", "Distort", distortLayer),
+    command("layer.warp", "Bend", warpLayer),
+    command("layer.scale_content", "Content-aware scale", scaleContent),
     command("layer.align", "Align layers", alignLayers),
     command("layer.distribute", "Distribute layers", distributeLayers),
     command("layer.link", "Link layers", linkLayers),
@@ -1042,19 +1051,46 @@ fn shift(d: *Document, id: u32, dx: i32, dy: i32) doc.Error!void {
     };
 }
 
-fn transformLayer(gpa: Allocator, d: *Document, p: Transform) doc.Error!void {
+fn transformLayer(gpa: Allocator, d: *Document, p: Transform) doc.Error!Work {
     const ids = try movable(gpa, d, p.id, p.also);
     defer gpa.free(ids);
     for ([2]f64{ p.scale_x, p.scale_y }) |v| if (!(@abs(v) >= 0.001 and @abs(v) <= 1000)) return error.InvalidParams;
-    if (!(@abs(p.rotate) <= 360)) return error.InvalidParams;
+    if (!(@abs(p.rotate) <= 360 and @abs(p.dx) <= 1 << 20 and @abs(p.dy) <= 1 << 20)) return error.InvalidParams;
+    const r = around(d, ids) orelse return .none;
+    const cx = @as(f64, @floatFromInt(r.x)) + @as(f64, @floatFromInt(r.w)) / 2;
+    const cy = @as(f64, @floatFromInt(r.y)) + @as(f64, @floatFromInt(r.h)) / 2;
+    const m: transform.Matrix = .around(cx, cy, p.scale_x, p.scale_y, p.rotate);
+    return .{ .warp = try .init(gpa, d, ids, .{ .matrix = m.then(.{ .e = p.dx, .f = p.dy }) }) };
+}
+
+/// The box around several layers.
+fn around(d: *const Document, ids: []const u32) ?tile.Rect {
     var all: ?tile.Rect = null;
     for (ids) |id| if (transform.extent(d, id)) |e| {
         all = if (all) |a| filter.unite(a, e) else e;
     };
-    const r = all orelse return;
-    const cx = @as(f64, @floatFromInt(r.x)) + @as(f64, @floatFromInt(r.w)) / 2;
-    const cy = @as(f64, @floatFromInt(r.y)) + @as(f64, @floatFromInt(r.h)) / 2;
-    for (ids) |id| try transform.nodes(gpa, d, id, .around(cx, cy, p.scale_x, p.scale_y, p.rotate));
+    return all;
+}
+
+fn distortLayer(gpa: Allocator, d: *Document, p: Distort) doc.Error!Work {
+    const ids = try movable(gpa, d, p.id, p.also);
+    defer gpa.free(ids);
+    const r = around(d, ids) orelse return error.Empty;
+    return .{ .warp = try .init(gpa, d, ids, try reshape.distortion(r, p.corners)) };
+}
+
+fn warpLayer(gpa: Allocator, d: *Document, p: WarpBy) doc.Error!Work {
+    const ids = try movable(gpa, d, p.id, p.also);
+    defer gpa.free(ids);
+    const r = around(d, ids) orelse return error.Empty;
+    return .{ .warp = try .init(gpa, d, ids, try reshape.mesh(gpa, r, p.columns, p.rows, p.points)) };
+}
+
+/// What is selected keeps its shape.
+fn scaleContent(gpa: Allocator, d: *Document, p: ScaleContent) doc.Error!Work {
+    try canMove(d, p.id);
+    _ = try paint.target(d, p.id, .pixels);
+    return .{ .carve = try .init(gpa, d, p.id, p.width, p.height) };
 }
 
 /// Puts the selected part of a layer into a new one above it, as it shows through the layer's mask.

@@ -13,7 +13,7 @@ import { MIN_ZOOM, zoomAt } from "./view.ts";
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
-export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
+export type ToolName = "hand" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
 
 /** What can be saved as a brush. */
@@ -36,6 +36,8 @@ export interface BrushOptions {
 }
 
 export interface Options extends BrushOptions {
+  /** What the handles of the transform tool do. */
+  shaping: "scale" | "corners" | "mesh";
   color: Color;
   /** The second color, which waits to be swapped with the first. */
   back: Color;
@@ -94,7 +96,7 @@ export class App {
   tool: ToolName = $state("hand");
   options: Options = $state({
     color: [38, 92, 140], back: [255, 255, 255], ...START, mirror: "none", turns: 6, past: 0, pattern: 0, filling: "color",
-    tolerance: 24, contiguous: true, combine: "replace",
+    shaping: "scale", tolerance: 24, contiguous: true, combine: "replace",
     gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });
   /** The filter used last, with its settings. */

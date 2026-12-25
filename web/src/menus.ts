@@ -35,7 +35,7 @@ export const MENUS: Menu[] = [
   ] },
   { title: "Edit", items: [
     ...list("undo", "redo", "-", "fill", "fill-back", "fill-pattern", "gradient", "clear", "-"),
-    { title: "Transform", items: list("transform", "-", "flip-h", "flip-v") },
+    { title: "Transform", items: list("transform", "transform-handles", "distort", "bend", "scale-content", "-", "flip-h", "flip-v") },
     { title: "Brushes", items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "pattern-make", "pattern-delete", "-", "brush-reset") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },

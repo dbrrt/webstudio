@@ -8,6 +8,8 @@ const Document = doc.Document;
 const filter = @import("filter.zig");
 const merge = @import("merge.zig");
 const paint = @import("paint.zig");
+const Carve = @import("carve.zig").Carve;
+const Warp = @import("reshape.zig").Warp;
 const select = @import("select.zig");
 const style = @import("style.zig");
 
@@ -57,6 +59,8 @@ pub const Work = union(enum) {
     filter: filter.Run,
     fill: paint.Fill,
     merge: merge.Merge,
+    warp: Warp,
+    carve: Carve,
     /// A fill of the area that a search is still looking for.
     bucket: struct { search: select.Search, brush: paint.Brush },
 
@@ -73,6 +77,8 @@ pub const Work = union(enum) {
             .none => 1,
             .filter => |*f| f.progress(),
             .merge => |*m| m.progress(),
+            .warp => |*v| v.progress(d),
+            .carve => |*v| v.progress(),
             // The search takes a small part of the time.
             .fill => |*f| if (f.shape != null) 0.2 + 0.8 * f.progress(d) else f.progress(d),
             .bucket => |*b| 0.2 * b.search.progress(),
@@ -85,6 +91,8 @@ pub const Work = union(enum) {
             .filter => |*f| return f.step(gpa, d),
             .fill => |*f| return f.step(gpa, d),
             .merge => |*m| return m.step(gpa, d),
+            .warp => |*v| return v.step(gpa, d),
+            .carve => |*v| return v.step(gpa, d),
             .bucket => |*b| {
                 if (!try b.search.step(gpa, d)) return false;
                 const next: Work = .{ .fill = try .init(gpa, d, b.brush, b.search.buf, null) };

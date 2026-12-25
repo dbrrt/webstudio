@@ -252,6 +252,7 @@ interface Exports {
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
   ws_thumb(id: number, w: number, h: number): number;
+  ws_extent(id: number): number;
   ws_trace(x0: number, y0: number, x1: number, y1: number, snap: number): number;
   ws_selected(x: number, y: number): number;
   ws_tip_from_document(kind: number): number;
@@ -283,7 +284,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 8) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 9) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -479,6 +480,19 @@ export class Engine {
   thumb(id: number, w: number, h: number): Uint8ClampedArray<ArrayBuffer> {
     this.#check(this.#x.ws_thumb(id, w, h));
     return new Uint8ClampedArray(this.#result().slice().buffer);
+  }
+
+  /** The box around some layers, or null when they are empty. */
+  extent(ids: number[]): { x: number; y: number; w: number; h: number } | null {
+    let all: { x: number; y: number; w: number; h: number } | null = null;
+    for (const id of ids) {
+      const b: { x: number; y: number; w: number; h: number } | null = this.#json(this.#x.ws_extent(id));
+      if (!b) continue;
+      const a: { x: number; y: number; w: number; h: number } = all ?? b;
+      const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+      all = { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+    }
+    return all;
   }
 
   /** The way between two points that keeps to edges. Its end moves to the strongest one within `snap` pixels. */

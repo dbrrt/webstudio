@@ -1690,6 +1690,125 @@ test "pattern layers keep their pattern, and a selection becomes the mask" {
     try t.expectEqual(null, (try cur(&s).node(g)).table);
 }
 
+test "a transform can move as well, in the same step" {
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "layer.transform", .{ .id = 3, .scale_x = 1.5, .scale_y = 0.8, .rotate = 30 });
+    try run(&s, "layer.move", .{ .id = 3, .dx = 12, .dy = -5 });
+    const apart = try image(&s);
+    defer gpa.free(apart);
+    try s.undo();
+    try s.undo();
+    try run(&s, "layer.transform", .{ .id = 3, .scale_x = 1.5, .scale_y = 0.8, .rotate = 30, .dx = 12, .dy = -5 });
+    const once = try image(&s);
+    defer gpa.free(once);
+    try t.expectEqualSlices(u8, apart, once);
+}
+
+test "distorting puts the corners exactly where they were asked" {
+    const reshape = @import("reshape.zig");
+    const to = [4][2]f64{ .{ 60, 12 }, .{ 131, 20 }, .{ 140, 88 }, .{ 48, 70 } };
+    const from: tile.Rect = .{ .x = 50, .y = 30, .w = 30, .h = 30 };
+    const m = try reshape.Quad.init(from, to);
+    for ([4][2]f64{ .{ 50, 30 }, .{ 80, 30 }, .{ 80, 60 }, .{ 50, 60 } }, to) |a, b| {
+        const q = m.back(b[0], b[1]).?;
+        for (0..2) |i| try t.expectApproxEqAbs(a[i], q[i], 1e-9);
+    }
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 1, .visible = false });
+    try run(&s, "layer.distort", .{ .id = 3, .corners = to });
+    // Straight edges between the corners: solid a little inside, and nothing a little outside.
+    const mid = [2]f64{ 94.75, 47.5 };
+    for (to, 0..) |c, i| {
+        const next = to[(i + 1) % 4];
+        for ([_]f64{ 0.04, 0.5, 0.96 }) |k| {
+            const e = [2]f64{ c[0] + (next[0] - c[0]) * k, c[1] + (next[1] - c[1]) * k };
+            const len = @sqrt((mid[0] - e[0]) * (mid[0] - e[0]) + (mid[1] - e[1]) * (mid[1] - e[1]));
+            const in = [2]f64{ (mid[0] - e[0]) / len * 2.5, (mid[1] - e[1]) / len * 2.5 };
+            try t.expectEqual([4]u8{ 200, 20, 20, 255 }, try pixel(&s, @intFromFloat(@floor(e[0] + in[0])), @intFromFloat(@floor(e[1] + in[1]))));
+            const out = (try cur(&s).node(3)).pixels.rgba(@intFromFloat(@floor(e[0] - in[0])), @intFromFloat(@floor(e[1] - in[1])));
+            try t.expectEqual(0, out[3]);
+        }
+    }
+    try s.undo();
+    // Moving all four by whole pixels changes no pixel.
+    try run(&s, "layer.move", .{ .id = 3, .dx = 7, .dy = 9 });
+    const moved = try image(&s);
+    defer gpa.free(moved);
+    try s.undo();
+    try run(&s, "layer.distort", .{ .id = 3, .corners = .{ .{ 57, 39 }, .{ 87, 39 }, .{ 87, 69 }, .{ 57, 69 } } });
+    const same = try image(&s);
+    defer gpa.free(same);
+    try t.expectEqualSlices(u8, moved, same);
+    try t.expectError(error.InvalidParams, run(&s, "layer.distort", .{ .id = 3, .corners = .{ .{ 0, 0 }, .{ 50, 0 }, .{ 10, 10 }, .{ 0, 50 } } }));
+    try run(&s, "layer.add_shape", .{ .shape = .{ .width = 30, .height = 30, .fill = .{ 1, 2, 3 } } });
+    try t.expectError(error.Generated, run(&s, "layer.distort", .{ .id = cur(&s).active, .corners = to }));
+}
+
+test "an even mesh changes nothing, and a point takes its surroundings along" {
+    var s = try boxes();
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 63, .y = 43, .width = 4, .height = 4 });
+    try run(&s, "paint.fill", .{ .layer = 3, .color = .{ 0, 0, 250 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set", .{ .id = 1, .visible = false });
+    const before = try image(&s);
+    defer gpa.free(before);
+    // The box is 30 pixels wide and high, from (50, 30).
+    var points: [9][2]f64 = undefined;
+    for (&points, 0..) |*p, i| p.* = .{ 50 + 15 * @as(f64, @floatFromInt(i % 3)), 30 + 15 * @as(f64, @floatFromInt(i / 3)) };
+    try run(&s, "layer.warp", .{ .id = 3, .columns = 2, .rows = 2, .points = points });
+    const even = try image(&s);
+    defer gpa.free(even);
+    try t.expectEqualSlices(u8, before, even);
+    points[4] = .{ 70, 41 };
+    try run(&s, "layer.warp", .{ .id = 3, .columns = 2, .rows = 2, .points = points });
+    const c = try pixel(&s, 70, 41);
+    try t.expect(c[2] > 200 and c[0] < 50 and c[3] == 255);
+    // The edge stays, and no seams open between the parts of the mesh.
+    try t.expectEqual(tile.Rect{ .x = 50, .y = 30, .w = 30, .h = 30 }, placed(&s, 3));
+    for (0..30) |y| for (0..30) |x| try t.expectEqual(255, (try pixel(&s, @intCast(50 + x), @intCast(30 + y)))[3]);
+    try t.expectError(error.InvalidParams, run(&s, "layer.warp", .{ .id = 3, .columns = 2, .rows = 1, .points = points }));
+}
+
+test "content-aware scaling keeps a marked area" {
+    var s = try new(140, 90, null);
+    defer s.deinit();
+    try run(&s, "layer.add", .{});
+    const id = cur(&s).active;
+    const n = try cur(&s).node(id);
+    var prng = std.Random.DefaultPrng.init(4);
+    var px: [120 * 60 * 4]u8 = undefined;
+    for (0..60) |y| for (0..120) |x| {
+        const inside = x >= 50 and x < 80 and y >= 15 and y < 45;
+        // The background has more detail than what is marked, so only the mark can keep it.
+        const v: u8 = if (inside) @intCast(100 + (x + y) % 3) else prng.random().int(u8);
+        px[(y * 120 + x) * 4 ..][0..4].* = .{ v, if (inside) 250 else 0, v, 255 };
+    };
+    try n.pixels.write(gpa, .{ .x = 0, .y = 0, .w = 120, .h = 60 }, &px);
+    try run(&s, "select.rectangle", .{ .x = 50, .y = 15, .width = 30, .height = 30 });
+    for ([_][2]i32{ .{ 85, 60 }, .{ 120, 40 }, .{ 135, 75 }, .{ 90, 50 }, .{ 120, 60 } }) |size| {
+        try run(&s, "layer.scale_content", .{ .id = id, .width = size[0], .height = size[1] });
+        try t.expectEqual(tile.Rect{ .x = 0, .y = 0, .w = size[0], .h = size[1] }, placed(&s, id));
+        const out = &(try cur(&s).node(id)).pixels;
+        var green: usize = 0;
+        var at: [2]i32 = .{ 1000, 1000 };
+        for (0..@intCast(size[1])) |y| for (0..@intCast(size[0])) |x| {
+            const c = out.rgba(@intCast(x), @intCast(y));
+            try t.expectEqual(255, c[3]);
+            if (c[1] != 250) continue;
+            green += 1;
+            at = .{ @min(at[0], @as(i32, @intCast(x))), @min(at[1], @as(i32, @intCast(y))) };
+        };
+        try t.expectEqual(900, green);
+        for (0..30) |y| for (0..30) |x|
+            try t.expectEqual(@as(u8, @intCast(100 + (x + y + 65) % 3)), out.rgba(at[0] + @as(i32, @intCast(x)), at[1] + @as(i32, @intCast(y)))[0]);
+        try s.undo();
+    }
+    try t.expectError(error.InvalidParams, run(&s, "layer.scale_content", .{ .id = id, .width = 0, .height = 60 }));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

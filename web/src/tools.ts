@@ -6,6 +6,7 @@ import type { Icon } from "./icons.ts";
 /** In the order of the tool strip; a new group starts at each `apart`. */
 export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; apart?: true }[] = [
   { name: "move", label: "Move", key: "v", icon: "move" },
+  { name: "transform", label: "Transform", icon: "transform" },
   { name: "rectangle", label: "Box", key: "m", icon: "rectangle", apart: true },
   { name: "ellipse", label: "Oval", key: "o", icon: "ellipse" },
   { name: "lasso", label: "Lasso", key: "l", icon: "lasso" },
@@ -324,7 +325,9 @@ export class Tools {
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
     else if (tool === "quick") this.#drag = this.#quick(e, start);
     else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
-    else if (tool === "move") this.#drag = this.#move(start);
+    else if (tool === "transform") {
+      if (!app.layer) app.notice("Choose a layer first.");
+    } else if (tool === "move") this.#drag = this.#move(start);
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
     else if (tool === "gradient") this.#drag = this.#gradient(start);

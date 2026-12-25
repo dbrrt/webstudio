@@ -8,6 +8,7 @@
   import AskDialog from "./AskDialog.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import Finder from "./Finder.svelte";
+  import Handles from "./Handles.svelte";
   import Panels from "./Panels.svelte";
   import StatusBar from "./StatusBar.svelte";
   import Tabs from "./Tabs.svelte";
@@ -67,7 +68,7 @@
       e.preventDefault();
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
       if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
-      else if (app.tool === "move" && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
+      else if ((app.tool === "move" || app.tool === "transform") && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
       else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
       return;
     }
@@ -106,6 +107,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
   <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
+  {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
   {#if !app.doc}
     <section id="start">
       <h1>Open an image to start</h1>

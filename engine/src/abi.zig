@@ -14,6 +14,7 @@ const paint = @import("paint.zig");
 const probe = @import("probe.zig");
 const psd = @import("psd.zig");
 const source = @import("source.zig");
+const transform = @import("transform.zig");
 const Style = @import("style.zig").Style;
 const Kept = @import("kept.zig").Kept;
 const Session = @import("session.zig").Session;
@@ -55,7 +56,7 @@ fn message(e: doc.Error) []const u8 {
         error.NothingToRedo => "There is nothing to redo.",
         error.BadFile => "This file is damaged or incomplete.",
         error.Unsupported => "This kind of file is not supported.",
-        error.Generated => "This layer is drawn from a shape or text. Turn it into pixels before changing them.",
+        error.Generated => "This layer is drawn from a shape, text or fill. Turn it into pixels before changing them.",
         error.NoFont => "This text uses a font that is not loaded. Add the font, or turn the text into pixels.",
         error.NothingBelow => "There is no layer below that this works with.",
         error.Empty => "Nothing of this layer is inside the selected area.",
@@ -88,7 +89,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 8;
+    return 9;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -477,6 +478,17 @@ fn tracePath(from: [2]f32, to: [2]f32, snap: f32) doc.Error!void {
 /// Finds the way between two points of the document that keeps to edges, as a list of points.
 export fn ws_trace(x0: f32, y0: f32, x1: f32, y1: f32, snap: f32) u32 {
     return finish(tracePath(.{ x0, y0 }, .{ x1, y1 }, snap));
+}
+
+/// The box around a layer and what is inside it, or null when it is empty.
+export fn ws_extent(id: u32) u32 {
+    return finish(extent(id));
+}
+
+fn extent(id: u32) doc.Error!void {
+    const d = try session.visible();
+    _ = try d.index(id);
+    try json(transform.extent(d, id));
 }
 
 /// How much one pixel is selected, or 256 without a selection.

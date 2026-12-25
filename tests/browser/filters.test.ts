@@ -135,13 +135,16 @@ test("canceling after the form was accepted leaves no preview behind", async () 
     const f = document.querySelector<HTMLInputElement>("dialog input")!;
     f.value = "2";
     f.dispatchEvent(new Event("input", { bubbles: true }));
-    f.form!.requestSubmit();
+    // Every pause of a change reports to this, so the cancel always comes while it is being made.
     const { app } = (globalThis as any).webstudio;
-    const timer = setInterval(() => {
+    const real = app.onFrame;
+    app.onFrame = () => {
+      real();
       if (!app.engine.changing) return;
-      clearInterval(timer);
+      app.onFrame = real;
       app.cancelChange();
-    });
+    };
+    f.form!.requestSubmit();
   });
   await page.wait("the preview to go", () => (globalThis as any).webstudio.app.doc.undo === "Gradient");
   expect(await page.run(() => (globalThis as any).webstudio.app.engine.changing)).toBe(false);

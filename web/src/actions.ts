@@ -1,6 +1,7 @@
 /** Everything a person can do, for the action finder, buttons and keyboard shortcuts. */
 import type { App, Field, Question, Values } from "./app.svelte.ts";
 import { START } from "./brushes.svelte.ts";
+import { bend, BENDS, BEND_PARTS } from "./handles.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
@@ -344,6 +345,43 @@ async function transform(app: App): Promise<void> {
   if (v) app.run("layer.transform", { id: app.layer!.id, scale_x: Number(v.x) / 100, scale_y: Number(v.y) / 100, rotate: v.rotate });
 }
 
+/** The chosen layers as commands take them, and the box around them. Says so when there is nothing in it. */
+function boxed(app: App) {
+  const { id, link } = app.layer!;
+  const box = app.engine.extent([id, ...app.also, ...app.doc!.layers.filter((l) => l.link && l.link === link).map((l) => l.id)]);
+  if (!box) app.notice("This layer is empty.");
+  return box && { box, layers: { id, ...(app.also.length ? { also: app.also } : {}) } };
+}
+
+async function distort(app: App): Promise<void> {
+  const what = boxed(app);
+  if (!what) return;
+  const { x, y, w, h } = what.box;
+  const corners = [["Top left", x, y], ["Top right", x + w, y], ["Bottom right", x + w, y + h], ["Bottom left", x, y + h]] as const;
+  await withPreview(app, { title: "Distort", submit: "Apply", note: "Where the corners go, from the top left of the canvas.", fields: corners.flatMap(([name, px, py], i) => [
+    { key: `x${i}`, label: `${name}, across (px)`, value: px, min: -100000, max: 100000 }, { key: `y${i}`, label: `${name}, down (px)`, value: py, min: -100000, max: 100000 },
+  ]) }, "layer.distort", (v) => ({ ...what.layers, corners: corners.map((_, i) => [Number(v[`x${i}`]), Number(v[`y${i}`])]) }));
+}
+
+async function bendLayer(app: App): Promise<void> {
+  const what = boxed(app);
+  if (!what) return;
+  await withPreview(app, { title: "Bend", submit: "Apply", fields: [
+    { key: "kind", label: "Shape", value: "arc", options: Object.entries(BENDS) },
+    { key: "amount", label: "Amount (%)", value: 50, min: -100, max: 100 },
+  ] }, "layer.warp", (v) => ({ ...what.layers, columns: BEND_PARTS, rows: BEND_PARTS, points: bend(what.box, v.kind as keyof typeof BENDS, Number(v.amount) / 100) }));
+}
+
+async function scaleContent(app: App): Promise<void> {
+  const target = app.layer!.id;
+  const box = app.engine.extent([target]);
+  if (!box) return app.notice("This layer is empty.");
+  const v = await app.ask({ title: "Content-aware scale", submit: "Scale", note: app.doc!.selection ? "What is selected keeps its shape." : "Plain areas change the most. Select an area first to keep its shape.", fields: [
+    { key: "width", label: "Width (px)", value: box.w, min: 1, max: 16384 }, { key: "height", label: "Height (px)", value: box.h, min: 1, max: 16384 },
+  ] });
+  if (v) await app.change("layer.scale_content", { id: target, width: v.width, height: v.height });
+}
+
 export async function save(app: App): Promise<void> {
   const id = app.doc!.id;
   const name = documentName(app);
@@ -621,6 +659,10 @@ export function actions(app: App): Action[] {
       if (v) app.run(`version.${v.what}`, { name: v.name });
     } },
     { id: "transform", title: "Scale and rotate layer", asks: true, keys: "Mod+T", needs: "layer", run: () => transform(app) },
+    { id: "transform-handles", title: "Transform layer with handles", needs: "layer", run: () => (app.tool = "transform") },
+    { id: "distort", title: "Distort layer by numbers", asks: true, needs: "layer", run: () => distort(app) },
+    { id: "bend", title: "Bend layer", asks: true, needs: "layer", run: () => bendLayer(app) },
+    { id: "scale-content", title: "Content-aware scale", asks: true, needs: "pixels", run: () => scaleContent(app) },
     { id: "flip-h", title: "Flip layer left to right", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_x: -1, ...(app.also.length ? { also: app.also } : {}) })) },
     { id: "flip-v", title: "Flip layer top to bottom", needs: "layer", run: run("layer.transform", () => ({ id: id(), scale_y: -1, ...(app.also.length ? { also: app.also } : {}) })) },
     { id: "nudge", title: "Move layer by an exact distance", asks: true, needs: "layer", run: async () => {

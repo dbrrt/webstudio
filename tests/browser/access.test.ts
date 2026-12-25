@@ -101,7 +101,7 @@ test("the tool strip is one stop, and arrow keys move inside it", async () => {
   await page.run(() => document.querySelector<HTMLElement>('#tools [aria-label="Move"]')!.focus());
   await page.key("ArrowDown");
   const focused = () => page.run(() => document.activeElement?.getAttribute("aria-label"));
-  expect(await focused()).toBe("Box");
+  expect(await focused()).toBe("Transform");
   await page.key("ArrowUp");
   await page.key("ArrowUp");
   expect(await focused()).not.toBe("Move");

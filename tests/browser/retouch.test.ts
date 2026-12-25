@@ -78,7 +78,7 @@ test("a pattern paints and fills, and survives a reload", async () => {
   });
   await tool("Fill");
   await page.drag([[10, 10]]);
-  await page.wait("the fill", () => !(globalThis as any).webstudio.app.engine.changing);
+  await page.wait("the fill", () => { const { app } = (globalThis as any).webstudio; return !app.engine.changing && app.doc.undo === "Fill area"; });
   expect(await pixel(15, 80)).toEqual([200, 30, 40, 255]);
   expect(await pixel(5, 80)).toEqual([255, 255, 255, 255]);
   expect(await pixel(185, 80)).toEqual([255, 255, 255, 255]);

@@ -165,14 +165,14 @@ pub const Sampler = struct {
 };
 
 /// Whether a matrix only turns by right angles, mirrors, or moves by whole pixels.
-fn exact(m: Matrix) bool {
+pub fn exact(m: Matrix) bool {
     for ([4]f64{ m.a, m.b, m.c, m.d }) |v| if (v != 0 and @abs(v) != 1) return false;
     for ([2]f64{ m.e, m.f }) |v| if (v != @round(v) or @abs(v) > 1 << 21) return false;
     return @abs(m.a) == @abs(m.d) and @abs(m.b) == @abs(m.c) and @abs(m.a) != @abs(m.b);
 }
 
 /// Rearranges pixels without changing any.
-fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
+pub fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
     var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
     errdefer out.deinit(gpa);
     const buf = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
@@ -220,7 +220,7 @@ pub fn resample(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
 }
 
 /// Color is weighted by alpha in 0..1.
-fn bilinear(p: *const Plane, x: f64, y: f64) [4]f64 {
+pub fn bilinear(p: *const Plane, x: f64, y: f64) [4]f64 {
     const ix: i32 = @intFromFloat(@floor(x));
     const iy: i32 = @intFromFloat(@floor(y));
     const fx = x - @floor(x);

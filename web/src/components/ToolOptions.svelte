@@ -29,6 +29,10 @@
       <label class="swatch"><span>{t === "gradient" ? "To" : "Outline"}</span><input type="color" value={toHex(o.back)} aria-label="Second color" oninput={(e) => (app.options.back = fromHex(e.currentTarget.value))} /></label>
     {/if}
   {/if}
+  {#if t === "transform"}
+    <select aria-label="What the handles do" bind:value={app.options.shaping}><option value="scale">Scale and rotate</option><option value="corners">Move corners</option><option value="mesh">Bend a mesh</option></select>
+    <span>{o.shaping === "scale" ? "Shift keeps the proportions, and Alt the middle." : "Drag the points. Press Escape during a drag to take it back."}</span>
+  {/if}
   {#if t === "gradient"}
     <select aria-label="Gradient shape" bind:value={app.options.gradient}><option value="linear">Straight</option><option value="radial">Round</option></select>
     <label class="check"><input type="checkbox" bind:checked={app.options.fade} />End transparent</label>
