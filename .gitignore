@@ -5,4 +5,5 @@ dist/
 *.log
 zig-pkg/
 specs/
-.moon/
+.moon/cache/
+.moon/docker/

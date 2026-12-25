@@ -1,0 +1,40 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: zig
+layer: library
+stack: systems
+
+project:
+  title: Engine
+  description: Documents, compositing, filters and file formats, compiled to WebAssembly.
+
+toolchains:
+  default: system
+
+taskOptions:
+  runFromWorkspaceRoot: true
+
+fileGroups:
+  zig:
+    - src/**/*
+    - /build.zig
+    - /build.zig.zon
+    - /.zigversion
+
+tasks:
+  build:
+    description: Compile the engine to zig-out/bin/engine.wasm
+    command: zig build engine
+    inputs:
+      - group://zig
+    outputs:
+      - /zig-out/bin/engine.wasm
+
+  test:
+    description: Run the native engine tests
+    command: zig build test-engine
+    inputs:
+      - group://zig
+      - /web/public/fonts/LiberationSans-Regular.ttf
+    options:
+      cache: false

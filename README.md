@@ -6,7 +6,7 @@ WebGL2, and the interface is built with Svelte 5.
 
 ## Run it
 
-Needs [Zig](https://ziglang.org) 0.16.0 and [Bun](https://bun.sh) 1.3.14.
+Needs [Zig](https://ziglang.org) 0.16.0, [Bun](https://bun.sh) 1.3.14 and [moon](https://moonrepo.dev) 2.6 or newer.
 
 ```sh
 just preview     # builds, then opens http://127.0.0.1:8080
@@ -35,6 +35,15 @@ at the pinned version of Bolt only Bolt's own client can connect over HTTP/3.
 
 ```sh
 bun run test     # types, engine, server, shell, and browser tests in Google Chrome
+```
+
+The repository is a moon workspace with the projects `engine`, `server`, `web` and `tests`. Each lists its tasks
+in its `moon.yml`, and builds that are up to date are skipped:
+
+```sh
+moon run engine:test     # one task
+moon run :build          # the same task in every project that has it
+moon run :check :test    # everything, as bun run test does
 ```
 
 ## Find your way around

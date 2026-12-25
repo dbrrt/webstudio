@@ -1,0 +1,15 @@
+$schema: 'https://moonrepo.dev/schemas/workspace.json'
+
+versionConstraint: '>=2.6.0'
+
+# build.zig, package.json and their lock files stay at the root and serve all projects.
+projects:
+  engine: 'engine'
+  server: 'server'
+  web: 'web'
+  tests: 'tests'
+
+vcs:
+  client: git
+  provider: github
+  defaultBranch: main

@@ -1,0 +1,44 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: zig
+layer: application
+stack: backend
+
+project:
+  title: Server
+  description: Optional server for the static files and the gRPC service.
+
+toolchains:
+  default: system
+
+taskOptions:
+  runFromWorkspaceRoot: true
+
+dependsOn:
+  - engine
+
+fileGroups:
+  # The server contains the engine.
+  zig:
+    - '*.zig'
+    - /engine/src/**/*
+    - /build.zig
+    - /build.zig.zon
+    - /.zigversion
+
+tasks:
+  build:
+    description: Compile the server to zig-out/bin/webstudio-server
+    command: zig build server
+    inputs:
+      - group://zig
+    outputs:
+      - /zig-out/bin/webstudio-server
+
+  test:
+    description: Run the native server tests
+    command: zig build test-server
+    inputs:
+      - group://zig
+    options:
+      cache: false

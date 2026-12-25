@@ -1,0 +1,44 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: typescript
+layer: automation
+
+project:
+  title: End-to-end tests
+  description: Tests in Google Chrome, and of the server over HTTP.
+
+toolchains:
+  default: bun
+
+taskOptions:
+  runFromWorkspaceRoot: true
+
+dependsOn:
+  - server
+  - web
+
+tasks:
+  quic-client:
+    description: Compile the HTTP/3 client for the server tests
+    command: zig build quic-client
+    toolchains: system
+    inputs:
+      - server/quic_client.zig
+      - /build.zig
+      - /build.zig.zon
+      - /.zigversion
+    outputs:
+      - /zig-out/bin/quic-client
+
+  test:
+    description: Run the browser and server test files
+    command: bun tests/browser/run.ts
+    deps:
+      - web:build
+      - server:build
+      - ~:quic-client
+    inputs:
+      - '**/*.ts'
+      - /web/src/**/*
+    options:
+      cache: false

@@ -1,0 +1,55 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: typescript
+layer: application
+stack: frontend
+
+project:
+  title: Editor
+  description: The Svelte interface, input and WebGL drawing.
+
+toolchains:
+  default: bun
+
+taskOptions:
+  runFromWorkspaceRoot: true
+
+dependsOn:
+  - engine
+
+fileGroups:
+  sources:
+    - src/**/*
+    - public/**/*
+    - '*.ts'
+    - fonts-license.txt
+    - /package.json
+    - /bun.lock
+    - /tsconfig.json
+    - /.bun-version
+
+tasks:
+  build:
+    description: Bundle the editor into dist/
+    command: bun web/build.ts
+    deps:
+      - engine:build
+    inputs:
+      - group://sources
+    outputs:
+      - /dist/**/*
+
+  check:
+    description: Check types, including those of the tests
+    command: bun svelte-check --fail-on-warnings
+    inputs:
+      - group://sources
+      - /tests/**/*
+
+  test:
+    description: Run the unit tests of the interface
+    command: bun test web/src
+    inputs:
+      - group://sources
+    options:
+      cache: false
