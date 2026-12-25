@@ -12,6 +12,7 @@
     hue_saturation: [["hue", "Hue", -180, 180, 1], ["saturation", "Saturation", -100, 100, 1], ["lightness", "Lightness", -100, 100, 1]],
     exposure: [["stops", "Exposure", -5, 5, 0.05], ["offset", "Offset", -0.5, 0.5, 0.005], ["gamma", "Midtones", 0.1, 5, 0.01]],
     vibrance: [["vibrance", "Vibrance", -100, 100, 1], ["saturation", "Saturation", -100, 100, 1]],
+    temperature: [["warmth", "Warmth", -100, 100, 1], ["tint", "Tint, green to magenta", -100, 100, 1]],
     color_balance: (["low", "mid", "high"] as const).flatMap((part) => (["red", "green", "blue"] as const).map((c): Spec =>
       [`${part}_${c}`, `${{ low: "Dark", mid: "Middle", high: "Light" }[part]} ${c}`, -100, 100, 1])),
     black_white: [["red", "Red share", -200, 300, 1], ["green", "Green share", -200, 300, 1], ["blue", "Blue share", -200, 300, 1]],

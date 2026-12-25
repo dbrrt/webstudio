@@ -64,6 +64,7 @@ export const NEW_ADJUSTMENTS: Record<string, Settings> = {
   "Brightness and contrast": { brightness_contrast: { brightness: 0, contrast: 0 } },
   Exposure: { exposure: { stops: 0, offset: 0, gamma: 1 } },
   Vibrance: { vibrance: { vibrance: 0, saturation: 0 } },
+  "Warmth and tint": { temperature: { warmth: 0, tint: 0 } },
   "Color balance": { color_balance: { low_red: 0, low_green: 0, low_blue: 0, mid_red: 0, mid_green: 0, mid_blue: 0, high_red: 0, high_green: 0, high_blue: 0 } },
   "Black and white": { black_white: { red: 30, green: 59, blue: 11 } },
   "Channel mixer": { channel_mixer: { red_red: 100, red_green: 0, red_blue: 0, green_red: 0, green_green: 100, green_blue: 0, blue_red: 0, blue_green: 0, blue_blue: 100, red_add: 0, green_add: 0, blue_add: 0 } },

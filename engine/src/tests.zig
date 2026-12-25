@@ -582,6 +582,26 @@ test "adjustments that map tones" {
     for (0..3) |c| for (1..256) |x| try t.expect(b[c][x] >= b[c][x - 1]);
 }
 
+test "warmth and tint change the light" {
+    // Warmth changes the color of light: red rises, blue falls, and black stays.
+    for (tones(.{ .temperature = .{} })) |table| for (table, 0..) |v, x| try t.expectEqual(x, v);
+    const warm = tones(.{ .temperature = .{ .warmth = 60 } });
+    try t.expect(warm[0][128] > 128 and warm[2][128] < 128 and warm[0][0] == 0);
+    const cold = tones(.{ .temperature = .{ .warmth = -60 } });
+    try t.expect(cold[0][128] < 128 and cold[2][128] > 128);
+    const pink = tones(.{ .temperature = .{ .tint = 60 } });
+    try t.expect(pink[1][128] < 128 and pink[0][128] > 128 and pink[0][128] == pink[2][128]);
+    // Gray keeps its brightness.
+    for ([_]*const adj.Table{ &warm, &cold, &pink }) |g| {
+        const light = 0.2126 * linear(g[0][128]) + 0.7152 * linear(g[1][128]) + 0.0722 * linear(g[2][128]);
+        try t.expectApproxEqAbs(linear(128), light, 0.004);
+    }
+}
+
+fn linear(v: u8) f32 {
+    return std.math.pow(f32, (@as(f32, @floatFromInt(v)) / 255 + 0.055) / 1.055, 2.4);
+}
+
 test "adjustments that mix channels" {
     const Case = struct { adj.Adjustment, bl.Rgb, bl.Rgb };
     for ([_]Case{

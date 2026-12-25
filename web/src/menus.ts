@@ -14,6 +14,7 @@ const ADJUSTMENTS: Entry[] = [
   { id: "add-brightness-and-contrast", text: "Brightness and contrast" },
   { id: "add-exposure", text: "Exposure" },
   "-",
+  { id: "add-warmth-and-tint", text: "Warmth and tint" },
   { id: "add-vibrance", text: "Vibrance" },
   { id: "add-channel-mixer", text: "Channel mixer" },
   { id: "add-color-balance", text: "Color balance" },

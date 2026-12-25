@@ -24,6 +24,8 @@ pub const Posterize = struct { levels: f32 = 4 };
 pub const Exposure = struct { stops: f32 = 0, offset: f32 = 0, gamma: f32 = 1 };
 /// Both in -100..100. Vibrance spares colors that are already strong.
 pub const Vibrance = struct { vibrance: f32 = 0, saturation: f32 = 0 };
+/// Both in -100..100: from blue to yellow light, and from green to magenta.
+pub const Temperature = struct { warmth: f32 = 0, tint: f32 = 0 };
 /// All in -100..100, for dark, middle and light tones.
 pub const ColorBalance = struct {
     low_red: f32 = 0,
@@ -78,6 +80,7 @@ pub const Kind = enum {
     black_white,
     gradient_map,
     channel_mixer,
+    temperature,
 };
 pub const Adjustment = union(Kind) {
     levels: Levels,
@@ -93,6 +96,7 @@ pub const Adjustment = union(Kind) {
     black_white: BlackWhite,
     gradient_map: GradientMap,
     channel_mixer: ChannelMixer,
+    temperature: Temperature,
 
     pub fn valid(a: Adjustment) bool {
         const in = struct {
@@ -119,6 +123,7 @@ pub const Adjustment = union(Kind) {
             .posterize => |v| return in(v.levels, 2, 64) and @floor(v.levels) == v.levels,
             .exposure => |v| return in(v.stops, -10, 10) and in(v.offset, -0.5, 0.5) and in(v.gamma, 0.1, 10),
             .vibrance => |v| return in(v.vibrance, -100, 100) and in(v.saturation, -100, 100),
+            .temperature => |v| return in(v.warmth, -100, 100) and in(v.tint, -100, 100),
             .color_balance => |v| {
                 inline for (std.meta.fields(ColorBalance)) |f| if (!in(@field(v, f.name), -100, 100)) return false;
                 return true;
@@ -150,6 +155,15 @@ pub const Adjustment = union(Kind) {
                 .invert => @splat(255 - x),
                 .threshold => |v| @splat(if (x >= v.level) 255 else 0),
                 .posterize => |v| @splat(@floor(x * v.levels / 256) * 255 / (v.levels - 1)),
+                .temperature => |v| blk: {
+                    // Stops of light for each channel, then all by the same amount, so that gray keeps its brightness.
+                    var gain: [3]f32 = .{ v.warmth + v.tint / 2, -v.tint / 2, -v.warmth + v.tint / 2 };
+                    for (&gain) |*g| g.* = std.math.pow(f32, 2, g.* / 125);
+                    const all = 0.2126 * gain[0] + 0.7152 * gain[1] + 0.0722 * gain[2];
+                    var c: [3]f32 = undefined;
+                    for (&c, gain) |*o, g| o.* = if (v.warmth == 0 and v.tint == 0) x else 255 * fromLinear(@min(1, toLinear(x / 255) * g / all));
+                    break :blk c;
+                },
                 .exposure => |v| blk: {
                     const light = toLinear(x / 255) * std.math.pow(f32, 2, v.stops) + v.offset;
                     break :blk @splat(255 * fromLinear(std.math.pow(f32, std.math.clamp(light, 0, 1), 1 / v.gamma)));

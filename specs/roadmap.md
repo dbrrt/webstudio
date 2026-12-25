@@ -26,7 +26,7 @@ in other editors, a review with a screen reader, and the usability trial.
 | Wave | What | Done when | State |
 |------|------|-----------|-------|
 | 016 | Channel mixer | swapping two channels is exact | done |
-| 017 | Warmth and tint | neutral settings change nothing | |
+| 017 | Warmth and tint | neutral settings change nothing | done |
 | 018 | Photo filter with a color and density | keeps lightness when asked | |
 | 019 | Levels for each channel | old files open the same | |
 | 020 | Curves for each channel | old files open the same | |
