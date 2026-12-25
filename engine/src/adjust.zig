@@ -38,6 +38,21 @@ pub const ColorBalance = struct {
 };
 /// The share of each channel in the gray, in percent.
 pub const BlackWhite = struct { red: f32 = 30, green: f32 = 59, blue: f32 = 11 };
+/// What each channel becomes: shares of red, green and blue, and a constant, in percent.
+pub const ChannelMixer = struct {
+    red_red: f32 = 100,
+    red_green: f32 = 0,
+    red_blue: f32 = 0,
+    green_red: f32 = 0,
+    green_green: f32 = 100,
+    green_blue: f32 = 0,
+    blue_red: f32 = 0,
+    blue_green: f32 = 0,
+    blue_blue: f32 = 100,
+    red_add: f32 = 0,
+    green_add: f32 = 0,
+    blue_add: f32 = 0,
+};
 /// A stored color in 0..255. Not bytes, because the JSON writer turns bytes into text where it can.
 pub const Color = [3]u16;
 pub fn validColor(c: Color) bool {
@@ -62,6 +77,7 @@ pub const Kind = enum {
     color_balance,
     black_white,
     gradient_map,
+    channel_mixer,
 };
 pub const Adjustment = union(Kind) {
     levels: Levels,
@@ -76,6 +92,7 @@ pub const Adjustment = union(Kind) {
     color_balance: ColorBalance,
     black_white: BlackWhite,
     gradient_map: GradientMap,
+    channel_mixer: ChannelMixer,
 
     pub fn valid(a: Adjustment) bool {
         const in = struct {
@@ -107,6 +124,10 @@ pub const Adjustment = union(Kind) {
                 return true;
             },
             .black_white => |v| return in(v.red, -200, 300) and in(v.green, -200, 300) and in(v.blue, -200, 300),
+            .channel_mixer => |v| {
+                inline for (std.meta.fields(ChannelMixer)) |f| if (!in(@field(v, f.name), -200, 200)) return false;
+                return true;
+            },
         }
     }
 
@@ -150,7 +171,7 @@ pub const Adjustment = union(Kind) {
                     for (&c, v.from, v.to) |*o, p, q| o.* = @as(f32, @floatFromInt(p)) + (@as(f32, @floatFromInt(q)) - @as(f32, @floatFromInt(p))) * x / 255;
                     break :blk c;
                 },
-                .hue_saturation, .vibrance, .black_white => @splat(x),
+                .hue_saturation, .vibrance, .black_white, .channel_mixer => @splat(x),
             };
             for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
         }
@@ -163,6 +184,11 @@ pub const Adjustment = union(Kind) {
         const gray: f32 = switch (a) {
             .hue_saturation => |h| return hueSat(h, c),
             .vibrance => |v| return vibrance(v, c),
+            .channel_mixer => |v| return matrix(&.{
+                .{ v.red_red, v.red_green, v.red_blue, v.red_add },
+                .{ v.green_red, v.green_green, v.green_blue, v.green_add },
+                .{ v.blue_red, v.blue_green, v.blue_blue, v.blue_add },
+            }, c),
             .threshold, .gradient_map => bl.lum(c),
             .black_white => |v| (c[0] * v.red + c[1] * v.green + c[2] * v.blue) / 100,
             else => return .{ look(&tables[0], c[0], stepped), look(&tables[1], c[1], stepped), look(&tables[2], c[2], stepped) },
@@ -186,6 +212,13 @@ fn toLinear(v: f32) f32 {
 }
 fn fromLinear(v: f32) f32 {
     return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
+}
+
+/// Rows hold the shares of red, green and blue, and a constant, in percent.
+fn matrix(m: *const [3][4]f32, c: Rgb) Rgb {
+    var r: Rgb = undefined;
+    for (&r, m) |*o, v| o.* = std.math.clamp((c[0] * v[0] + c[1] * v[1] + c[2] * v[2] + v[3]) / 100, 0, 1);
+    return r;
 }
 
 fn vibrance(a: Vibrance, c: Rgb) Rgb {

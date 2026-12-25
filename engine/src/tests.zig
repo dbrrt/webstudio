@@ -591,6 +591,10 @@ test "adjustments that mix channels" {
         .{ .{ .gradient_map = .{ .from = .{ 255, 0, 0 }, .to = .{ 0, 0, 255 } } }, .{ 1, 1, 1 }, .{ 0, 0, 1 } },
         .{ .{ .vibrance = .{ .saturation = -100 } }, .{ 1, 0, 0 }, .{ 0.3, 0.3, 0.3 } },
         .{ .{ .vibrance = .{ .vibrance = 100 } }, .{ 1, 0, 0 }, .{ 1, 0, 0 } },
+        .{ .{ .channel_mixer = .{} }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 0.9 } },
+        // Red and blue change places.
+        .{ .{ .channel_mixer = .{ .red_red = 0, .red_blue = 100, .blue_blue = 0, .blue_red = 100 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.9, 0.5, 0.2 } },
+        .{ .{ .channel_mixer = .{ .green_red = 50, .green_add = -10, .blue_blue = 200 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 1 } },
     }) |c| {
         const table = tones(c[0]);
         const out = c[0].apply(&table, c[1]);

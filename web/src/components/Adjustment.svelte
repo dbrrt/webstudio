@@ -15,6 +15,8 @@
     color_balance: (["low", "mid", "high"] as const).flatMap((part) => (["red", "green", "blue"] as const).map((c): Spec =>
       [`${part}_${c}`, `${{ low: "Dark", mid: "Middle", high: "Light" }[part]} ${c}`, -100, 100, 1])),
     black_white: [["red", "Red share", -200, 300, 1], ["green", "Green share", -200, 300, 1], ["blue", "Blue share", -200, 300, 1]],
+    channel_mixer: (["red", "green", "blue"] as const).flatMap((to) => (["red", "green", "blue", "add"] as const).map((from): Spec =>
+      [`${to}_${from}`, from === "add" ? `Add to ${to}` : `${to[0]!.toUpperCase()}${to.slice(1)} from ${from}`, -200, 200, 1])),
     posterize: [["levels", "Levels", 2, 64, 1]],
     threshold: [["level", "Lightness", 1, 255, 1]],
     brightness_contrast: [["brightness", "Brightness", -100, 100, 1], ["contrast", "Contrast", -100, 100, 1]],

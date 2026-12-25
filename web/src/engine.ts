@@ -22,6 +22,7 @@ export type Settings =
   | { vibrance: { vibrance: number; saturation: number } }
   | { color_balance: Record<`${"low" | "mid" | "high"}_${"red" | "green" | "blue"}`, number> }
   | { black_white: { red: number; green: number; blue: number } }
+  | { channel_mixer: Record<string, number> }
   | { gradient_map: { from: number[]; to: number[] } };
 
 export interface Shape {

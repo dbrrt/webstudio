@@ -53,7 +53,16 @@ function adjusting(a: Settings): [kind: number, params: number[]] {
   if ("black_white" in a) return [3, [a.black_white.red / 100, a.black_white.green / 100, a.black_white.blue / 100]];
   if ("threshold" in a || "gradient_map" in a) return [3, [0.3, 0.59, 0.11]];
   if ("vibrance" in a) return [4, [a.vibrance.vibrance / 100, a.vibrance.saturation / 100, 0]];
+  if ("channel_mixer" in a) return [5, [0, 0, 0]];
   return [1, [0, 0, 0]];
+}
+
+/** The matrix of adjustments that have one, column by column, and what is added. */
+function mixing(a: Settings): [matrix: number[], add: number[]] | null {
+  if (!("channel_mixer" in a)) return null;
+  const m = a.channel_mixer;
+  const to = ["red", "green", "blue"];
+  return [to.flatMap((from) => to.map((t) => m[`${t}_${from}`]! / 100)), to.map((t) => m[`${t}_add`]! / 100)];
 }
 
 export class Renderer {
@@ -443,6 +452,11 @@ export class Renderer {
     const [kind, params] = a ? adjusting(a) : [0, [0, 0, 0]];
     gl.uniform1i(p.at("u_kind"), kind);
     gl.uniform3f(p.at("u_params"), ...(params as [number, number, number]));
+    const mix = a && mixing(a);
+    if (mix) {
+      gl.uniformMatrix3fv(p.at("u_matrix"), false, mix[0]);
+      gl.uniform3fv(p.at("u_add"), mix[1]);
+    }
     gl.uniform1i(p.at("u_stepped"), a && ("threshold" in a || "posterize" in a) ? 1 : 0);
     gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
     gl.uniform1i(p.at("u_through"), through ? 1 : 0);
