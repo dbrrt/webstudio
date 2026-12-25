@@ -21,6 +21,8 @@ pub const Filter = union(enum) {
     median: struct { radius: i32 = 2 },
     pixelate: struct { size: i32 = 12 },
     find_edges: struct {},
+    /// Brightens dark areas and darkens bright ones, in percent. `radius` says how large an area is.
+    shadows_highlights: struct { shadows: f32 = 35, highlights: f32 = 0, radius: f32 = 30 },
     /// Light comes from `angle`. `amount` in percent.
     emboss: struct { angle: f32 = 135, height: f32 = 2, amount: f32 = 100 },
 
@@ -34,6 +36,7 @@ pub const Filter = union(enum) {
             .gaussian_blur => |v| in(v.radius, 0.1, 250),
             .motion_blur => |v| in(v.distance, 1, 250) and in(v.angle, -360, 360),
             .sharpen => |v| in(v.radius, 0.1, 250) and in(v.amount, 0, 500) and in(v.threshold, 0, 255),
+            .shadows_highlights => |v| in(v.shadows, 0, 100) and in(v.highlights, 0, 100) and in(v.radius, 0.1, 250),
             .noise => |v| in(v.amount, 0, 100),
             .median => |v| v.radius >= 1 and v.radius <= 20,
             .pixelate => |v| v.size >= 2 and v.size <= 1000,
@@ -48,6 +51,7 @@ pub const Filter = union(enum) {
             .gaussian_blur => |v| Box.of(v.radius).reach(),
             .motion_blur => |v| @intFromFloat(@ceil(v.distance / 2) + 1),
             .sharpen => |v| Box.of(v.radius).reach(),
+            .shadows_highlights => |v| Box.of(v.radius).reach(),
             .noise => 0,
             .median => |v| v.radius,
             .pixelate => |v| v.size,
@@ -354,9 +358,9 @@ pub const Run = struct {
     fn prepare(r: *Run, gpa: Allocator, n: *const doc.Node) !bool {
         const src = &r.src;
         switch (r.f) {
-            .gaussian_blur, .sharpen => {
+            .gaussian_blur, .sharpen, .shadows_highlights => {
                 const radius = switch (r.f) {
-                    inline .gaussian_blur, .sharpen => |v| v.radius,
+                    inline .gaussian_blur, .sharpen, .shadows_highlights => |v| v.radius,
                     else => unreachable,
                 };
                 if (r.blur == null) r.blur = try .init(gpa, src.px, @intCast(src.r.w), @intCast(src.r.h), radius, src.clamp);
@@ -478,6 +482,22 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             for (&c, old[0..3], soft[0..3]) |*o, q, s| {
                 const b: f32 = @floatFromInt(q);
                 o.* = if (@abs(b - s) < v.threshold) b else b + (b - s) * v.amount / 100;
+            }
+            return colored(c, old);
+        },
+        .shadows_highlights => {
+            const around = straight(src.at(x, y));
+            const m = (0.3 * around[0] + 0.59 * around[1] + 0.11 * around[2]) / 255;
+            const dark = @max(0, 1 - 2 * m);
+            const bright = @max(0, 2 * m - 1);
+            // Powers leave black and white as they are, and keep the order of tones.
+            const up = 1 / (1 + 1.5 * dark * dark * v.shadows / 100);
+            const down = 1 / (1 + 1.5 * bright * bright * v.highlights / 100);
+            if (up == 1 and down == 1) return load(old);
+            var c: [3]f32 = undefined;
+            for (&c, old[0..3]) |*o, q| {
+                const lifted = std.math.pow(f32, @as(f32, @floatFromInt(q)) / 255, up);
+                o.* = 255 * (1 - std.math.pow(f32, 1 - lifted, down));
             }
             return colored(c, old);
         },

@@ -164,6 +164,7 @@ const registry = .{
     command("filter.pixelate", "Pixelate", apply(.pixelate)),
     command("filter.find_edges", "Find edges", apply(.find_edges)),
     command("filter.emboss", "Emboss", apply(.emboss)),
+    command("filter.shadows_highlights", "Shadows and highlights", apply(.shadows_highlights)),
     command("select.all", "Select all", selectAll),
     command("select.none", "Clear selection", selectNone),
     command("select.invert", "Invert selection", selectInvert),

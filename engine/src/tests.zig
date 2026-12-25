@@ -751,6 +751,35 @@ test "filters stay inside the selection and reach masks" {
     try t.expect(edge > 80 and edge < 170);
 }
 
+test "shadows and highlights depend on the surroundings" {
+    // Left dark with one lighter pixel, right bright.
+    var s = try new(200, 60, .{ 40, 40, 40 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 100, .y = 0, .width = 100, .height = 60 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 220, 210, 200 } });
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 30, .width = 1, .height = 1 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 220, 210, 200 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.shadows_highlights", .{ .layer = 1, .settings = .{ .shadows = 0, .highlights = 0, .radius = 5 } });
+    try t.expectEqual([4]u8{ 40, 40, 40, 255 }, try pixel(&s, 60, 30));
+    try run(&s, "filter.shadows_highlights", .{ .layer = 1, .settings = .{ .shadows = 100, .highlights = 0, .radius = 5 } });
+    try t.expect((try pixel(&s, 60, 30))[0] > 60);
+    try t.expectEqual([4]u8{ 220, 210, 200, 255 }, try pixel(&s, 170, 30));
+    // The same color, in dark surroundings, gets lighter.
+    try t.expect((try pixel(&s, 30, 30))[0] > 222);
+    try s.undo();
+    try run(&s, "filter.shadows_highlights", .{ .layer = 1, .settings = .{ .shadows = 0, .highlights = 100, .radius = 5 } });
+    const c = try pixel(&s, 170, 30);
+    try t.expect(c[0] < 215 and c[0] > c[1] and c[1] > c[2]);
+    try t.expectEqual([4]u8{ 40, 40, 40, 255 }, try pixel(&s, 60, 30));
+    // Middle gray, black and white stay.
+    for ([_]u16{ 0, 128, 255 }) |v| {
+        try run(&s, "paint.fill", .{ .layer = 1, .color = .{ v, v, v } });
+        try run(&s, "filter.shadows_highlights", .{ .layer = 1, .settings = .{ .shadows = 100, .highlights = 100, .radius = 5 } });
+        try t.expectEqual(v, (try pixel(&s, 60, 30))[0]);
+    }
+}
+
 test "other filters" {
     var s = try new(32, 32, .{ 100, 100, 100 });
     defer s.deinit();

@@ -57,7 +57,7 @@ export const MENUS: Menu[] = [
     { title: "Blur", items: list("filter-gaussian_blur", "filter-motion_blur") },
     { title: "Noise", items: list("filter-noise", "filter-median") },
     { title: "Stylize", items: list("filter-emboss", "filter-find_edges", "filter-pixelate") },
-    ...list("filter-sharpen"),
+    ...list("filter-shadows_highlights", "filter-sharpen"),
   ] },
   { title: "View", items: list("zoom-in", "zoom-out", "zoom-fit", "zoom-100") },
   { title: "Window", items: list("panel-color", "panel-properties", "panel-layers") },

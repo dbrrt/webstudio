@@ -85,6 +85,9 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
   { id: "noise", title: "Add noise", fields: [{ key: "amount", label: "Amount (%)", value: 10, min: 0, max: 100 }, { key: "gray", label: "Same for all colors", value: true }] },
   { id: "median", title: "Reduce specks", fields: [{ key: "radius", label: "Radius (px)", value: 2, min: 1, max: 20 }] },
   { id: "pixelate", title: "Pixelate", fields: [{ key: "size", label: "Block size (px)", value: 12, min: 2, max: 1000 }] },
+  { id: "shadows_highlights", title: "Shadows and highlights", fields: [
+    { key: "shadows", label: "Brighten shadows (%)", value: 35, min: 0, max: 100 }, { key: "highlights", label: "Darken highlights (%)", value: 0, min: 0, max: 100 },
+    { key: "radius", label: "Radius (px)", value: 30, min: 0.1, max: 250, step: 0.1 }] },
   { id: "find_edges", title: "Find edges", fields: [] },
   { id: "emboss", title: "Emboss", fields: [
     { key: "angle", label: "Light from (°)", value: 135, min: -360, max: 360 }, { key: "height", label: "Height (px)", value: 2, min: 1, max: 20 },

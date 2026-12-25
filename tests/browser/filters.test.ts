@@ -42,6 +42,15 @@ test("cancelling a filter restores the image", async () => {
   expect((await active()).undo).toBe("Clear selection");
 });
 
+test("shadows and highlights can be chosen from the menu", async () => {
+  await fresh(100, 60, [40, 40, 40]);
+  await act("filter-shadows_highlights");
+  await page.wait("the preview", () => (globalThis as any).webstudio.app.doc.undo === "Shadows and highlights");
+  await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
+  await page.wait("the form to close", () => !document.querySelector("dialog"));
+  expect((await pixel(50, 30))[0]).toBeGreaterThan(45);
+});
+
 test("filters without settings run at once", async () => {
   await halves();
   await act("filter-find_edges");
