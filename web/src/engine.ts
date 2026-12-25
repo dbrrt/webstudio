@@ -65,12 +65,19 @@ export interface Text {
   spacing: number;
 }
 
+/** The effects of a layer. Those left out are off. See `Style` in the engine for what the settings mean. */
 export interface Style {
-  shadow?: { color: number[]; opacity: number; angle: number; distance: number; size: number } | null;
-  glow?: { color: number[]; opacity: number; size: number } | null;
-  stroke?: { color: number[]; opacity: number; width: number } | null;
-  overlay?: { color: number[]; opacity: number } | null;
+  shadow?: Effected<{ angle: number; distance: number; size: number }>;
+  glow?: Effected<{ size: number }>;
+  stroke?: Effected<{ width: number; position?: "outside" | "center" | "inside" }>;
+  overlay?: Effected<object>;
+  inner_shadow?: Effected<{ angle: number; distance: number; size: number }>;
+  inner_glow?: Effected<{ size: number }>;
+  bevel?: { size: number; soft: number; strength: number; angle: number; light: number[]; light_opacity: number; light_mode?: Mode; shade: number[]; shade_opacity: number; shade_mode?: Mode } | null;
+  gradient?: Effected<{ end: number[]; end_opacity: number; angle: number; radial: boolean }>;
+  pattern?: { id: number; opacity: number; mode?: Mode } | null;
 }
+type Effected<T> = ({ color: number[]; opacity: number; mode?: Mode } & T) | null;
 
 export interface Kept {
   /** The name of a filter with its settings. */
@@ -111,6 +118,10 @@ export interface Layer {
   text: Text | null;
   cover: Cover | null;
   style: Style | null;
+  /** The modes of the planes of effects behind the pixels, from the lowest. */
+  behind: Mode[];
+  /** Whether effects that lie on the pixels replace them. */
+  face: boolean;
   /** Filters that stay editable, in the order in which they apply. */
   filters: Kept[];
   /** Whether filters replace the pixels on screen. */
@@ -202,7 +213,7 @@ export interface Tile {
 }
 
 export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native"; width: number; height: number };
-export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7 } as const;
+export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7, behind2: 8, behind3: 9 } as const;
 
 export class EngineError extends Error {
   constructor(readonly code: string, message: string) {
@@ -252,6 +263,7 @@ interface Exports {
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
   ws_thumb(id: number, w: number, h: number): number;
+  ws_tip_from_style(id: number): number;
   ws_extent(id: number): number;
   ws_trace(x0: number, y0: number, x1: number, y1: number, snap: number): number;
   ws_selected(x: number, y: number): number;
@@ -284,7 +296,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 9) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 10) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -509,6 +521,11 @@ export class Engine {
   /** Makes a brush tip or a pattern from what is visible in the selection. */
   tipFromDocument(pattern = false): { id: number; width: number; height: number } {
     return this.#json(this.#x.ws_tip_from_document(pattern ? 1 : 0));
+  }
+
+  /** The pattern of a layer's style, which other documents can use then. */
+  tipFromStyle(id: number): { id: number; width: number; height: number } {
+    return this.#json(this.#x.ws_tip_from_style(id));
   }
 
   addTip(px: Uint8Array, w: number, h: number): { id: number; width: number; height: number } {

@@ -18,6 +18,8 @@ const Item = struct {
     /// Pixels and mask, in document coordinates.
     area: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     mask: ?Rect = null,
+    /// Which plane of effects.
+    plane: u8 = 0,
     /// Lengths of the channel data: alpha, red, green, blue, mask.
     sizes: [5]u32 = @splat(2),
 };
@@ -80,8 +82,8 @@ pub const Writer = struct {
                     try w.items.append(w.gpa, .{ .kind = .folder, .node = i, .mask = mask });
                 },
                 .pixel => {
-                    if (n.drawn) |*s| if (transform.content(&s.behind)) |c|
-                        try w.items.append(w.gpa, .{ .kind = .effects, .node = i, .area = w.fit(c, n), .mask = mask });
+                    if (n.drawn) |*s| for (&s.behind, 0..) |*p, j| if (transform.content(p)) |c|
+                        try w.items.append(w.gpa, .{ .kind = .effects, .node = i, .area = w.fit(c, n), .mask = mask, .plane = @intCast(j) });
                     try w.items.append(w.gpa, .{ .kind = .pixels, .node = i, .area = w.fit(transform.content(n.shown()), n), .mask = mask });
                 },
             }
@@ -126,7 +128,7 @@ pub const Writer = struct {
             const n = &w.d.nodes.items[it.node];
             const wide: usize = @intCast(r.w);
             const plane = switch (it.kind) {
-                .effects => &n.drawn.?.behind,
+                .effects => &n.drawn.?.behind[it.plane],
                 else => n.face(),
             };
             const end = @min(high, w.y + rows_per_step);
@@ -151,14 +153,17 @@ pub const Writer = struct {
     /// Leaves out what the layer's own pixels hide. In the file, effects are a layer that knows nothing of them.
     fn behind(w: *Writer, n: *const doc.Node, line: Rect, alpha: []u8) !void {
         n.shown().read(line, w.row[0 .. alpha.len * 4]);
+        const front = try w.gpa.alloc(u8, alpha.len * 4);
+        defer w.gpa.free(front);
+        n.face().read(line, front);
         const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
         const cover = try w.gpa.alloc(u8, alpha.len);
         defer w.gpa.free(cover);
         if (mask) |m| m.read(line, cover) else @memset(cover, 255);
-        const left = style.kept(n.style.?, n.fill) * n.opacity;
+        const left = n.faceFill() * n.opacity;
         for (alpha, cover, 0..) |*o, m, x| {
             const a = @as(f32, @floatFromInt(w.row[x * 4 + 3])) / 255;
-            const share = style.behindShare(a, a * left * @as(f32, @floatFromInt(m)) / 255);
+            const share = style.behindShare(a, @as(f32, @floatFromInt(front[x * 4 + 3])) / 255 * left * @as(f32, @floatFromInt(m)) / 255);
             o.* = @intFromFloat(@round(@as(f32, @floatFromInt(o.*)) * share));
         }
     }
@@ -236,7 +241,7 @@ pub const Writer = struct {
             try w.put(u32, size);
         }
         try out.appendSlice(w.gpa, "8BIM");
-        const key: []const u8 = if (it.kind == .effects or n == null) "norm" else if (n.?.through) "pass" else psd.modeKey(n.?.mode);
+        const key: []const u8 = if (n == null) "norm" else if (it.kind == .effects) psd.modeKey(n.?.style.?.modes()[it.plane].?) else if (n.?.through) "pass" else psd.modeKey(n.?.mode);
         try out.appendSlice(w.gpa, key);
         const opacity: u8 = if (n) |v| @intFromFloat(@round(v.opacity * 255)) else 255;
         const hidden = if (n) |v| !v.visible else false;

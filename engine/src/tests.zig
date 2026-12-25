@@ -1809,6 +1809,144 @@ test "content-aware scaling keeps a marked area" {
     try t.expectError(error.InvalidParams, run(&s, "layer.scale_content", .{ .id = id, .width = 0, .height = 60 }));
 }
 
+/// A box with sides of 60 on layer 2 at (30, 20), over a colored background.
+fn styled(style_: anytype) !Session {
+    var s = try new(140, 110, .{ 90, 160, 200 });
+    errdefer s.deinit();
+    try run(&s, "layer.add", .{});
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 20, .width = 60, .height = 60 });
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 120, 130, 140 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set_style", .{ .id = 2, .style = style_ });
+    return s;
+}
+
+test "inner shadow, inner glow and bevel stay inside the pixels, and leave flat areas alone" {
+    inline for (.{
+        .{ .inner_shadow = .{ .distance = 4, .size = 8, .opacity = 1 } },
+        .{ .inner_glow = .{ .size = 10, .opacity = 1, .color = .{ 255, 0, 0 } } },
+        .{ .bevel = .{ .size = 8, .soft = 0, .angle = 135 } },
+        .{ .bevel = .{ .size = 8, .soft = 4, .angle = 135 } },
+    }, 0..) |look, kind| {
+        var s = try styled(look);
+        defer s.deinit();
+        for (0..110) |y| for (0..140) |x| {
+            const inside = x >= 30 and x < 90 and y >= 20 and y < 80;
+            if (!inside) try t.expectEqual([4]u8{ 90, 160, 200, 255 }, try pixel(&s, @intCast(x), @intCast(y)));
+        };
+        try t.expectEqual([4]u8{ 120, 130, 140, 255 }, try pixel(&s, 60, 50));
+        const a = try pixel(&s, 32, 22);
+        const b = try pixel(&s, 87, 77);
+        switch (kind) {
+            // The light comes from the upper left, so the shadow falls from there.
+            0 => try t.expect(a[0] < 60 and b[0] > a[0]),
+            1 => try t.expect(a[0] > 150 and b[0] > 150 and a[2] < 120),
+            else => try t.expect(a[0] > 140 and b[0] < 100),
+        }
+        // The stored pixels are as before.
+        try t.expectEqual([4]u8{ 120, 130, 140, 255 }, (try cur(&s).node(2)).pixels.rgba(32, 22));
+    }
+}
+
+test "an outline has its exact width inside, centered and outside" {
+    inline for (.{ .{ "inside", 0, 6 }, .{ "center", 3, 3 }, .{ "outside", 6, 0 } }) |c| {
+        var s = try styled(.{ .stroke = .{ .color = .{ 255, 0, 0 }, .width = 6, .position = c[0] } });
+        defer s.deinit();
+        for (0..140) |x| {
+            const at: i32 = @intCast(x);
+            const left = at >= 30 - c[1] and at < 30 + c[2];
+            const right = at >= 90 - c[2] and at < 90 + c[1];
+            const want: [4]u8 = if (left or right) .{ 255, 0, 0, 255 } else if (at >= 30 and at < 90) .{ 120, 130, 140, 255 } else .{ 90, 160, 200, 255 };
+            try t.expectEqual(want, try pixel(&s, at, 50));
+        }
+    }
+}
+
+test "gradient and pattern overlays follow the layer, and the pattern is in the file" {
+    const tips = @import("tips.zig");
+    defer tips.clear(gpa);
+    var s = try styled(.{ .gradient = .{ .color = .{ 250, 0, 0 }, .end = .{ 0, 0, 250 }, .angle = 0 } });
+    defer s.deinit();
+    const left = try pixel(&s, 30, 50);
+    try t.expect(left[0] > 245 and left[2] < 5);
+    try t.expect((try pixel(&s, 89, 50))[2] > 245);
+    const mid = try pixel(&s, 50, 40);
+    try run(&s, "layer.move", .{ .id = 2, .dx = 17, .dy = 9 });
+    try t.expectEqual(mid, try pixel(&s, 67, 49));
+    // It is stretched over what the layer holds.
+    try run(&s, "select.rectangle", .{ .x = 107, .y = 40, .width = 20, .height = 10 });
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 0, 0, 0 } });
+    try t.expect((try pixel(&s, 106, 45))[2] < 230);
+    var data: [4 * 3 * 4]u8 = undefined;
+    for (0..12) |i| data[i * 4 ..][0..4].* = .{ @intCast(i * 20), 50, 9, 255 };
+    const id = try tips.add(gpa, 4, 3, &data);
+    try run(&s, "layer.set_style", .{ .id = 2, .style = .{ .pattern = .{ .id = id } } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try t.expect(before[(60 * 140 + 60) * 4 + 1] == 50 and before[(60 * 140 + 60) * 4 + 2] == 9);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    tips.clear(gpa);
+    try s.addDocument(try format.load(gpa, bytes), "Copy");
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+    // Another setting keeps the pattern, and an unknown one is refused.
+    try run(&s, "layer.set_style", .{ .id = 2, .style = .{ .pattern = .{ .id = id, .opacity = 0.5 } } });
+    try t.expectError(error.NoSuchPattern, run(&s, "layer.set_style", .{ .id = 2, .style = .{ .pattern = .{ .id = 77 } } }));
+}
+
+test "effects blend with what is below, each in its own mode" {
+    var s = try styled(.{ .shadow = .{ .color = .{ 128, 128, 128 }, .opacity = 1, .size = 0, .distance = 12, .angle = 180, .mode = "multiply" }, .stroke = .{ .color = .{ 100, 100, 100 }, .width = 4, .mode = "screen" }, .overlay = .{ .color = .{ 255, 0, 0 }, .opacity = 1, .mode = "multiply" } });
+    defer s.deinit();
+    // The shadow falls to the right of the box, and the outline lies over it.
+    for ([_]struct { [2]i32, [3]f32 }{
+        .{ .{ 98, 50 }, .{ 45.2, 80.3, 100.4 } },
+        .{ .{ 28, 50 }, .{ 154.7, 197.3, 221.6 } },
+        .{ .{ 60, 50 }, .{ 120, 0, 0 } },
+    }) |c| {
+        const p = try pixel(&s, c[0][0], c[0][1]);
+        for (0..3) |i| try t.expectApproxEqAbs(c[1][i], @as(f32, @floatFromInt(p[i])), 1.01);
+    }
+}
+
+test "every effect is the same after strokes as when drawn anew, and styles are copied" {
+    const tips = @import("tips.zig");
+    defer tips.clear(gpa);
+    const id = try tips.add(gpa, 1, 2, &.{ 9, 99, 199, 255, 200, 100, 0, 128 });
+    var s = try styled(.{
+        .shadow = .{ .mode = "multiply" },
+        .glow = .{ .size = 20 },
+        .stroke = .{ .position = "center", .mode = "screen" },
+        .inner_shadow = .{ .size = 8 },
+        .inner_glow = .{ .size = 12 },
+        .bevel = .{ .soft = 3 },
+        .overlay = .{ .opacity = 0.3 },
+        .gradient = .{ .opacity = 0.4, .angle = 50, .mode = "overlay" },
+        .pattern = .{ .id = id, .opacity = 0.5 },
+    });
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 2, .fill = 0.7 });
+    const brush = .{ .layer = 2, .color = .{ 250, 250, 0 }, .size = 18, .hardness = 0.4 };
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 50, 40, 1 }, .{ 70, 60, 1 } } });
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = .{ .{ 85, 70, 1 }, .{ 110, 90, 1 } } });
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 2, .erase = true, .size = 14 }, .points = .{.{ 40, 30, 1 }} });
+    const step = try image(&s);
+    defer gpa.free(step);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    try s.addDocument(try format.load(gpa, bytes), "Copy");
+    const anew = try image(&s);
+    defer gpa.free(anew);
+    try t.expectEqualSlices(u8, step, anew);
+    try run(&s, "layer.add", .{});
+    try run(&s, "layer.copy_style", .{ .from = 2, .ids = .{3} });
+    const from = try cur(&s).node(2);
+    const to = try cur(&s).node(3);
+    try t.expect(std.meta.eql(from.style, to.style) and from.fill == to.fill);
+    try t.expectEqual(from.texture.?.rgba(0, 1), to.texture.?.rgba(0, 1));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();
@@ -2788,7 +2926,7 @@ test "layer styles follow the pixels" {
     for ([_]f32{ 300, 400, 500 }) |x| {
         try s.strokePoint(x, 50, 1);
         // Looking after every point must not change the result.
-        const seen = (try s.visible()).nodes.items[0].drawn.?.behind.rgba(@intFromFloat(x - 6), 50);
+        const seen = (try s.visible()).nodes.items[0].drawn.?.behind[0].rgba(@intFromFloat(x - 6), 50);
         try t.expectEqual([4]u8{ 0, 255, 0, 255 }, seen);
     }
     try s.endStroke();

@@ -86,8 +86,8 @@ vec4 atop(int mode, vec4 b, vec4 s) {
 
 /** Writes a tile as it is, or blended with a copy of the image below it. */
 export const TILE_FRAGMENT = `${HEAD}
-uniform sampler2D u_tile, u_mask, u_back, u_own;
-uniform float u_opacity, u_left; // u_left: how much of the layer's own pixels is drawn, or below 0 for no effects
+uniform sampler2D u_tile, u_mask, u_back, u_own, u_front;
+uniform float u_opacity, u_left; // u_left: how much of u_front is drawn, which covers u_own, or below 0 for no effects
 uniform bool u_straight, u_masked, u_clip;
 uniform int u_mode;
 in vec2 v_uv;
@@ -99,7 +99,7 @@ void main() {
   float k = u_opacity * (u_masked ? texture(u_mask, v_uv).r : 1.0);
   s *= k;
   if (u_left >= 0.0) { // see behindShare in style.zig
-    float a = texture(u_own, v_uv).a, left = a * u_left * k;
+    float a = texture(u_own, v_uv).a, left = texture(u_front, v_uv).a * u_left * k;
     if (left < a) s *= (1.0 - a) / (1.0 - left);
   }
   if (u_mode == 0) { o = s; return; }

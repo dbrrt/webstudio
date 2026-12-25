@@ -34,8 +34,11 @@ interface Piece {
 const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
 /** The pixels of a layer with its filters. */
 const own = (l: Layer): number => l.filtered ? PLANE.filtered : PLANE.pixels;
-/** The planes that show a pixel layer: its effects, then its pixels, which a color overlay replaces. */
-const planes = (l: Layer): number[] => [...(l.style ? [PLANE.behind] : []), l.style?.overlay ? PLANE.face : own(l)];
+const BEHIND: number[] = [PLANE.behind, PLANE.behind2, PLANE.behind3];
+/** What is drawn on top of the effects behind: the pixels, or what effects on them made of them. */
+const front = (l: Layer): number => l.face ? PLANE.face : own(l);
+/** The planes that show a pixel layer. */
+const planes = (l: Layer): number[] => [...BEHIND.slice(0, l.behind.length), ...(l.behind.length && l.face ? [own(l)] : []), front(l)];
 
 const shows = (l: Layer) => l.visible && l.opacity > 0;
 
@@ -323,9 +326,12 @@ export class Renderer {
     if (layer && mode === 0) gl.enable(gl.BLEND);
     if (clip) gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     // Effects need to know what the layer's own pixels hide.
-    const overlay = layer?.style?.overlay?.opacity ?? 0;
-    const hiding = layer && plane === PLANE.behind ? new Map(this.#split(id, own(layer), lod).map((t) => [`${t.x},${t.y}`, t])) : null;
+    const pieces = (kind: number) => new Map(this.#split(id, kind, lod).map((t) => [`${t.x},${t.y}`, t]));
+    const hiding = layer && BEHIND.includes(plane) ? pieces(own(layer)) : null;
+    const fronts = hiding && layer!.face ? pieces(PLANE.face) : null;
     gl.uniform1i(p.at("u_own"), 3);
+    gl.uniform1i(p.at("u_front"), 5);
+    this.#bind(5, this.#blank);
     const span = SIZE << Math.max(0, lod); // document pixels per piece
     const size = span * view.scale;
     for (const t of this.#split(id, plane, lod, fill)) {
@@ -341,8 +347,12 @@ export class Renderer {
       if (hides) {
         gl.activeTexture(gl.TEXTURE3);
         this.#upload(hides, id, own(layer!), lod);
+        const drawn = fronts ? fronts.get(`${t.x},${t.y}`) : hides;
+        gl.activeTexture(gl.TEXTURE5);
+        if (drawn) this.#upload(drawn, id, front(layer!), lod);
+        else gl.bindTexture(gl.TEXTURE_2D, this.#blank);
       }
-      gl.uniform1f(p.at("u_left"), hides ? overlay + (1 - overlay) * layer!.fill : -1);
+      gl.uniform1f(p.at("u_left"), hides ? (layer!.face ? 1 : layer!.fill) : -1);
       gl.uniform1i(p.at("u_masked"), mask ? 1 : 0);
       gl.uniform1f(p.at("u_opacity"), (layer?.opacity ?? 1) * (masked && !mask ? layer!.mask_fill / 255 : 1));
       gl.activeTexture(gl.TEXTURE0);
@@ -438,7 +448,7 @@ export class Renderer {
         continue;
       }
       // Effects lie below everything that is clipped.
-      if (layer.style) this.#effects(layer, view, back);
+      back = this.#effects(layer, view, back);
       let joint = this.#layer(doc, { ...layer, opacity: 1, mode: "normal" }, view, this.#take(), "base");
       for (const l of clipped) joint = this.#layer(doc, l, view, joint, "clipped");
       back = this.#merge(back, joint, null, layer, false);
@@ -446,9 +456,20 @@ export class Renderer {
     return back;
   }
 
-  #effects(layer: Layer, view: View, back: Target, clip = false): void {
-    this.#gl.bindFramebuffer(this.#gl.FRAMEBUFFER, back.fbo);
-    this.#tiles(layer.id, PLANE.behind, layer.x, layer.y, view, { ...layer, mode: "normal" }, undefined, 0, clip);
+/** Draws the effects behind a layer onto `back`, which must not be used afterwards, and returns the result. */
+  #effects(layer: Layer, view: View, back: Target, clip = false): Target {
+    const gl = this.#gl;
+    for (const [i, mode] of layer.behind.entries()) {
+      let below: Target | undefined;
+      if (mode !== "normal") {
+        below = back;
+        back = this.#copy(below);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
+      this.#tiles(layer.id, BEHIND[i]!, layer.x, layer.y, view, { ...layer, mode }, below, 0, clip);
+      if (below) this.#free.push(below);
+    }
+    return back;
   }
 
   /** Draws a layer onto `back`, which must not be used afterwards, and returns the result. */
@@ -456,15 +477,15 @@ export class Renderer {
     const gl = this.#gl;
     const clip = how === "clipped";
     if (layer.kind === "pixel") {
-      if (layer.style && how !== "base") this.#effects(layer, view, back, clip);
+      if (how !== "base") back = this.#effects(layer, view, back, clip);
       let below: Target | undefined;
       if (layer.mode !== "normal") {
         below = back;
         back = this.#copy(below);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
-      // An overlay has the fill opacity applied already.
-      const fill = layer.style?.overlay ? 1 : layer.fill;
+      // A face has the fill opacity applied already.
+      const fill = layer.face ? 1 : layer.fill;
       this.#tiles(layer.id, planes(layer).at(-1)!, layer.x, layer.y, view, { ...layer, opacity: layer.opacity * fill }, below, 0, clip);
       if (below) this.#free.push(below);
       return back;

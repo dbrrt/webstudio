@@ -1,10 +1,15 @@
-//! Layer styles: shadow, glow, outline and color overlay. They are drawn into planes next to the stored
-//! pixels, tile by tile, and both compositors use those planes. Stored pixels never change.
+//! Layer styles. Shadows, glows and outer outlines lie behind the pixels, and everything else on them. Both are
+//! drawn into planes next to the stored pixels, tile by tile, and both compositors use those planes. Stored
+//! pixels never change.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const Rect = tile.Rect;
+const Mode = @import("blend.zig").Mode;
+const over = @import("composite.zig").over;
+const Gradient = @import("paint.zig").Gradient;
+const transform = @import("transform.zig");
 const source = @import("source.zig");
 const doc = @import("document.zig");
 const filter = @import("filter.zig");
@@ -14,11 +19,32 @@ const validColor = @import("adjust.zig").validColor;
 
 pub const Style = struct {
     /// `angle` is where the light comes from, in degrees counterclockwise from the right.
-    shadow: ?struct { color: Color = .{ 0, 0, 0 }, opacity: f32 = 0.6, angle: f32 = 120, distance: f32 = 8, size: f32 = 12 } = null,
-    glow: ?struct { color: Color = .{ 255, 240, 170 }, opacity: f32 = 0.8, size: f32 = 20 } = null,
-    /// Around the outside of the pixels.
-    stroke: ?struct { color: Color = .{ 0, 0, 0 }, opacity: f32 = 1, width: f32 = 3 } = null,
-    overlay: ?struct { color: Color = .{ 200, 60, 40 }, opacity: f32 = 1 } = null,
+    shadow: ?struct { color: Color = .{ 0, 0, 0 }, opacity: f32 = 0.6, angle: f32 = 120, distance: f32 = 8, size: f32 = 12, mode: Mode = .normal } = null,
+    glow: ?struct { color: Color = .{ 255, 240, 170 }, opacity: f32 = 0.8, size: f32 = 20, mode: Mode = .normal } = null,
+    /// Around the edge of the pixels.
+    stroke: ?struct { color: Color = .{ 0, 0, 0 }, opacity: f32 = 1, width: f32 = 3, position: Position = .outside, mode: Mode = .normal } = null,
+    overlay: ?struct { color: Color = .{ 200, 60, 40 }, opacity: f32 = 1, mode: Mode = .normal } = null,
+    inner_shadow: ?struct { color: Color = .{ 0, 0, 0 }, opacity: f32 = 0.6, angle: f32 = 120, distance: f32 = 5, size: f32 = 8, mode: Mode = .normal } = null,
+    inner_glow: ?struct { color: Color = .{ 255, 240, 170 }, opacity: f32 = 0.8, size: f32 = 12, mode: Mode = .normal } = null,
+    /// Slopes of `size` pixels along the edge, with light on one side and shade on the other.
+    bevel: ?struct {
+        size: f32 = 8,
+        soft: f32 = 2,
+        strength: f32 = 1,
+        angle: f32 = 120,
+        light: Color = .{ 255, 255, 255 },
+        light_opacity: f32 = 0.75,
+        light_mode: Mode = .screen,
+        shade: Color = .{ 0, 0, 0 },
+        shade_opacity: f32 = 0.75,
+        shade_mode: Mode = .multiply,
+    } = null,
+    /// Stretched over what the layer holds. `angle` is the direction, counterclockwise from the right.
+    gradient: ?struct { color: Color = .{ 0, 0, 0 }, end: Color = .{ 255, 255, 255 }, opacity: f32 = 1, end_opacity: f32 = 1, angle: f32 = 90, radial: bool = false, mode: Mode = .normal } = null,
+    /// `id` names the pattern, whose pixels are in the layer's texture.
+    pattern: ?struct { id: u32, size: [2]u16 = .{ 0, 0 }, opacity: f32 = 1, mode: Mode = .normal } = null,
+
+    pub const Position = enum { outside, center, inside };
 
     pub fn valid(s: Style) bool {
         const in = struct {
@@ -26,55 +52,149 @@ pub const Style = struct {
                 return v >= lo and v <= hi; // false for NaN
             }
         }.f;
-        inline for (std.meta.fields(Style)) |f| if (@field(s, f.name)) |v| if (!validColor(v.color) or !in(v.opacity, 0, 1)) return false;
-        if (s.shadow) |v| if (!in(v.angle, -360, 360) or !in(v.distance, 0, 500) or !in(v.size, 0, 250)) return false;
+        inline for (std.meta.fields(Style)) |f| if (@field(s, f.name)) |v| {
+            inline for (.{ "color", "end", "light", "shade" }) |c| if (@hasField(@TypeOf(v), c)) {
+                if (!validColor(@field(v, c))) return false;
+            };
+            inline for (.{ "opacity", "end_opacity", "light_opacity", "shade_opacity" }) |c| if (@hasField(@TypeOf(v), c)) {
+                if (!in(@field(v, c), 0, 1)) return false;
+            };
+            if (@hasField(@TypeOf(v), "angle")) if (!in(v.angle, -360, 360)) return false;
+            if (@hasField(@TypeOf(v), "distance")) if (!in(v.distance, 0, 500)) return false;
+        };
+        if (s.shadow) |v| if (!in(v.size, 0, 250)) return false;
         if (s.glow) |v| if (!in(v.size, 0, 250)) return false;
+        if (s.inner_shadow) |v| if (!in(v.size, 0, 250)) return false;
+        if (s.inner_glow) |v| if (!in(v.size, 0, 250)) return false;
+        if (s.bevel) |v| if (!in(v.size, 1, 250) or !in(v.soft, 0, 100) or !in(v.strength, 0, 10)) return false;
         if (s.stroke) |v| if (!in(v.width, 0, 100)) return false;
+        if (s.pattern) |v| if (v.size[0] < 1 or v.size[1] < 1 or v.size[0] > 1024 or v.size[1] > 1024) return false;
         return true;
     }
 
-    /// How far beyond the pixels anything can appear.
-    fn reach(s: Style) i32 {
+    /// Only what lies behind the pixels, or only what lies on them.
+    fn half(s: Style, part: Part) Style {
+        const inside = if (s.stroke) |v| v.position == .inside else false;
+        const outside = if (s.stroke) |v| v.position == .outside else false;
+        if (part == .behind) return .{ .shadow = s.shadow, .glow = s.glow, .stroke = if (inside) null else s.stroke };
+        var o = s;
+        o.shadow = null;
+        o.glow = null;
+        if (outside) o.stroke = null;
+        return o;
+    }
+
+    fn none(s: Style) bool {
+        return std.meta.eql(s, .{});
+    }
+
+    /// How far around a changed pixel a part can change.
+    fn reach(all: Style, part: Part) i32 {
+        const s = all.half(part);
         var r: i32 = 0;
-        if (s.shadow) |v| r = @max(r, @as(i32, @intFromFloat(@ceil(v.distance))) + softness(v.size));
+        if (s.shadow) |v| r = @max(r, whole(v.distance) + softness(v.size));
+        if (s.inner_shadow) |v| r = @max(r, whole(v.distance) + softness(v.size));
         if (s.glow) |v| r = @max(r, softness(v.size));
-        if (s.stroke) |v| r = @max(r, @as(i32, @intFromFloat(@ceil(v.width))) + 1);
+        if (s.inner_glow) |v| r = @max(r, softness(v.size));
+        if (s.stroke) |v| r = @max(r, whole(v.width) + 1);
+        if (s.bevel) |v| r = @max(r, whole(v.size) + 2 + softness(v.soft));
         return r;
+    }
+
+    fn whole(v: f32) i32 {
+        return @intFromFloat(@ceil(v));
     }
 
     fn softness(size: f32) i32 {
         return if (size < 0.5) 0 else filter.Box.of(size / 2).reach();
     }
+
+    /// The modes of the planes behind the pixels, from the lowest. Neighbors with the same mode share one.
+    pub fn modes(s: Style) [3]?Mode {
+        var out: [3]?Mode = @splat(null);
+        var n: usize = 0;
+        for ([_]Effect{ .shadow, .glow, .stroke }) |e| {
+            const m = s.modeOf(e, .behind) orelse continue;
+            if (n > 0 and out[n - 1] == m) continue;
+            out[n] = m;
+            n += 1;
+        }
+        return out;
+    }
+
+    /// Null for an effect that draws nothing in this part.
+    fn modeOf(s: Style, e: Effect, part: Part) ?Mode {
+        const h = s.half(part);
+        return switch (e) {
+            .shadow => if (h.shadow) |v| v.mode else null,
+            .glow => if (h.glow) |v| v.mode else null,
+            .stroke => if (h.stroke) |v| (if (v.width > 0) v.mode else null) else null,
+            .inner_glow => if (h.inner_glow) |v| v.mode else null,
+            .inner_shadow => if (h.inner_shadow) |v| v.mode else null,
+            .bevel => if (h.bevel) |v| v.light_mode else null,
+        };
+    }
+
+    /// Which plane an effect behind the pixels is in.
+    fn place(s: Style, e: Effect) usize {
+        var n: usize = 0;
+        var last: ?Mode = null;
+        for ([_]Effect{ .shadow, .glow, .stroke }) |o| {
+            const m = s.modeOf(o, .behind) orelse continue;
+            if (last != null and last != m) n += 1;
+            last = m;
+            if (o == e) break;
+        }
+        return n;
+    }
 };
+
+const Part = enum { behind, face };
 
 /// What a style adds to a layer.
 pub const Drawn = struct {
-    behind: Plane = .{ .bpp = 4 },
-    /// Replaces the pixels when there is an overlay.
+    /// From the lowest; see `Style.modes`.
+    behind: [3]Plane = @splat(.{ .bpp = 4 }),
+    /// Replaces the pixels when anything lies on them.
     face: ?Plane = null,
-    /// What this was drawn from.
-    pixels: Plane = .{ .bpp = 4 },
-    style: Style,
-    /// The fill opacity that `face` was drawn with.
-    fill: f32,
+    /// What each part was drawn from.
+    from: [2]Plane = @splat(.{ .bpp = 4 }),
+    style: Style = .{},
+    /// The fill opacity that `face` was drawn with, and what the layer held, which gradients depend on.
+    fill: f32 = 1,
+    box: ?Rect = null,
 
     pub fn deinit(d: *Drawn, gpa: Allocator) void {
-        d.behind.deinit(gpa);
-        d.pixels.deinit(gpa);
+        for (&d.behind) |*p| p.deinit(gpa);
+        for (&d.from) |*p| p.deinit(gpa);
         if (d.face) |*f| f.deinit(gpa);
     }
 
     pub fn clone(d: *const Drawn, gpa: Allocator) !Drawn {
-        var c: Drawn = .{ .style = d.style, .fill = d.fill };
+        var c: Drawn = .{ .style = d.style, .fill = d.fill, .box = d.box };
         errdefer c.deinit(gpa);
-        c.behind = try d.behind.clone(gpa);
-        c.pixels = try d.pixels.clone(gpa);
+        for (&c.behind, &d.behind) |*o, *p| o.* = try p.clone(gpa);
+        for (&c.from, &d.from) |*o, *p| o.* = try p.clone(gpa);
         if (d.face) |*f| c.face = try f.clone(gpa);
         return c;
+    }
+
+    fn reset(d: *Drawn, gpa: Allocator, part: Part) void {
+        const i = @intFromEnum(part);
+        d.from[i].deinit(gpa);
+        d.from[i] = .{ .bpp = 4 };
+        if (part == .face) {
+            if (d.face) |*f| f.deinit(gpa);
+            d.face = null;
+        } else for (&d.behind) |*p| {
+            p.deinit(gpa);
+            p.* = .{ .bpp = 4 };
+        }
     }
 };
 
 const Keys = std.AutoArrayHashMapUnmanaged(tile.Key, void);
+const Rects = std.AutoArrayHashMapUnmanaged(tile.Key, Rect);
 
 /// How much of the effects shows behind a pixel of alpha `a`, of which `left` is drawn. Together with what the
 /// pixel then covers, this hides as much of them as a pixel that has not faded.
@@ -125,15 +245,16 @@ pub const Refresh = struct {
 
 /// Brings one layer up to date in steps. The layer must not change in between.
 pub const Update = struct {
-    stage: enum { filters, start, overlay, compare, draw } = .filters,
+    stage: enum { filters, start, compare, draw } = .filters,
     filters: list.Update = .{},
     /// During a stroke, slow filters can wait.
     rough: bool = false,
     at: usize = 0,
-    /// Tiles whose pixels changed.
+    part: Part = .behind,
+    /// Tiles whose pixels changed since the part was drawn.
     changed: Keys = .empty,
     /// What has to be drawn again in each block, as one area.
-    dirty: std.AutoArrayHashMapUnmanaged(tile.Key, Rect) = .empty,
+    dirty: Rects = .empty,
     area: ?Area = null,
 
     pub fn deinit(u: *Update, gpa: Allocator) void {
@@ -146,7 +267,8 @@ pub const Update = struct {
     fn progress(u: *const Update, n: *const doc.Node) f64 {
         const share: f64 = if (n.filters.len == 0) 0 else if (n.style == null) 1 else 0.7;
         if (u.stage == .filters) return share * u.filters.progress(n);
-        return share + (1 - share) * if (u.stage == .draw) filter.ratio(u.at, u.dirty.count()) else 0;
+        const drawn = if (u.stage == .draw) filter.ratio(u.at, u.dirty.count()) else 0;
+        return share + (1 - share) * (@as(f64, @floatFromInt(@intFromEnum(u.part))) + drawn) / 2;
     }
 
     /// Returns whether the layer is up to date.
@@ -160,50 +282,57 @@ pub const Update = struct {
             n.drawn = null;
             return true;
         };
-        const pad = s.reach();
+        const i = @intFromEnum(u.part);
+        const pad = s.reach(u.part);
         switch (u.stage) {
             .filters => unreachable,
             .start => {
-                if (n.drawn) |*old| if (old.fill != faded(n) or !std.meta.eql(old.style, s)) {
-                    old.deinit(gpa);
-                    n.drawn = null;
-                };
-                if (n.drawn == null) n.drawn = .{ .style = s, .fill = faded(n), .face = if (s.overlay != null) .{ .bpp = 4 } else null };
+                if (n.drawn == null) n.drawn = .{};
                 const drawn = &n.drawn.?;
-                for ([2][2]*const Plane{ .{ n.shown(), &drawn.pixels }, .{ &drawn.pixels, n.shown() } }) |p| {
+                const half = s.half(u.part);
+                var same = std.meta.eql(drawn.style.half(u.part), half);
+                if (u.part == .face) {
+                    const box = if (s.gradient != null) transform.content(n.shown()) else null;
+                    same = same and drawn.fill == n.fill and std.meta.eql(drawn.box, box);
+                    drawn.fill = n.fill;
+                    drawn.box = box;
+                }
+                if (!same) drawn.reset(gpa, u.part);
+                // The half that is still to come compares with what it was drawn with.
+                drawn.style = if (u.part == .behind) join: {
+                    var o = drawn.style.half(.face);
+                    o.shadow = s.shadow;
+                    o.glow = s.glow;
+                    // An outline can be in both halves.
+                    if (std.meta.eql(drawn.style.stroke, s.stroke)) o.stroke = s.stroke else drawn.reset(gpa, .face);
+                    break :join o;
+                } else s;
+                if (half.none()) return u.next(gpa);
+                if (u.part == .face and drawn.face == null) drawn.face = .{ .bpp = 4 };
+                for ([2][2]*const Plane{ .{ n.shown(), &drawn.from[i] }, .{ &drawn.from[i], n.shown() } }) |p| {
                     var it = p[0].tiles.iterator();
                     while (it.next()) |e| {
                         const other = p[1].tiles.get(e.key_ptr.*);
                         if (other == null or other.?.gen != e.value_ptr.*.gen) try u.changed.put(gpa, e.key_ptr.*, {});
                     }
                 }
-                if (u.changed.count() == 0) return true;
-                u.stage = if (drawn.face != null) .overlay else .compare;
-                return false;
-            },
-            .overlay => {
-                try overlay(gpa, n, &n.drawn.?.face.?, u.changed.keys()[u.at], s);
-                u.at += 1;
-                if (u.at < u.changed.count()) return false;
-                u.at = 0;
+                if (u.changed.count() == 0) return u.next(gpa);
                 u.stage = .compare;
                 return false;
             },
             .compare => {
-                if (pad > 0) {
-                    const until = @min(u.changed.count(), u.at + 8);
-                    for (u.changed.keys()[u.at..until]) |k| try u.compare(gpa, n, k, pad);
-                    u.at = until;
-                    if (u.at < u.changed.count()) return false;
-                }
+                const until = @min(u.changed.count(), u.at + 8);
+                for (u.changed.keys()[u.at..until]) |k| try u.compare(gpa, n, k, pad);
+                u.at = until;
+                if (u.at < u.changed.count()) return false;
                 u.at = 0;
                 u.stage = .draw;
             },
             .draw => {},
         }
         if (u.at < u.dirty.count()) {
-            if (u.area == null) u.area = try .init(gpa, u.dirty.values()[u.at], pad);
-            if (try u.area.?.step(gpa, n, &n.drawn.?.behind, s)) {
+            if (u.area == null) u.area = try .init(gpa, u.dirty.values()[u.at], pad, u.part);
+            if (try u.area.?.step(gpa, n, s)) {
                 u.area.?.deinit();
                 u.area = null;
                 u.at += 1;
@@ -211,14 +340,31 @@ pub const Update = struct {
             if (u.at < u.dirty.count()) return false;
         }
         const now = try n.shown().clone(gpa);
-        n.drawn.?.pixels.deinit(gpa);
-        n.drawn.?.pixels = now;
-        return true;
+        n.drawn.?.from[i].deinit(gpa);
+        n.drawn.?.from[i] = now;
+        return u.next(gpa);
+    }
+
+    /// Goes to the other part. Returns whether both are done.
+    fn next(u: *Update, gpa: Allocator) bool {
+        if (u.part == .face) return true;
+        u.part = .face;
+        u.stage = .start;
+        u.at = 0;
+        u.changed.clearAndFree(gpa);
+        u.dirty.clearAndFree(gpa);
+        return false;
     }
 
     fn compare(u: *Update, gpa: Allocator, n: *const doc.Node, k: tile.Key, pad: i32) !void {
-        const c = difference(n.shown(), &n.drawn.?.pixels, k) orelse return;
-        const r: Rect = .{ .x = c.x - pad, .y = c.y - pad, .w = c.w + 2 * pad, .h = c.h + 2 * pad };
+        const old = &n.drawn.?.from[@intFromEnum(u.part)];
+        if (difference(n.shown(), old, k, false)) |c|
+            try u.mark(gpa, .{ .x = c.x - pad, .y = c.y - pad, .w = c.w + 2 * pad, .h = c.h + 2 * pad });
+        // Colors matter only where they are.
+        if (u.part == .face) if (difference(n.shown(), old, k, true)) |c| try u.mark(gpa, c);
+    }
+
+    fn mark(u: *Update, gpa: Allocator, r: Rect) !void {
         var y = @divFloor(r.y, block);
         while (y * block < r.y + r.h) : (y += 1) {
             var x = @divFloor(r.x, block);
@@ -235,35 +381,6 @@ fn drop(gpa: Allocator, p: *Plane, key: tile.Key) void {
     if (p.tiles.fetchRemove(key)) |e| tile.release(gpa, e.value);
 }
 
-fn faded(n: *const doc.Node) f32 {
-    return if (n.style.?.overlay != null) n.fill else 1;
-}
-
-/// The share of a pixel's alpha that is left with this fill opacity. The overlay does not fade.
-pub fn kept(s: Style, fill: f32) f32 {
-    if (fill == 1) return 1;
-    const o = if (s.overlay) |v| v.opacity else 0;
-    return o + (1 - o) * fill;
-}
-
-fn overlay(gpa: Allocator, n: *const doc.Node, face: *Plane, key: tile.Key, s: Style) !void {
-    const from = n.shown().tiles.get(key) orelse return drop(gpa, face, key);
-    const to = try face.writable(gpa, key);
-    const v = s.overlay.?;
-    for (std.mem.bytesAsSlice([4]u8, to.data), std.mem.bytesAsSlice([4]u8, from.data)) |*o, p| {
-        const all = kept(s, n.fill);
-        o[3] = if (all == 1) p[3] else @intFromFloat(@round(@as(f32, @floatFromInt(p[3])) * all));
-        if (o[3] == 0) {
-            o.* = @splat(0);
-            continue;
-        }
-        for (0..3) |i| {
-            const a: f32 = @floatFromInt(p[i]);
-            o[i] = @intFromFloat(@round(a + (@as(f32, @floatFromInt(v.color[i])) - a) * v.opacity / all));
-        }
-    }
-}
-
 /// Effects are drawn in blocks of this size, because the area around each block is read as well.
 const block = 4 * tile.size;
 
@@ -273,8 +390,8 @@ fn join(a: Rect, b: Rect) Rect {
     return .{ .x = x, .y = y, .w = @max(a.x + a.w, b.x + b.w) - x, .h = @max(a.y + a.h, b.y + b.h) - y };
 }
 
-/// The part of a tile where the alpha of two planes differs.
-fn difference(a: *const Plane, b: *const Plane, key: tile.Key) ?Rect {
+/// The part of a tile where two planes differ, in their colors or only in their alpha.
+fn difference(a: *const Plane, b: *const Plane, key: tile.Key, colors: bool) ?Rect {
     const size = tile.size;
     const p = a.tiles.get(key);
     const q = b.tiles.get(key);
@@ -286,7 +403,9 @@ fn difference(a: *const Plane, b: *const Plane, key: tile.Key) ?Rect {
         const v: ?[]const u8 = if (q) |t| t.data[from..][0 .. size * 4] else null;
         if (u != null and v != null and std.mem.eql(u8, u.?, v.?)) continue;
         for (0..size) |x| {
-            if ((if (u) |r| r[x * 4 + 3] else 0) == (if (v) |r| r[x * 4 + 3] else 0)) continue;
+            const c: [4]u8 = if (u) |r| r[x * 4 ..][0..4].* else @splat(0);
+            const e: [4]u8 = if (v) |r| r[x * 4 ..][0..4].* else @splat(0);
+            if (if (colors) std.mem.eql(u8, &c, &e) else c[3] == e[3]) continue;
             lo = .{ @min(lo[0], x), @min(lo[1], y) };
             hi = .{ @max(hi[0], x + 1), y + 1 };
         }
@@ -300,11 +419,15 @@ fn difference(a: *const Plane, b: *const Plane, key: tile.Key) ?Rect {
     };
 }
 
-const Effect = enum { shadow, glow, stroke };
+const Effect = enum { shadow, glow, inner_glow, inner_shadow, bevel, stroke };
 
-/// Draws the effects behind a layer again inside one area, which is at most one block in size.
+/// The size of the blur, and whether it starts from what is outside the pixels.
+const Soft = struct { size: f32, inverted: bool };
+
+/// Draws one part of the effects again inside one area, which is at most one block in size.
 const Area = struct {
     memory: std.heap.ArenaAllocator,
+    part: Part,
     r: Rect,
     pad: i32,
     /// Size with the surroundings.
@@ -312,22 +435,26 @@ const Area = struct {
     h: usize,
     /// Size of the area itself.
     inner: [2]usize,
-    stage: enum { read, spread, blur, columns, rows, turn, add, finish, store } = .read,
+    stage: enum { read, plain, spread, blur, columns, rows, turn, add, finish, store } = .read,
     effect: Effect = .shadow,
     /// The next row, or column, of the current stage.
     at: usize = 0,
+    /// The next plane to finish and to store.
+    plane: usize = 0,
     /// Whether every pixel has the same alpha, which makes most steps trivial.
     even: bool = true,
     alpha: []u8,
     bytes: []u8,
     px: []filter.Px = &.{},
-    out: [][4]f32 = &.{},
+    /// Behind the pixels, colors go up to 255. On them, they go up to 1, as in the compositor.
+    outs: [3][][4]f32 = @splat(&.{}),
     /// Squared distances, and memory for one line of them.
     dist: []f32 = &.{},
     line: []f32 = &.{},
+    texture: []u8 = &.{},
     blur: ?filter.Blur = null,
 
-    fn init(gpa: Allocator, r: Rect, pad: i32) !Area {
+    fn init(gpa: Allocator, r: Rect, pad: i32, part: Part) !Area {
         var memory = std.heap.ArenaAllocator.init(gpa);
         errdefer memory.deinit();
         const w: usize = @intCast(r.w + 2 * pad);
@@ -335,36 +462,59 @@ const Area = struct {
         const inner: [2]usize = .{ @intCast(r.w), @intCast(r.h) };
         const alpha = try memory.allocator().alloc(u8, w * h);
         const bytes = try memory.allocator().alloc(u8, inner[0] * inner[1] * 4);
-        return .{ .memory = memory, .r = r, .pad = pad, .w = w, .h = h, .inner = inner, .alpha = alpha, .bytes = bytes };
+        return .{ .memory = memory, .part = part, .r = r, .pad = pad, .w = w, .h = h, .inner = inner, .alpha = alpha, .bytes = bytes };
     }
 
     fn deinit(a: *Area) void {
         a.memory.deinit();
     }
 
+    fn planes(a: *const Area, s: Style) usize {
+        if (a.part == .face) return 1;
+        var n: usize = 0;
+        for (s.modes()) |m| n += @intFromBool(m != null);
+        return n;
+    }
+
     /// Goes to the first stage of the next effect that is on, or to the last stages.
     fn begin(a: *Area, s: Style, from: usize) !void {
         a.at = 0;
-        for ([_]Effect{ .shadow, .glow, .stroke }, 0..) |e, i| {
-            const on = switch (e) {
-                .shadow => s.shadow != null,
-                .glow => s.glow != null,
-                .stroke => if (s.stroke) |v| v.width > 0 else false,
-            };
-            if (i < from or !on) continue;
-            a.effect = e;
-            a.stage = .spread;
-            if (e == .stroke) {
-                a.dist = try a.memory.allocator().alloc(f32, a.w * a.h);
-                a.line = try a.memory.allocator().alloc(f32, @max(a.w, a.h) * 3 + 1);
+        inline for (std.meta.fields(Effect)) |f| {
+            const e: Effect = @enumFromInt(f.value);
+            if (f.value >= from and s.modeOf(e, a.part) != null) {
+                a.effect = e;
+                a.stage = .spread;
+                if ((e == .stroke or e == .bevel) and a.dist.len == 0) {
+                    a.dist = try a.memory.allocator().alloc(f32, a.w * a.h);
+                    a.line = try a.memory.allocator().alloc(f32, @max(a.w, a.h) * 3 + 1);
+                }
+                return;
             }
-            return;
         }
         a.stage = .finish;
     }
 
+    fn soft(a: *const Area, s: Style) Soft {
+        return switch (a.effect) {
+            .shadow => .{ .size = s.shadow.?.size, .inverted = false },
+            .glow => .{ .size = s.glow.?.size, .inverted = false },
+            .inner_shadow => .{ .size = s.inner_shadow.?.size, .inverted = true },
+            .inner_glow => .{ .size = s.inner_glow.?.size, .inverted = true },
+            .bevel => .{ .size = s.bevel.?.soft, .inverted = true },
+            .stroke => .{ .size = 0, .inverted = a.part == .face },
+        };
+    }
+
+    fn soften(a: *Area, size: f32) !void {
+        a.at = 0;
+        a.stage = .add;
+        if (size < 0.5 or a.even) return;
+        a.blur = try .init(a.memory.allocator(), a.px, a.w, a.h, .of(size / 2), false);
+        a.stage = .blur;
+    }
+
     /// Returns whether the area is finished.
-    fn step(a: *Area, gpa: Allocator, n: *const doc.Node, plane: *Plane, s: Style) !bool {
+    fn step(a: *Area, gpa: Allocator, n: *doc.Node, s: Style) !bool {
         const w = a.w;
         switch (a.stage) {
             .read => {
@@ -377,44 +527,49 @@ const Area = struct {
                     a.even = a.even and std.mem.allEqual(u8, a.alpha[y * w ..][0..w], a.alpha[0]);
                 }
                 if (a.at < a.h) return false;
+                a.at = 0;
                 if (a.even and a.alpha[0] == 0) {
                     @memset(a.bytes, 0);
-                    a.at = 0;
                     a.stage = .store;
                     return false;
                 }
-                a.px = try a.memory.allocator().alloc(filter.Px, w * a.h);
-                a.out = try a.memory.allocator().alloc([4]f32, a.inner[0] * a.inner[1]);
-                @memset(a.out, @splat(0));
-                try a.begin(s, 0);
+                const memory = a.memory.allocator();
+                a.px = try memory.alloc(filter.Px, w * a.h);
+                for (a.outs[0..a.planes(s)]) |*o| {
+                    o.* = try memory.alloc([4]f32, a.inner[0] * a.inner[1]);
+                    @memset(o.*, @splat(0));
+                }
+                if (a.part == .behind) return a.begun(s);
+                if (s.pattern) |v| {
+                    a.texture = try memory.alloc(u8, @as(usize, v.size[0]) * v.size[1] * 4);
+                    if (n.texture) |*p| p.read(.{ .x = 0, .y = 0, .w = v.size[0], .h = v.size[1] }, a.texture) else @memset(a.texture, 0);
+                }
+                a.stage = .plain;
+            },
+            // The pixels with their fill opacity, and what covers all of them.
+            .plain => {
+                a.plain(n, s);
+                if (a.at == a.inner[1]) return a.begun(s);
             },
             // Puts the alpha in the last channel of `px`, or the start of the distances in `dist`.
             .spread => {
                 const rows = filter.advance(&a.at, a.h, w);
                 const alpha = a.alpha[rows[0] * w .. rows[1] * w];
-                if (a.effect == .stroke) {
+                const how = a.soft(s);
+                const flip: u8 = if (how.inverted) 255 else 0;
+                const far = a.effect == .stroke or a.effect == .bevel;
+                if (far) {
                     for (a.dist[rows[0] * w .. rows[1] * w], alpha) |*o, v| {
                         // A partly covered pixel counts as that much further away.
-                        const gap = 1 - @as(f32, @floatFromInt(v)) / 255;
-                        o.* = if (v == 0) 1e12 else gap * gap;
+                        const gap = 1 - @as(f32, @floatFromInt(v ^ flip)) / 255;
+                        o.* = if (v ^ flip == 0) 1e12 else gap * gap;
                     }
                 } else {
-                    for (a.px[rows[0] * w .. rows[1] * w], alpha) |*o, v| o.* = .{ 0, 0, 0, @as(u16, v) * 255 };
+                    for (a.px[rows[0] * w .. rows[1] * w], alpha) |*o, v| o.* = .{ 0, 0, 0, @as(u16, v ^ flip) * 255 };
                 }
                 if (a.at < a.h) return false;
                 a.at = 0;
-                const size = switch (a.effect) {
-                    .shadow => s.shadow.?.size,
-                    .glow => s.glow.?.size,
-                    .stroke => {
-                        a.stage = if (a.even) .turn else .columns;
-                        return false;
-                    },
-                };
-                if (size >= 0.5 and !a.even) {
-                    a.blur = try .init(a.memory.allocator(), a.px, w, a.h, .of(size / 2), false);
-                    a.stage = .blur;
-                } else a.stage = .add;
+                if (far) a.stage = if (a.even) .turn else .columns else try a.soften(how.size);
             },
             .blur => if (a.blur.?.step()) {
                 a.stage = .add;
@@ -436,56 +591,162 @@ const Area = struct {
             },
             .turn => {
                 const rows = filter.advance(&a.at, a.h, w);
-                const width = s.stroke.?.width;
-                for (a.px[rows[0] * w .. rows[1] * w], a.dist[rows[0] * w .. rows[1] * w]) |*p, q|
-                    p.* = .{ 0, 0, 0, @intFromFloat(std.math.clamp(width + 1 - @sqrt(q), 0, 1) * 65025) };
+                if (a.effect == .bevel) {
+                    const size = s.bevel.?.size;
+                    for (a.px[rows[0] * w .. rows[1] * w], a.dist[rows[0] * w .. rows[1] * w]) |*p, q|
+                        p.* = .{ 0, 0, 0, @intFromFloat(std.math.clamp(@sqrt(q) / size, 0, 1) * 65025) };
+                } else {
+                    const v = s.stroke.?;
+                    const width = if (v.position == .center) v.width / 2 else v.width;
+                    for (a.px[rows[0] * w .. rows[1] * w], a.dist[rows[0] * w .. rows[1] * w]) |*p, q|
+                        p.* = .{ 0, 0, 0, @intFromFloat(std.math.clamp(width + 1 - @sqrt(q), 0, 1) * 65025) };
+                }
                 if (a.at < a.h) return false;
-                a.at = 0;
-                a.stage = .add;
+                try a.soften(a.soft(s).size);
             },
             .add => {
                 switch (a.effect) {
-                    .shadow => {
-                        const v = s.shadow.?;
-                        const angle = std.math.degreesToRadians(v.angle);
-                        a.add(.{ @intFromFloat(@round(-@cos(angle) * v.distance)), @intFromFloat(@round(@sin(angle) * v.distance)) }, v.color, v.opacity);
-                    },
-                    .glow => a.add(.{ 0, 0 }, s.glow.?.color, s.glow.?.opacity),
-                    .stroke => a.add(.{ 0, 0 }, s.stroke.?.color, s.stroke.?.opacity),
+                    .shadow => a.add(s, away(s.shadow.?.angle, s.shadow.?.distance), s.shadow.?.color, s.shadow.?.opacity),
+                    .glow => a.add(s, .{ 0, 0 }, s.glow.?.color, s.glow.?.opacity),
+                    .stroke => a.add(s, .{ 0, 0 }, s.stroke.?.color, s.stroke.?.opacity),
+                    .inner_shadow => a.add(s, away(s.inner_shadow.?.angle, s.inner_shadow.?.distance), s.inner_shadow.?.color, s.inner_shadow.?.opacity),
+                    .inner_glow => a.add(s, .{ 0, 0 }, s.inner_glow.?.color, s.inner_glow.?.opacity),
+                    .bevel => a.slopes(s),
                 }
                 if (a.at == a.inner[1]) try a.begin(s, @as(usize, @intFromEnum(a.effect)) + 1);
             },
             .finish => {
-                const width = a.inner[0];
-                const rows = filter.advance(&a.at, a.inner[1], width);
-                for (std.mem.bytesAsSlice([4]u8, a.bytes)[rows[0] * width .. rows[1] * width], a.out[rows[0] * width .. rows[1] * width]) |*o, p| {
-                    for (0..3) |i| o[i] = if (p[3] > 0) @intFromFloat(@round(@min(255, p[i] / p[3]))) else 0;
-                    o[3] = @intFromFloat(@round(@min(1, p[3]) * 255));
-                    if (o[3] == 0) o.* = @splat(0);
-                }
+                a.finish();
                 if (a.at < a.inner[1]) return false;
                 a.at = 0;
                 a.stage = .store;
             },
             .store => {
-                try a.store(gpa, plane);
-                return true;
+                const drawn = &n.drawn.?;
+                try a.store(gpa, if (a.part == .face) &drawn.face.? else &drawn.behind[a.plane]);
+                a.plane += 1;
+                if (a.plane >= a.planes(s)) return true;
+                // An empty area is empty in every plane.
+                if (a.outs[a.plane].len > 0) a.stage = .finish;
             },
         }
         return false;
     }
 
+    fn begun(a: *Area, s: Style) !bool {
+        try a.begin(s, 0);
+        return false;
+    }
+
+    fn away(degrees: f32, distance: f32) [2]i32 {
+        const angle = std.math.degreesToRadians(degrees);
+        return .{ @intFromFloat(@round(-@cos(angle) * distance)), @intFromFloat(@round(@sin(angle) * distance)) };
+    }
+
+    fn unit(c: Color) [3]f32 {
+        return .{ @as(f32, @floatFromInt(c[0])) / 255, @as(f32, @floatFromInt(c[1])) / 255, @as(f32, @floatFromInt(c[2])) / 255 };
+    }
+
+    fn put(o: *[4]f32, mode: Mode, c: [3]f32, k: f32) void {
+        o.* = over(mode, o.*, .{ c[0] * k, c[1] * k, c[2] * k, k });
+    }
+
+    fn plain(a: *Area, n: *const doc.Node, s: Style) void {
+        const width = a.inner[0];
+        const rows = filter.advance(&a.at, a.inner[1], width);
+        const box: Rect = n.drawn.?.box orelse .{ .x = 0, .y = 0, .w = 1, .h = 1 };
+        var g: Gradient = .{ .brush = .{ .layer = 0 }, .from = .{ 0, 0 }, .to = .{ 1, 0 }, .end = @splat(0) };
+        if (s.gradient) |v| {
+            const angle = std.math.degreesToRadians(v.angle);
+            const way = [2]f32{ @cos(angle), -@sin(angle) };
+            const size = [2]f32{ @floatFromInt(box.w), @floatFromInt(box.h) };
+            const mid = [2]f32{ @as(f32, @floatFromInt(box.x)) + size[0] / 2, @as(f32, @floatFromInt(box.y)) + size[1] / 2 };
+            // From corner to corner, whatever the direction.
+            const far = if (v.radial) @max(size[0], size[1]) / 2 else (@abs(way[0]) * size[0] + @abs(way[1]) * size[1]) / 2;
+            g.kind = if (v.radial) .radial else .linear;
+            g.from = if (v.radial) mid else .{ mid[0] - way[0] * far, mid[1] - way[1] * far };
+            g.to = .{ mid[0] + way[0] * far, mid[1] + way[1] * far };
+        }
+        for (rows[0]..rows[1]) |y| {
+            const line = a.bytes[y * width * 4 ..][0 .. width * 4];
+            const py = a.r.y + @as(i32, @intCast(y));
+            n.shown().read(.{ .x = a.r.x, .y = py, .w = a.r.w, .h = 1 }, line);
+            for (std.mem.bytesAsSlice([4]u8, line), a.outs[0][y * width ..][0..width], 0..) |p, *o, x| {
+                if (p[3] == 0) continue;
+                const px = a.r.x + @as(i32, @intCast(x));
+                const c = unit(.{ p[0], p[1], p[2] });
+                o.* = .{ c[0] * n.fill, c[1] * n.fill, c[2] * n.fill, n.fill };
+                if (s.pattern) |v| {
+                    const i: usize = @intCast(@mod(py, @as(i32, v.size[1])) * v.size[0] + @mod(px, @as(i32, v.size[0])));
+                    const q = a.texture[i * 4 ..][0..4];
+                    put(o, v.mode, unit(.{ q[0], q[1], q[2] }), v.opacity * @as(f32, @floatFromInt(q[3])) / 255);
+                }
+                if (s.gradient) |v| {
+                    const t = g.part(.{ @as(f32, @floatFromInt(px)) + 0.5, @as(f32, @floatFromInt(py)) + 0.5 });
+                    const from = unit(v.color);
+                    const to = unit(v.end);
+                    var m: [3]f32 = undefined;
+                    for (&m, from, to) |*q, e, f| q.* = e + (f - e) * t;
+                    put(o, v.mode, m, v.opacity + (v.end_opacity - v.opacity) * t);
+                }
+                if (s.overlay) |v| put(o, v.mode, unit(v.color), v.opacity);
+            }
+        }
+    }
+
     /// Puts a color, through the last channel of `px` moved by `by`, over what is there.
-    fn add(a: *Area, by: [2]i32, color: Color, opacity: f32) void {
+    fn add(a: *Area, s: Style, by: [2]i32, color: Color, opacity: f32) void {
         const rows = filter.advance(&a.at, a.inner[1], a.inner[0]);
+        const out = a.outs[if (a.part == .face) 0 else s.place(a.effect)];
+        const mode = s.modeOf(a.effect, a.part).?;
+        const on = unit(color);
         for (rows[0]..rows[1]) |y| for (0..a.inner[0]) |x| {
             const sx: usize = @intCast(@as(i32, @intCast(x)) + a.pad - by[0]);
             const sy: usize = @intCast(@as(i32, @intCast(y)) + a.pad - by[1]);
             const k = @as(f32, @floatFromInt(a.px[sy * a.w + sx][3])) / 65025 * opacity;
             if (k <= 0) continue;
-            const o = &a.out[y * a.inner[0] + x];
+            const o = &out[y * a.inner[0] + x];
+            if (a.part == .face) {
+                put(o, mode, on, k);
+                continue;
+            }
             for (0..3) |i| o[i] = @as(f32, @floatFromInt(color[i])) * k + o[i] * (1 - k);
             o[3] = k + o[3] * (1 - k);
+        };
+    }
+
+    /// Light and shade, from the heights in the last channel of `px`.
+    fn slopes(a: *Area, s: Style) void {
+        const v = s.bevel.?;
+        const rows = filter.advance(&a.at, a.inner[1], a.inner[0]);
+        const angle = std.math.degreesToRadians(v.angle);
+        const toward = [2]f32{ @cos(angle), -@sin(angle) };
+        const pad: usize = @intCast(a.pad);
+        for (rows[0]..rows[1]) |y| for (0..a.inner[0]) |x| {
+            const i = (y + pad) * a.w + x + pad;
+            if (a.alpha[i] == 0) continue;
+            const dx = @as(f32, @floatFromInt(a.px[i + 1][3])) - @as(f32, @floatFromInt(a.px[i - 1][3]));
+            const dy = @as(f32, @floatFromInt(a.px[i + a.w][3])) - @as(f32, @floatFromInt(a.px[i - a.w][3]));
+            const lit = std.math.clamp(-(dx * toward[0] + dy * toward[1]) / 65025 * v.size / 2 * v.strength, -1, 1);
+            const o = &a.outs[0][y * a.inner[0] + x];
+            if (lit > 0) put(o, v.light_mode, unit(v.light), lit * v.light_opacity) else if (lit < 0) put(o, v.shade_mode, unit(v.shade), -lit * v.shade_opacity);
+        };
+    }
+
+    fn finish(a: *Area) void {
+        const width = a.inner[0];
+        const rows = filter.advance(&a.at, a.inner[1], width);
+        const face = a.part == .face;
+        const scale: f32 = if (face) 255 else 1;
+        for (rows[0]..rows[1]) |y| for (0..width) |x| {
+            const i = y * width + x;
+            const p = a.outs[a.plane][i];
+            const o = a.bytes[i * 4 ..][0..4];
+            const pad: usize = @intCast(a.pad);
+            const own: f32 = if (face) @floatFromInt(a.alpha[(y + pad) * a.w + x + pad]) else 255;
+            for (0..3) |c| o[c] = if (p[3] > 0) @intFromFloat(@round(std.math.clamp(p[c] / p[3] * scale, 0, 255))) else 0;
+            o[3] = @intFromFloat(@round(@min(1, p[3]) * own));
+            if (o[3] == 0) o.* = @splat(0);
         };
     }
 

@@ -130,11 +130,19 @@ export class Brushes {
   /** Makes a pattern from what is visible in the selection, and chooses it. */
   makePattern(): void {
     const p = this.app.engine.tipFromDocument(true);
-    if (!this.patterns.some((t) => t.id === p.id)) {
-      this.patterns = [...this.patterns, { ...p, data: encode(this.app.engine.tip(p.id)) }];
-      this.#storePatterns();
-    }
+    this.keepPattern(p);
     this.app.options.pattern = p.id;
+  }
+
+  /** Keeps a pattern that the engine already knows. */
+  keepPattern(p: Omit<Tip, "data">): void {
+    if (this.patterns.some((t) => t.id === p.id)) return;
+    this.patterns = [...this.patterns, { ...p, data: encode(this.app.engine.tip(p.id)) }];
+    this.#storePatterns();
+  }
+
+  addPatterns(patterns: Tip[]): void {
+    for (const p of patterns) this.keepPattern(this.app.engine.addTip(decode(p.data), p.width, p.height));
   }
 
   removePattern(id: number): void {

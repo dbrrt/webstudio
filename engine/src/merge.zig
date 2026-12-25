@@ -104,7 +104,7 @@ pub const Merge = struct {
         var lo: [2]i32 = @splat(std.math.maxInt(i32));
         var hi: [2]i32 = @splat(std.math.minInt(i32));
         for (d.nodes.items) |*n| {
-            for ([2]?*const tile.Plane{ n.shown(), if (n.drawn) |*s| &s.behind else null }) |p| {
+            for ([4]?*const tile.Plane{ n.shown(), if (n.drawn) |*s| &s.behind[0] else null, if (n.drawn) |*s| &s.behind[1] else null, if (n.drawn) |*s| &s.behind[2] else null }) |p| {
                 const c = transform.content(p orelse continue) orelse continue;
                 lo = .{ @min(lo[0], c.x + n.x), @min(lo[1], c.y + n.y) };
                 hi = .{ @max(hi[0], c.x + n.x + c.w), @max(hi[1], c.y + n.y + c.h) };

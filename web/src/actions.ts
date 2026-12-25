@@ -232,8 +232,8 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
     (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "lookup"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" || place === "brush" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
+export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -269,14 +269,25 @@ export const EFFECTS: Record<keyof Style, { title: string; start: Required<Style
   shadow: { title: "Shadow", start: { color: [0, 0, 0], opacity: 0.6, angle: 120, distance: 8, size: 12 } },
   glow: { title: "Glow", start: { color: [255, 240, 170], opacity: 0.8, size: 20 } },
   stroke: { title: "Outline", start: { color: [0, 0, 0], opacity: 1, width: 3 } },
+  inner_shadow: { title: "Inner shadow", start: { color: [0, 0, 0], opacity: 0.6, angle: 120, distance: 5, size: 8 } },
+  inner_glow: { title: "Inner glow", start: { color: [255, 240, 170], opacity: 0.8, size: 12 } },
+  bevel: { title: "Bevel", start: { size: 8, soft: 2, strength: 1, angle: 120, light: [255, 255, 255], light_opacity: 0.75, shade: [0, 0, 0], shade_opacity: 0.75 } },
   overlay: { title: "Color overlay", start: { color: [200, 60, 40], opacity: 1 } },
+  gradient: { title: "Gradient overlay", start: { color: [0, 0, 0], end: [255, 255, 255], opacity: 1, end_opacity: 1, angle: 90, radial: false } },
+  pattern: { title: "Pattern overlay", start: { id: 0, opacity: 1 } },
 };
 
 export function toggleEffect(app: App, kind: keyof Style): void {
   const l = app.layer!;
-  const style: Style = { ...l.style, [kind]: l.style?.[kind] ? null : EFFECTS[kind].start };
+  let { start } = EFFECTS[kind];
+  if (kind === "pattern" && !l.style?.pattern) {
+    const id = app.options.pattern || app.brushes.patterns[0]?.id;
+    if (!id) return app.notice("Make a pattern first: select an area and choose “Make a pattern from the selection”.");
+    start = { id, opacity: 1 };
+  }
+  const style: Style = { ...l.style, [kind]: l.style?.[kind] ? null : start };
   app.panels.properties = true;
-  app.run("layer.set_style", { id: l.id, style: Object.values(style).some(Boolean) ? style : null });
+  void app.change("layer.set_style", { id: l.id, style: Object.values(style).some(Boolean) ? style : null });
 }
 
 async function matchColors(app: App): Promise<void> {
@@ -489,6 +500,18 @@ async function manageBrushes(app: App): Promise<void> {
   else download(new Blob([app.brushes.file(chosen)], { type: "application/json" }), `${v.name || "Brushes"}.json`);
 }
 
+async function manageStyles(app: App): Promise<void> {
+  const { list } = app.styles;
+  if (!list.length) return app.notice("There are no saved styles yet. Choose “Save layer style” first.");
+  const v = await app.ask({ title: "Manage saved styles", submit: "Continue", fields: [
+    { key: "name", label: "Style", value: "", options: [["", "All of them"], ...list.map((s): [string, string] => [s.name, s.name])] },
+    { key: "what", label: "What to do", value: "save", options: [["save", "Save as a file"], ["delete", "Delete"]] }] });
+  if (!v) return;
+  const chosen = list.filter((s) => !v.name || s.name === v.name);
+  if (v.what === "delete") for (const s of chosen) app.styles.remove(s.name);
+  else download(new Blob([app.styles.file(chosen)], { type: "application/json" }), `${v.name || "Styles"}.json`);
+}
+
 /** The chosen layers, without those inside a chosen group. */
 export function roots(app: App): Layer[] {
   const { chosen, doc } = app;
@@ -595,6 +618,28 @@ export function actions(app: App): Action[] {
     ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
       id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "pixels", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
     })),
+    { id: "style-copy", title: "Copy layer style", needs: "pixels", run: () => {
+      app.styles.copied = app.styles.of(app.layer!);
+      app.notice("The style is copied. Choose other layers, and paste it there.");
+    } },
+    { id: "style-paste", title: "Paste layer style", needs: "layer", run: () => app.styles.copied ? void app.styles.use(app.styles.copied) : app.notice("Copy the style of a layer first.") },
+    { id: "style-clear", title: "Remove layer style", needs: "layer", run: () => void app.styles.use({ style: null, fill: 1 }) },
+    { id: "style-save", title: "Save layer style", asks: true, needs: "pixels", run: async () => {
+      if (!app.layer!.style) return app.notice("This layer has no style to save.");
+      let n = 1;
+      while (app.styles.list.some((s) => s.name === `Style ${n}`)) n++;
+      const v = await app.ask({ title: "Save style", submit: "Save", fields: [{ key: "name", label: "Name", value: `Style ${n}` }] });
+      if (v && app.layer) app.styles.save(String(v.name).slice(0, 255), app.layer);
+    } },
+    { id: "style-use", title: "Use a saved style", asks: true, needs: "layer", run: async () => {
+      const { list } = app.styles;
+      if (!list.length) return app.notice("There are no saved styles yet. Choose “Save layer style” first.");
+      const v = await app.ask({ title: "Use a saved style", submit: "Use", fields: [{ key: "name", label: "Style", value: list[0]!.name, options: list.map((s): [string, string] => [s.name, s.name]) }] });
+      const s = v && list.find((x) => x.name === v.name);
+      if (s) void app.styles.use(s);
+    } },
+    { id: "style-open", title: "Open styles from a file", asks: true, run: () => openPicker(app, "style") },
+    { id: "style-manage", title: "Manage saved styles", asks: true, run: () => manageStyles(app) },
     { id: "layer-duplicate", title: "Duplicate layer", keys: "Mod+J", needs: "layer", run: () => void app.each("layer.duplicate", (l) => ({ id: l.id }), "", roots(app)) },
     { id: "layer-group", title: "Group layers", keys: "Mod+G", needs: "layer", run: () => {
       // The group takes the place of the topmost one.

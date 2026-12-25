@@ -49,6 +49,7 @@ pub const Error = error{
     PositionLocked,
     TooManyVersions,
     NoSuchVersion,
+    NoSuchPattern,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -145,6 +146,8 @@ pub const Node = struct {
     /// What they make of the pixels, as up to date as `drawn`. Null when none is on.
     result: ?kept.Result = null,
     style: ?style.Style = null,
+    /// The pattern of `style`.
+    texture: ?Plane = null,
     /// Up to date with `style` and `pixels` after every command, and whenever a stroke is looked at.
     drawn: ?style.Drawn = null,
 
@@ -154,6 +157,7 @@ pub const Node = struct {
         if (n.mask) |*m| m.deinit(gpa);
         if (n.table) |*p| p.deinit(gpa);
         if (n.source) |*s| s.deinit(gpa);
+        if (n.texture) |*p| p.deinit(gpa);
         n.clearFilters(gpa);
         if (n.drawn) |*s| s.deinit(gpa);
     }
@@ -170,6 +174,8 @@ pub const Node = struct {
         errdefer if (c.table) |*p| p.deinit(gpa);
         c.source = if (n.source) |s| try s.clone(gpa) else null;
         errdefer if (c.source) |*s| s.deinit(gpa);
+        c.texture = if (n.texture) |*p| try p.clone(gpa) else null;
+        errdefer if (c.texture) |*p| p.deinit(gpa);
         c.filters = try gpa.dupe(kept.Kept, n.filters);
         errdefer gpa.free(c.filters);
         c.filter_mask = if (n.filter_mask) |*m| try m.clone(gpa) else null;
@@ -200,7 +206,7 @@ pub const Node = struct {
         return n.shown();
     }
 
-    /// How much of what `drawn` or `pixels` holds shows, before opacity. An overlay has it applied already.
+    /// How much of what `drawn` or `pixels` holds shows, before opacity. A face has it applied already.
     pub fn faceFill(n: *const Node) f32 {
         return if (n.drawn) |*s| (if (s.face != null) 1 else n.fill) else n.fill;
     }
@@ -431,6 +437,8 @@ pub const Document = struct {
             for (n.filters) |k| if (!k.filter.valid()) return error.BadFile;
             if (n.source) |*s| if (!s.valid()) return error.BadFile;
             if (n.style) |s| if (!s.valid()) return error.BadFile;
+            const dressed = if (n.style) |s| s.pattern != null else false;
+            if (dressed != (n.texture != null)) return error.BadFile;
             if (n.parent != 0 and (d.node(n.parent) catch return error.BadFile).kind != .group) return error.BadFile;
             if (d.depth(n.id) > max_depth) return error.BadFile;
         }

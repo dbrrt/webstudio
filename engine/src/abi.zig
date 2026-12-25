@@ -17,6 +17,7 @@ const source = @import("source.zig");
 const transform = @import("transform.zig");
 const Style = @import("style.zig").Style;
 const Kept = @import("kept.zig").Kept;
+const Mode = @import("blend.zig").Mode;
 const Session = @import("session.zig").Session;
 
 const builtin = @import("builtin");
@@ -71,6 +72,7 @@ fn message(e: doc.Error) []const u8 {
         error.PositionLocked => "The position of this layer is locked. Unlock it before moving it.",
         error.TooManyVersions => "A document can keep 64 versions. Delete one first.",
         error.NoSuchVersion => "There is no version with that name.",
+        error.NoSuchPattern => "This pattern is not available any more. Choose another one.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -89,7 +91,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 9;
+    return 10;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -146,7 +148,7 @@ const LayerState = struct {
     locked: bool,
     opacity: f32,
     fill: f32,
-    mode: @import("blend.zig").Mode,
+    mode: Mode,
     clip: bool,
     through: bool,
     x: i32,
@@ -164,6 +166,9 @@ const LayerState = struct {
     text: ?source.Text,
     cover: ?source.Cover,
     style: ?Style,
+    /// The modes of the planes of effects behind the pixels, and whether effects on the pixels replace them.
+    behind: []const Mode,
+    face: bool,
     filters: []const Kept,
     /// Whether the plane of filtered pixels is there.
     filtered: bool,
@@ -208,6 +213,8 @@ fn state() doc.Error!void {
         .cover = if (n.source) |s| (if (s.what == .cover) s.what.cover else null) else null,
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
         .style = n.style,
+        .behind = try behindModes(arena, n),
+        .face = if (n.drawn) |*s| s.face != null else false,
         .filters = n.filters,
         .filtered = n.result != null,
         .filter_mask = n.filter_mask != null,
@@ -379,7 +386,7 @@ fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
         0 => &(try d.node(id)).pixels,
         1 => if ((try d.node(id)).mask) |*m| m else null,
         2 => if (d.selection) |*s| s else null,
-        3 => if ((try d.node(id)).drawn) |*s| &s.behind else null,
+        3, 8, 9 => if ((try d.node(id)).drawn) |*s| &s.behind[if (which == 3) 0 else which - 7] else null,
         4 => if ((try d.node(id)).drawn) |*s| (if (s.face) |*f| f else null) else null,
         6 => if ((try d.node(id)).result) |*r| r.plane() else null,
         7 => if ((try d.node(id)).filter_mask) |*m| m else null,
@@ -497,6 +504,33 @@ export fn ws_selected(x: i32, y: i32) u32 {
     var out: [1]u8 = undefined;
     if (d.selection) |*s| s.read(.{ .x = x, .y = y, .w = 1, .h = 1 }, &out) else return 256;
     return out[0];
+}
+
+fn behindModes(arena: std.mem.Allocator, n: *const doc.Node) ![]const Mode {
+    const s = n.style orelse return &.{};
+    const all = s.modes();
+    const out = try arena.alloc(Mode, all.len);
+    var i: usize = 0;
+    for (all) |m| if (m) |v| {
+        out[i] = v;
+        i += 1;
+    };
+    return out[0..i];
+}
+
+/// Makes a pattern from the one that a layer's style has, for use in other documents.
+export fn ws_tip_from_style(id: u32) u32 {
+    return finish(styleTip(id));
+}
+
+fn styleTip(id: u32) doc.Error!void {
+    const d = try session.visible();
+    const n = try d.node(id);
+    const v = (n.style orelse return error.InvalidParams).pattern orelse return error.InvalidParams;
+    const px = try gpa.alloc(u8, @as(usize, v.size[0]) * v.size[1] * 4);
+    defer gpa.free(px);
+    n.texture.?.read(.{ .x = 0, .y = 0, .w = v.size[0], .h = v.size[1] }, px);
+    try tipState(try tips.add(gpa, v.size[0], v.size[1], px));
 }
 
 fn tipState(id: u32) doc.Error!void {

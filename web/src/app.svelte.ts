@@ -5,6 +5,7 @@ import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
+import { Styles } from "./styles.svelte.ts";
 import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
@@ -138,6 +139,7 @@ export class App {
 
   readonly recorder: Recorder;
   readonly brushes: Brushes;
+  readonly styles: Styles;
   readonly thumbs = new Thumbs(this);
   /** Layers chosen together with the active one. */
   also: number[] = $state.raw([]);
@@ -150,6 +152,7 @@ export class App {
     this.titles = new Map(engine.commands().map((c) => [c.name, c.title]));
     this.recorder = new Recorder(this);
     this.brushes = new Brushes(this);
+    this.styles = new Styles(this);
   }
 
   get doc(): Doc | null {
@@ -298,6 +301,28 @@ export class App {
     return this.#wait(this.titles.get(name) ?? name, (progress) => this.engine.change(name, params, { replace, coalesce, progress }));
   }
 
+  #waiting = new Map<string, [name: string, params: object, key: string]>();
+  #following: Promise<void> | null = null;
+
+  /**
+   * For controls that move: runs a command with the newest values as soon as the one before is finished, and
+   * leaves out those in between that have the same name and key. Resolves when nothing is left to do.
+   */
+  follow(name: string, params: object, key: string): Promise<void> {
+    this.#waiting.set(`${name} ${key}`, [name, params, key]);
+    return (this.#following ??= (async () => {
+      try {
+        for (let next; (next = this.#waiting.entries().next().value); ) {
+          const [id, [n, p, k]] = next;
+          this.#waiting.delete(id);
+          await this.change(n, p, false, k);
+        }
+      } finally {
+        this.#following = null;
+      }
+    })());
+  }
+
   /** Ends a stroke, which can take a while on a layer with slow filters. */
   async endStroke(keep: boolean): Promise<void> {
     if (!(await this.#wait("Filters", (progress) => this.engine.strokeEnd(keep, progress)))) this.refresh();
@@ -382,6 +407,10 @@ export class App {
           const text = new TextDecoder().decode(bytes);
           if (text.startsWith('{"webstudio_brushes"')) {
             this.notice(`You can now use ${this.brushes.open(text).map((n) => `“${n}”`).join(", ")}, in the Brush panel.`);
+            continue;
+          }
+          if (text.startsWith('{"webstudio_styles"')) {
+            this.notice(`You can now use ${this.styles.open(text).map((n) => `“${n}”`).join(", ")}, in the Layer menu under Layer style.`);
             continue;
           }
           const names = this.recorder.open(text);

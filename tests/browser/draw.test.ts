@@ -88,6 +88,7 @@ test("effects match the engine on the graphics card, also with a mask and a blen
   await fresh(600, 300, [120, 160, 200]);
   await command("layer.add_shape", { x: 200, y: 80, shape: { kind: "ellipse", width: 160, height: 120, fill: [220, 60, 30] } });
   await act("style-shadow");
+  await finished();
   expect((await layer()).style.shadow).toBeTruthy();
   const style = {
     shadow: { color: [0, 0, 0], opacity: 0.7, angle: 120, distance: 14, size: 16 }, glow: { color: [255, 255, 0], opacity: 0.8, size: 30 },

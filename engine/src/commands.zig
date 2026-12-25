@@ -121,6 +121,7 @@ const AddShape = struct { x: f64 = 0, y: f64 = 0, shape: source.Shape };
 const SetShape = struct { id: u32, shape: source.Shape };
 const AddText = struct { x: f64 = 0, y: f64 = 0, text: source.Text };
 const SetText = struct { id: u32, text: source.Text };
+const CopyStyle = struct { from: u32, ids: []const u32 };
 const SetStyle = struct { id: u32, style: ?style.Style };
 const Bucket = struct { brush: paint.Brush, x: i32, y: i32, tolerance: u8 = 24, contiguous: bool = true };
 const Box = struct { x: f32, y: f32, width: f32, height: f32, combine: select.Combine = .replace };
@@ -202,6 +203,7 @@ const registry = .{
     command("layer.set_shape", "Change shape", setShape),
     command("layer.add_text", "Add text", addText),
     command("layer.set_text", "Change text", setText),
+    command("layer.copy_style", "Copy layer style", copyStyle),
     command("layer.set_style", "Layer style", setStyle),
     command("layer.add_filter", "Add filter", addFilter),
     command("layer.set_filters", "Change filters", setFilters),
@@ -675,7 +677,7 @@ fn saveVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
 }
 
 /// Layers that are gone are skipped, and those that are newer stay as they are.
-fn applyVersion(_: Allocator, d: *Document, p: Name) doc.Error!void {
+fn applyVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
     const v = &d.versions.items[d.version(p.name) orelse return error.NoSuchVersion];
     for (v.layers) |l| {
         const n = d.node(l.id) catch continue;
@@ -685,7 +687,13 @@ fn applyVersion(_: Allocator, d: *Document, p: Name) doc.Error!void {
         n.mode = l.mode;
         n.through = l.through and n.kind == .group;
         n.mask_enabled = l.mask_enabled;
-        n.style = if (n.kind == .pixel) l.style else null;
+        if (n.kind == .pixel) dress(gpa, d, l.id, l.style) catch |e| {
+            if (e != error.NoSuchPattern) return e;
+            // Without its pattern, the rest of the look is still right.
+            var rest = l.style.?;
+            rest.pattern = null;
+            try dress(gpa, d, l.id, rest);
+        };
         if (l.at) |at| {
             n.x = at[0];
             n.y = at[1];
@@ -1252,12 +1260,48 @@ fn rasterize(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
     n.table = null;
 }
 
-fn setStyle(_: Allocator, d: *Document, p: SetStyle) doc.Error!void {
+fn setStyle(gpa: Allocator, d: *Document, p: SetStyle) doc.Error!void {
     try editable(d, p.id);
-    const n = try d.node(p.id);
+    try dress(gpa, d, p.id, p.style);
+}
+
+/// Gives a layer a style, with the pixels of its pattern, which another layer or the loaded patterns can have.
+fn dress(gpa: Allocator, d: *Document, id: u32, style_: ?style.Style) doc.Error!void {
+    const n = try d.node(id);
     if (n.kind != .pixel) return error.InvalidParams;
-    if (p.style) |s| if (!s.valid()) return error.InvalidParams;
-    n.style = p.style;
+    var s = style_;
+    var texture: ?tile.Plane = null;
+    errdefer if (texture) |*p| p.deinit(gpa);
+    if (s) |*v| if (v.pattern) |*want| {
+        for (d.nodes.items) |*o| {
+            const has = if (o.style) |q| q.pattern orelse continue else continue;
+            if (has.id != want.id) continue;
+            want.size = has.size;
+            texture = try o.texture.?.clone(gpa);
+            break;
+        }
+        if (texture == null) {
+            const t = tips.pattern(want.id) orelse return error.NoSuchPattern;
+            texture = .{ .bpp = 4 };
+            try texture.?.write(gpa, .{ .x = 0, .y = 0, .w = t.w, .h = t.h }, t.data);
+            want.size = .{ @intCast(t.w), @intCast(t.h) };
+        }
+    };
+    if (s) |v| if (!v.valid()) return error.InvalidParams;
+    n.style = s;
+    if (n.texture) |*old| old.deinit(gpa);
+    n.texture = texture;
+}
+
+/// The fill opacity belongs to the look as well.
+fn copyStyle(gpa: Allocator, d: *Document, p: CopyStyle) doc.Error!void {
+    const from = (try d.node(p.from)).*;
+    if (from.kind != .pixel) return error.InvalidParams;
+    for (p.ids) |id| {
+        try editable(d, id);
+        try dress(gpa, d, id, from.style);
+        (try d.node(id)).fill = from.fill;
+    }
 }
 
 fn setFilters(gpa: Allocator, d: *Document, p: SetFilters) doc.Error!void {

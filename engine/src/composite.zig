@@ -16,7 +16,7 @@ fn unit(v: u8) f32 {
 }
 
 /// Places premultiplied source `s` over backdrop `b`.
-fn over(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
+pub fn over(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
     if (s[3] <= 0) return b;
     const k = 1 - s[3];
     if (mode == .normal or b[3] <= 0)
@@ -37,7 +37,7 @@ fn atop(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
     return r;
 }
 
-const Scratch = struct { pixels: [area * 4]u8, behind: [area * 4]u8, own: [area * 4]u8, mask: [area]u8 };
+const Scratch = struct { pixels: [area * 4]u8, behind: [3][area * 4]u8, own: [area * 4]u8, mask: [area]u8 };
 
 const How = enum {
     /// On top of what is there.
@@ -57,10 +57,11 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
     if (mask) |m| m.read(local, &scratch.mask);
     const drawn = if (n.drawn) |*s| s else null;
+    const modes = if (n.style) |s| s.modes() else @as([3]?bl.Mode, @splat(null));
     if (n.kind == .pixel) {
         n.face().read(local, &scratch.pixels);
         if (drawn) |s| {
-            s.behind.read(local, &scratch.behind);
+            for (&s.behind, &scratch.behind, modes) |*p, *o, m| if (m != null) p.read(local, o);
             n.shown().read(local, &scratch.own);
         }
     }
@@ -73,7 +74,6 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     const put = if (how == .clipped) &atop else &over;
     const mode: bl.Mode = if (how == .base) .normal else n.mode;
     const fill = n.faceFill();
-    const left = if (n.style) |s| style.kept(s, n.fill) else 1;
     for (0..count) |i| {
         var cover: f32 = if (mask != null) unit(scratch.mask[i]) else 1;
         if (cover <= 0) continue;
@@ -84,7 +84,10 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
                 if (drawn != null) {
                     const to = if (how == .base) under else out;
                     const a = unit(scratch.own[i * 4 + 3]);
-                    to[i] = put(.normal, to[i], premultiplied(scratch.behind[i * 4 ..][0..4].*, k * style.behindShare(a, a * left * k)));
+                    const share = k * style.behindShare(a, unit(scratch.pixels[i * 4 + 3]) * fill * k);
+                    for (&scratch.behind, modes) |*b, m| if (m) |v| {
+                        to[i] = put(v, to[i], premultiplied(b[i * 4 ..][0..4].*, share));
+                    };
                 }
                 out[i] = put(mode, out[i], premultiplied(scratch.pixels[i * 4 ..][0..4].*, cover * fill));
             },

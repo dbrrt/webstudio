@@ -15,7 +15,7 @@ async function run(f: string): Promise<void> {
 }
 
 // These measure interruptions, which other tests at the same time would cause.
-const timed = ["browser/open-export.test.ts", "browser/histogram.test.ts"];
+const timed = ["browser/open-export.test.ts", "browser/histogram.test.ts", "browser/effects-speed.test.ts"];
 const others = files.filter((f) => !timed.includes(f));
 await Promise.all(Array.from({ length: Number(process.env.JOBS) || 3 }, async () => {
   for (let f = others.shift(); f; f = others.shift()) await run(f);

@@ -49,6 +49,8 @@ export const MENUS: Menu[] = [
     ...list("layer-duplicate", "selection-copy", "selection-cut", "layer-delete", "-", "rename", "toggle-visible", "-"),
     { title: "Layer style", items: [
       { id: "style-shadow", text: "Shadow" }, { id: "style-glow", text: "Glow" }, { id: "style-stroke", text: "Outline" }, { id: "style-overlay", text: "Color overlay" },
+      { id: "style-inner_shadow", text: "Inner shadow" }, { id: "style-inner_glow", text: "Inner glow" }, { id: "style-bevel", text: "Bevel" }, { id: "style-gradient", text: "Gradient overlay" }, { id: "style-pattern", text: "Pattern overlay" },
+      ...list("-", "style-copy", "style-paste", "style-clear", "-", "style-save", "style-use", "style-manage", "style-open"),
     ] },
     { title: "Mask", items: list("mask-add", "mask-delete", "-", "mask-toggle", "mask-edit") },
     ...list("layer-clip", "rasterize", "-", "layer-group", "layer-out"),
