@@ -1,4 +1,4 @@
-/** Typed access to the Zig engine; see specs/001-layered-editor-core/contracts/engine-abi.md. */
+/** Typed access to the Zig engine. */
 
 export const MODES = [
   "normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",

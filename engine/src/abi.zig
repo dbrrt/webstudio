@@ -1,4 +1,4 @@
-//! WebAssembly interface, which the server also calls natively; see specs/001-layered-editor-core/contracts/engine-abi.md.
+//! WebAssembly interface, which the server also calls natively.
 const std = @import("std");
 const tile = @import("tile.zig");
 const doc = @import("document.zig");

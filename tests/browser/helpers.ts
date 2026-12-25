@@ -82,7 +82,7 @@ export const differences = (commands: [string, object][], share = false) =>
 
 export const difference = async () => (await differences([["", {}]]))[0]!;
 
-/** Limits from research.md, under "GPU tolerance". */
+/** Limits in steps of 255: for layers that are not see-through, and for all others. */
 export const SOLID = 1;
 export const SOFT = 2;
 

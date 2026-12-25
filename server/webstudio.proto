@@ -1,5 +1,4 @@
 // WebStudio's engine as a gRPC service. The server holds one session, shared by every client.
-// See specs/002-bolt-web-api/contracts/grpc-api.md.
 syntax = "proto3";
 
 package webstudio.v1;

@@ -1,4 +1,4 @@
-//! The engine as a gRPC service; see specs/002-bolt-web-api/contracts/grpc-api.md.
+//! The engine as a gRPC service.
 const std = @import("std");
 const bolt = @import("bolt");
 const engine = @import("engine");

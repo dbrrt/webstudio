@@ -1,4 +1,4 @@
-//! The native file format; see specs/001-layered-editor-core/contracts/native-format.md.
+//! The native file format.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const flate = std.compress.flate;

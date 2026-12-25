@@ -27,8 +27,9 @@ just call State                                                    # needs grpcu
 just call Command '{"json": "{\"name\": \"document.create\", \"params\": {\"width\": 64, \"height\": 64}}"}'
 ```
 
-The service is defined in `server/webstudio.proto`. Its limits, including which HTTP/3 clients work, are
-in [the contract](specs/002-bolt-web-api/contracts/grpc-api.md).
+The service is defined in `server/webstudio.proto`. Every client works on the same documents, which are gone
+when the server stops. A request can have up to 64 MiB over HTTP/2, but over HTTP/3 only about 1,000 bytes, and
+at the pinned version of Bolt only Bolt's own client can connect over HTTP/3.
 
 ## Test it
 
@@ -46,5 +47,4 @@ bun run test     # types, engine, server, shell, and browser tests in Google Chr
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |
-| `specs/` | Specifications, plans and open tasks |
 | `.specify/memory/constitution.md` | Project rules |
