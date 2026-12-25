@@ -395,7 +395,7 @@ const Area = struct {
                     },
                 };
                 if (size >= 0.5 and !a.even) {
-                    a.blur = try .init(a.memory.allocator(), a.px, w, a.h, size / 2, false);
+                    a.blur = try .init(a.memory.allocator(), a.px, w, a.h, .of(size / 2), false);
                     a.stage = .blur;
                 } else a.stage = .add;
             },

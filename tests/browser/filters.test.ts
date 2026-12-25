@@ -51,6 +51,22 @@ test("shadows and highlights can be chosen from the menu", async () => {
   expect((await pixel(50, 30))[0]).toBeGreaterThan(45);
 });
 
+test("every filter works with the settings its form starts with", async () => {
+  const ids = await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.id as string).filter((id: string) => /^filter-(?!last)/.test(id)) as string[]);
+  expect(ids.length).toBeGreaterThan(12);
+  await fresh(90, 60, [200, 120, 60]);
+  await command("filter.noise", { layer: 1, settings: { amount: 30, gray: false } });
+  for (const id of ids) {
+    await command("layer.set", { id: 1, name: id });
+    await act(id);
+    await page.wait("the form or the change", () => !!document.querySelector("dialog") || (globalThis as any).webstudio.app.doc.undo !== "Change layer");
+    await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")?.click());
+    await page.wait(`${id} to finish`, () => !document.querySelector("dialog") && !(globalThis as any).webstudio.app.engine.changing && (globalThis as any).webstudio.app.doc.undo !== "Change layer");
+    expect([id, await notices()]).toEqual([id, ""]);
+    await command("history.undo");
+  }
+});
+
 test("filters without settings run at once", async () => {
   await halves();
   await act("filter-find_edges");

@@ -23,6 +23,15 @@ pub const Filter = union(enum) {
     find_edges: struct {},
     /// Brightens dark areas and darkens bright ones, in percent. `radius` says how large an area is.
     shadows_highlights: struct { shadows: f32 = 35, highlights: f32 = 0, radius: f32 = 30 },
+    /// Every pixel of a square counts the same.
+    box_blur: struct { radius: i32 = 4 },
+    /// Averages only colors that differ by less than `threshold`, in 0..255.
+    surface_blur: struct { radius: i32 = 5, threshold: f32 = 40 },
+    /// Turns or zooms around a point, given in percent of the area. `amount` is in degrees, or in percent of the
+    /// distance to that point.
+    radial_blur: struct { way: enum { spin, zoom } = .spin, amount: f32 = 20, x: f32 = 50, y: f32 = 50 },
+    /// Spreads every pixel over a disc, as a lens does. With `glow`, in percent, bright spots outshine the rest.
+    lens_blur: struct { radius: i32 = 8, glow: f32 = 40 },
     /// Light comes from `angle`. `amount` in percent.
     emboss: struct { angle: f32 = 135, height: f32 = 2, amount: f32 = 100 },
 
@@ -41,7 +50,35 @@ pub const Filter = union(enum) {
             .median => |v| v.radius >= 1 and v.radius <= 20,
             .pixelate => |v| v.size >= 2 and v.size <= 1000,
             .find_edges => true,
+            .box_blur => |v| v.radius >= 1 and v.radius <= 250,
+            .radial_blur => |v| in(v.amount, 0, 100) and in(v.x, 0, 100) and in(v.y, 0, 100),
+            .lens_blur => |v| v.radius >= 1 and v.radius <= 100 and in(v.glow, 0, 100),
+            .surface_blur => |v| v.radius >= 1 and v.radius <= 50 and in(v.threshold, 1, 255),
             .emboss => |v| in(v.angle, -360, 360) and in(v.height, 1, 20) and in(v.amount, 0, 500),
+        };
+    }
+
+    /// Whether pixels next to the content change too.
+    fn spreads(f: Filter) bool {
+        return switch (f) {
+            .gaussian_blur, .motion_blur, .pixelate, .box_blur, .lens_blur => true,
+            else => false,
+        };
+    }
+
+    /// Whether a pixel can depend on any other. These can also draw anywhere on the canvas.
+    fn anywhere(f: Filter) bool {
+        return switch (f) {
+            .radial_blur => true,
+            else => false,
+        };
+    }
+
+    /// Whether neighbours are compared by their straight colors, so that those are stored.
+    fn compares(f: Filter) bool {
+        return switch (f) {
+            .median, .surface_blur => true,
+            else => false,
         };
     }
 
@@ -56,6 +93,10 @@ pub const Filter = union(enum) {
             .median => |v| v.radius,
             .pixelate => |v| v.size,
             .find_edges => 1,
+            .box_blur => |v| v.radius,
+            .radial_blur => 0,
+            .lens_blur => |v| v.radius,
+            .surface_blur => |v| v.radius,
             .emboss => |v| @intFromFloat(@ceil(v.height)),
         };
     }
@@ -83,11 +124,13 @@ fn byte(v: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(v, 0, 255)));
 }
 
-/// One of three box averages that together approximate a Gaussian. The two pixels just outside the
+/// A box average that is repeated; three of them approximate a Gaussian. The two pixels just outside the
 /// box count with weight `edge`, which allows any standard deviation.
 pub const Box = struct {
     half: usize,
     edge: f32,
+    /// An odd number.
+    passes: u8 = 3,
 
     pub fn of(sigma: f32) Box {
         const v = sigma * sigma / 3;
@@ -100,11 +143,11 @@ pub const Box = struct {
     }
 
     pub fn reach(b: Box) i32 {
-        return @intCast(3 * (b.half + 1));
+        return @intCast(b.passes * (b.half + 1));
     }
 };
 
-/// Averages a line three times. `line` and `spare` have the same length. Past the ends, the last pixel
+/// Averages a line as often as the box says. `line` and `spare` have the same length. Past the ends, the last pixel
 /// repeats when `clamp` is set, and otherwise there is nothing.
 fn blurLine(b: Box, line: []V, spare: []V, clamp: bool) void {
     const n = line.len;
@@ -113,7 +156,7 @@ fn blurLine(b: Box, line: []V, spare: []V, clamp: bool) void {
     const zero: V = @splat(0);
     var from = line;
     var to = spare;
-    for (0..3) |_| {
+    for (0..b.passes) |_| {
         const first: V = if (clamp) from[0] else zero;
         const last: V = if (clamp) from[n - 1] else zero;
         // Whole numbers, so that nothing accumulates along the line.
@@ -127,7 +170,7 @@ fn blurLine(b: Box, line: []V, spare: []V, clamp: bool) void {
         }
         std.mem.swap([]V, &from, &to);
     }
-    // Three passes leave the result in `spare`.
+    // An odd number of passes leaves the result in `spare`.
 }
 
 /// About how many pixels one step of longer work covers.
@@ -153,8 +196,8 @@ pub const Blur = struct {
 
     const batch = 16;
 
-    pub fn init(gpa: Allocator, px: []Px, w: usize, h: usize, sigma: f32, clamp: bool) !Blur {
-        return .{ .px = px, .w = w, .h = h, .b = .of(sigma), .clamp = clamp, .lines = try gpa.alloc(V, @max(2 * w, (batch + 1) * h)) };
+    pub fn init(gpa: Allocator, px: []Px, w: usize, h: usize, b: Box, clamp: bool) !Blur {
+        return .{ .px = px, .w = w, .h = h, .b = b, .clamp = clamp, .lines = try gpa.alloc(V, @max(2 * w, (batch + 1) * h)) };
     }
 
     pub fn deinit(s: *Blur, gpa: Allocator) void {
@@ -198,7 +241,7 @@ pub const Blur = struct {
 };
 
 pub fn blur(gpa: Allocator, px: []Px, w: usize, h: usize, sigma: f32, clamp: bool) !void {
-    var b: Blur = try .init(gpa, px, w, h, sigma, clamp);
+    var b: Blur = try .init(gpa, px, w, h, .of(sigma), clamp);
     defer b.deinit(gpa);
     while (!b.step()) {}
 }
@@ -213,6 +256,23 @@ const Source = struct {
     px: []Px,
     /// Whether the edge repeats outward. Otherwise everything outside is transparent.
     clamp: bool,
+
+    /// The mix of the four pixels around a point, where whole numbers lie between pixels. Not rounded.
+    fn sample(s: *const Source, x: f32, y: f32) F {
+        const fx = @floor(x - 0.5);
+        const fy = @floor(y - 0.5);
+        const kx = x - 0.5 - fx;
+        const ky = y - 0.5 - fy;
+        const ix: i32 = @intFromFloat(std.math.clamp(fx, -1e6, 1e6));
+        const iy: i32 = @intFromFloat(std.math.clamp(fy, -1e6, 1e6));
+        var sum: F = @splat(0);
+        for ([4]f32{ (1 - kx) * (1 - ky), kx * (1 - ky), (1 - kx) * ky, kx * ky }, 0..) |k, i| {
+            if (k == 0) continue;
+            const q = s.at(ix + @as(i32, @intCast(i & 1)), iy + @as(i32, @intCast(i >> 1)));
+            sum += @as(F, @floatFromInt(@as(@Vector(4, u16), q))) * @as(F, @splat(k));
+        }
+        return sum;
+    }
 
     /// Whether everything within `by` of a pixel is stored.
     fn holds(s: *const Source, x: i32, y: i32, by: i32) bool {
@@ -235,6 +295,16 @@ const Source = struct {
     }
 };
 
+fn rounded(v: F) Px {
+    return @as(@Vector(4, u16), @intFromFloat(@min(@as(F, @splat(65025)), v + @as(F, @splat(0.5)))));
+}
+
+fn unite(a: Rect, b: Rect) Rect {
+    const x = @min(a.x, b.x);
+    const y = @min(a.y, b.y);
+    return .{ .x = x, .y = y, .w = @max(a.x + a.w, b.x + b.w) - x, .h = @max(a.y + a.h, b.y + b.h) - y };
+}
+
 fn grow(r: Rect, by: i32) Rect {
     return .{ .x = r.x - by, .y = r.y - by, .w = r.w + 2 * by, .h = r.h + 2 * by };
 }
@@ -246,6 +316,8 @@ pub const Run = struct {
     f: Filter,
     /// What changes, in the layer's own coordinates like everything else here.
     area: Rect,
+    /// What positions in percent refer to: the selection, or else the content on the canvas.
+    frame: Rect,
     src: Source,
     stage: enum { read, prepare, write } = .read,
     /// The next row or block of the current stage.
@@ -265,16 +337,18 @@ pub const Run = struct {
         const content = if (which == .mask) canvas else transform.content(p) orelse return null;
         const inside = canvas.intersect(content);
         const full = inside.w == canvas.w and inside.h == canvas.h;
-        const spreads = f == .gaussian_blur or f == .motion_blur or f == .pixelate;
-        var area = if (full or !spreads) content else grow(content, f.reach());
+        var area = if (full or !f.spreads()) content else grow(content, f.reach());
+        if (f.anywhere()) area = unite(content, canvas);
+        var frame = if (inside.empty()) canvas else inside;
         if (d.selection) |*s| {
             var r = transform.content(s) orelse return null;
             r.x -= n.x;
             r.y -= n.y;
             area = area.intersect(r);
+            frame = r;
         }
         if (area.empty()) return null;
-        var from = grow(area, f.reach());
+        var from = if (f.anywhere()) content else grow(area, f.reach());
         if (full) from = from.intersect(content);
         if (@as(i64, from.w) * from.h > doc.max_pixels) return error.TooLarge;
         return .{
@@ -282,6 +356,7 @@ pub const Run = struct {
             .which = which,
             .f = f,
             .area = area,
+            .frame = frame,
             .x = area.x,
             .y = area.y,
             .src = .{ .r = from, .px = try gpa.alloc(Px, @as(usize, @intCast(from.w)) * @as(usize, @intCast(from.h))), .clamp = full },
@@ -323,7 +398,7 @@ pub const Run = struct {
             .write => {
                 // One loop per kind, so that the kind is not looked up for every pixel.
                 switch (r.f) {
-                    inline else => |settings, kind| try write(kind, gpa, d, n, p, r.piece(), settings, &r.src, r.taps.items),
+                    inline else => |settings, kind| try write(kind, gpa, d, n, p, r.piece(), settings, &r.src, r.taps.items, r.frame),
                 }
                 if (r.next()) return false;
                 if (r.which == .pixels) p.trim(gpa);
@@ -345,8 +420,7 @@ pub const Run = struct {
             for (r.src.px[y * w ..][0..w], 0..) |*o, x| {
                 const v = row[x * bpp];
                 o.* = load(if (bpp == 1) .{ v, v, v, 255 } else row[x * 4 ..][0..4].*);
-                // The histogram counts straight colors.
-                if (r.f == .median) {
+                if (r.f.compares()) {
                     const c = unload(o.*);
                     o.* = .{ c[0], c[1], c[2], c[3] };
                 }
@@ -358,12 +432,13 @@ pub const Run = struct {
     fn prepare(r: *Run, gpa: Allocator, n: *const doc.Node) !bool {
         const src = &r.src;
         switch (r.f) {
-            .gaussian_blur, .sharpen, .shadows_highlights => {
-                const radius = switch (r.f) {
-                    inline .gaussian_blur, .sharpen, .shadows_highlights => |v| v.radius,
+            .gaussian_blur, .sharpen, .shadows_highlights, .box_blur => {
+                const box: Box = switch (r.f) {
+                    inline .gaussian_blur, .sharpen, .shadows_highlights => |v| .of(v.radius),
+                    .box_blur => |v| .{ .half = @intCast(v.radius), .edge = 0, .passes = 1 },
                     else => unreachable,
                 };
-                if (r.blur == null) r.blur = try .init(gpa, src.px, @intCast(src.r.w), @intCast(src.r.h), radius, src.clamp);
+                if (r.blur == null) r.blur = try .init(gpa, src.px, @intCast(src.r.w), @intCast(src.r.h), box, src.clamp);
                 return r.blur.?.step();
             },
             .pixelate => |v| {
@@ -396,6 +471,7 @@ pub const Run = struct {
         const rows: i32 = switch (r.f) {
             .motion_blur => |v| if (v.distance > 40) 16 else 64,
             .median => |v| if (v.radius > 4) 8 else 32,
+            .surface_blur, .radial_blur, .lens_blur => 16,
             else => 128,
         };
         return r.area.intersect(.{
@@ -420,7 +496,7 @@ pub const Run = struct {
 const Tap = struct { x: i32, y: i32, offset: isize };
 
 /// Writes the result in `r`, which lies within one tile.
-fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.Node, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap) !void {
+fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.Node, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap, frame: Rect) !void {
     const bpp: usize = p.bpp;
     const work = try gpa.create(struct { px: [tile.size * tile.size * 4]u8, sel: [tile.size * tile.size]u8 });
     defer gpa.destroy(work);
@@ -430,17 +506,17 @@ fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.
         s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, work.sel[0..count]);
         if (std.mem.allEqual(u8, work.sel[0..count], 0)) return;
     } else @memset(work.sel[0..count], 255);
-    var hist: Histogram = .{};
+    var state: State(kind) = .{};
     for (0..@intCast(r.h)) |yi| for (0..@intCast(r.w)) |xi| {
         const i = yi * @as(usize, @intCast(r.w)) + xi;
         const x = r.x + @as(i32, @intCast(xi));
         const y = r.y + @as(i32, @intCast(yi));
-        if (kind == .median) hist.move(src, x, y, settings.radius, xi == 0);
+        if (@hasDecl(State(kind), "move")) state.move(src, x, y, settings, xi == 0);
         const k = work.sel[i];
         if (k == 0) continue;
         const v = work.px[i * bpp];
         const old: [4]u8 = if (bpp == 1) .{ v, v, v, 255 } else work.px[i * 4 ..][0..4].*;
-        const new = result(kind, settings, src, taps, &hist, old, x, y, n.x, n.y);
+        const new = result(kind, settings, src, taps, &state, old, x, y, n.x, n.y, frame);
         const out = if (k == 255) unload(new) else mix(load(old), new, k);
         if (bpp == 1) work.px[i] = out[0] else work.px[i * 4 ..][0..4].* = out;
     };
@@ -464,9 +540,9 @@ fn colored(c: [3]f32, old: [4]u8) Px {
     return load(.{ byte(c[0]), byte(c[1]), byte(c[2]), old[3] });
 }
 
-inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []const Tap, hist: *const Histogram, old: [4]u8, x: i32, y: i32, ox: i32, oy: i32) Px {
+inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []const Tap, state: *const State(kind), old: [4]u8, x: i32, y: i32, ox: i32, oy: i32, frame: Rect) Px {
     switch (kind) {
-        .gaussian_blur, .pixelate => return src.px[src.index(x, y)],
+        .gaussian_blur, .box_blur, .pixelate => return src.px[src.index(x, y)],
         .motion_blur => {
             const n: u32 = @intCast(taps.len);
             var sum: V = @splat(n / 2);
@@ -511,7 +587,52 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             }
             return colored(c, old);
         },
-        .median => return if (hist.count == 0) load(old) else colored(hist.middle(), old),
+        .surface_blur => {
+            // Wide areas are sampled, because every pixel would take too long.
+            const skip = @divFloor(v.radius, 10) + 1;
+            const around = @divFloor(v.radius, skip) * skip;
+            var sum: @Vector(3, f32) = @splat(0);
+            var total: f32 = 0;
+            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            var j = -around;
+            while (j <= around) : (j += skip) {
+                var i = -around;
+                while (i <= around) : (i += skip) {
+                    const q = src.at(x + i, y + j);
+                    if (q[3] == 0) continue;
+                    const c: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u16), q[0..3].*));
+                    const k = 1 - @reduce(.Max, @abs(c - own)) / v.threshold;
+                    if (k <= 0) continue;
+                    sum += c * @as(@Vector(3, f32), @splat(k));
+                    total += k;
+                }
+            }
+            return if (total == 0) load(old) else colored(sum / @as(@Vector(3, f32), @splat(total)), old);
+        },
+        .median => return if (state.count == 0) load(old) else colored(state.middle(), old),
+        .lens_blur => return state.mean(),
+        .radial_blur => {
+            const cx = @as(f32, @floatFromInt(frame.x)) + @as(f32, @floatFromInt(frame.w)) * v.x / 100;
+            const cy = @as(f32, @floatFromInt(frame.y)) + @as(f32, @floatFromInt(frame.h)) * v.y / 100;
+            const dx = @as(f32, @floatFromInt(x)) + 0.5 - cx;
+            const dy = @as(f32, @floatFromInt(y)) + 0.5 - cy;
+            const all = if (v.way == .spin) std.math.degreesToRadians(v.amount) else v.amount / 100;
+            const length = @sqrt(dx * dx + dy * dy) * all;
+            if (length < 0.5) return src.at(x, y);
+            const count = @min(64, @ceil(length));
+            var sum: F = @splat(0);
+            for (0..@intFromFloat(count)) |i| {
+                const part = (@as(f32, @floatFromInt(i)) + 0.5) / count;
+                if (v.way == .zoom) {
+                    const k = 1 - part * all;
+                    sum += src.sample(cx + dx * k, cy + dy * k);
+                } else {
+                    const a = (part - 0.5) * all;
+                    sum += src.sample(cx + dx * @cos(a) - dy * @sin(a), cy + dx * @sin(a) + dy * @cos(a));
+                }
+            }
+            return rounded(sum / @as(F, @splat(count)));
+        },
         .find_edges => {
             var c: [3]f32 = undefined;
             for (&c, 0..) |*o, i| {
@@ -554,6 +675,59 @@ fn even(src: *const Source, block: Rect) void {
     for (0..@intCast(r.h)) |y| @memset(src.px[src.index(r.x, r.y + @as(i32, @intCast(y)))..][0..w], mean);
 }
 
+/// What a filter keeps from one pixel of a row to the next.
+fn State(comptime kind: Kind) type {
+    return switch (kind) {
+        .median => Histogram,
+        .lens_blur => Disc,
+        else => struct {},
+    };
+}
+
+/// The sum of a disc around a pixel, updated at its edge while moving along a row.
+const Disc = struct {
+    sum: @Vector(4, u64) = @splat(0),
+    weight: u64 = 0,
+
+    fn put(s: *Disc, q: Px, glow: f32, comptime add: bool) void {
+        // Counted in sixteenths, so that sums are exact.
+        var k: u64 = 16;
+        if (glow > 0) {
+            const light = (0.3 * @as(f32, @floatFromInt(q[0])) + 0.59 * @as(f32, @floatFromInt(q[1])) + 0.11 * @as(f32, @floatFromInt(q[2]))) / 65025;
+            if (light > 0.7) k += @intFromFloat(glow * 9.6 * (light - 0.7) / 0.3);
+        }
+        const v = @as(@Vector(4, u64), @as(@Vector(4, u16), q)) * @as(@Vector(4, u64), @splat(k));
+        if (add) {
+            s.sum += v;
+            s.weight += k;
+        } else {
+            s.sum -= v;
+            s.weight -= k;
+        }
+    }
+
+    fn move(s: *Disc, src: *const Source, x: i32, y: i32, settings: anytype, start: bool) void {
+        const r = settings.radius;
+        if (start) s.* = .{};
+        const reach = (@as(f32, @floatFromInt(r)) + 0.5) * (@as(f32, @floatFromInt(r)) + 0.5);
+        var j = -r;
+        while (j <= r) : (j += 1) {
+            const half: i32 = @intFromFloat(@sqrt(reach - @as(f32, @floatFromInt(j * j))));
+            if (start) {
+                var i = -half;
+                while (i <= half) : (i += 1) s.put(src.at(x + i, y + j), settings.glow, true);
+            } else {
+                s.put(src.at(x - half - 1, y + j), settings.glow, false);
+                s.put(src.at(x + half, y + j), settings.glow, true);
+            }
+        }
+    }
+
+    fn mean(s: *const Disc) Px {
+        return @as(@Vector(4, u16), @intCast((s.sum + @as(@Vector(4, u64), @splat(s.weight / 2))) / @as(@Vector(4, u64), @splat(s.weight))));
+    }
+};
+
 /// Counts of the straight colors around a pixel, updated while moving along a row. Transparent pixels
 /// do not count.
 const Histogram = struct {
@@ -579,7 +753,8 @@ const Histogram = struct {
         }
     }
 
-    fn move(h: *Histogram, src: *const Source, x: i32, y: i32, r: i32, start: bool) void {
+    fn move(h: *Histogram, src: *const Source, x: i32, y: i32, settings: anytype, start: bool) void {
+        const r = settings.radius;
         if (!start) {
             h.column(src, x - r - 1, y, r, false);
             h.column(src, x + r, y, r, true);

@@ -79,6 +79,14 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
   { id: "gaussian_blur", title: "Gaussian blur", fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 0.1, max: 250, step: 0.1 }] },
   { id: "motion_blur", title: "Motion blur", fields: [
     { key: "distance", label: "Distance (px)", value: 20, min: 1, max: 250 }, { key: "angle", label: "Angle (°)", value: 0, min: -360, max: 360 }] },
+  { id: "box_blur", title: "Box blur", fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 1, max: 250 }] },
+  { id: "surface_blur", title: "Surface blur", fields: [
+    { key: "radius", label: "Radius (px)", value: 5, min: 1, max: 50 }, { key: "threshold", label: "Keep edges stronger than", value: 40, min: 1, max: 255 }] },
+  { id: "radial_blur", title: "Radial blur", fields: [
+    { key: "way", label: "Direction", value: "spin", options: [["spin", "Turning"], ["zoom", "Outward"]] }, { key: "amount", label: "Amount", value: 20, min: 0, max: 100 },
+    { key: "x", label: "Center from the left (%)", value: 50, min: 0, max: 100 }, { key: "y", label: "Center from the top (%)", value: 50, min: 0, max: 100 }] },
+  { id: "lens_blur", title: "Lens blur", fields: [
+    { key: "radius", label: "Radius (px)", value: 8, min: 1, max: 100 }, { key: "glow", label: "Bright spots (%)", value: 40, min: 0, max: 100 }] },
   { id: "sharpen", title: "Sharpen", fields: [
     { key: "amount", label: "Amount (%)", value: 80, min: 0, max: 500 }, { key: "radius", label: "Radius (px)", value: 1.5, min: 0.1, max: 250, step: 0.1 },
     { key: "threshold", label: "Ignore differences below", value: 0, min: 0, max: 255 }] },

@@ -294,6 +294,90 @@ test "matching the colors of another layer" {
     try t.expectError(error.Clipped, run(&s, "layer.match_colors", .{ .id = 2, .from = 1 }));
 }
 
+/// A document that is black on the left and white on the right.
+fn halves(w: i32, h: i32) !Session {
+    var s = try new(w, h, .{ 255, 255, 255 });
+    errdefer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = @divFloor(w, 2), .height = h });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 0, 0, 0 } });
+    try run(&s, "select.none", .{});
+    return s;
+}
+
+test "box blur is an even average, and surface blur keeps hard edges" {
+    var s = try halves(40, 20);
+    defer s.deinit();
+    try run(&s, "filter.box_blur", .{ .layer = 1, .settings = .{ .radius = 2 } });
+    // Five pixels count the same, so the edge becomes a straight ramp.
+    for ([_]u8{ 0, 51, 102, 153, 204, 255 }, 17..) |v, x| try t.expectEqual([4]u8{ v, v, v, 255 }, try pixel(&s, @intCast(x), 10));
+    try s.undo();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 8, .seed = 2 } });
+    const noisy = try image(&s);
+    defer gpa.free(noisy);
+    try run(&s, "filter.surface_blur", .{ .layer = 1, .settings = .{ .radius = 5, .threshold = 40 } });
+    const calm = try image(&s);
+    defer gpa.free(calm);
+    // The noise falls on both sides, and the step between them stays.
+    try t.expect(roughness(calm, 40, 0, 19) < roughness(noisy, 40, 0, 19) / 2);
+    try t.expect(roughness(calm, 40, 20, 39) < roughness(noisy, 40, 20, 39) / 2);
+    try t.expect(calm[(10 * 40 + 19) * 4] < 15 and calm[(10 * 40 + 20) * 4] > 240);
+}
+
+/// The average difference between neighbours in the columns from `x0` to `x1`.
+fn roughness(px: []const u8, w: usize, x0: usize, x1: usize) f64 {
+    var sum: f64 = 0;
+    var n: f64 = 0;
+    for (0..px.len / 4 / w) |y| for (x0..x1) |x| {
+        const i = (y * w + x) * 4;
+        sum += @abs(@as(f64, @floatFromInt(px[i])) - @as(f64, @floatFromInt(px[i + 4])));
+        n += 1;
+    };
+    return sum / n;
+}
+
+test "radial and zoom blur leave the center sharp" {
+    for ([_][]const u8{ "spin", "zoom" }) |way| {
+        var s = try new(61, 61, .{ 0, 0, 0 });
+        defer s.deinit();
+        // A cross of thin lines, and a dot in the middle.
+        for ([_][4]i32{ .{ 30, 30, 1, 1 }, .{ 50, 30, 3, 1 }, .{ 30, 50, 1, 3 } }) |r| {
+            try run(&s, "select.rectangle", .{ .x = r[0], .y = r[1], .width = r[2], .height = r[3] });
+            try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 255, 255 } });
+        }
+        try run(&s, "select.none", .{});
+        try run(&s, "filter.radial_blur", .{ .layer = 1, .settings = .{ .way = way, .amount = 30 } });
+        try t.expect((try pixel(&s, 30, 30))[0] >= 250);
+        // Far from it, a spin smears around, and a zoom smears outward.
+        const along = (try pixel(&s, 51, 33))[0];
+        const out = (try pixel(&s, 55, 30))[0];
+        if (way[0] == 's') try t.expect(along > 20 and out == 0) else try t.expect(along == 0 and out > 20);
+        // One color stays.
+        try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 7, 130, 201 } });
+        try run(&s, "filter.radial_blur", .{ .layer = 1, .settings = .{ .way = way, .amount = 100, .x = 10, .y = 90 } });
+        for ([_][2]i32{ .{ 0, 0 }, .{ 60, 60 }, .{ 20, 41 } }) |q| try t.expectEqual([4]u8{ 7, 130, 201, 255 }, try pixel(&s, q[0], q[1]));
+    }
+}
+
+test "lens blur turns a dot into a disc" {
+    var s = try new(61, 61, .{ 0, 0, 0 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 30, .width = 1, .height = 1 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 255, 255 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.lens_blur", .{ .layer = 1, .settings = .{ .radius = 8, .glow = 0 } });
+    const plain = (try pixel(&s, 30, 30))[0];
+    try s.undo();
+    try run(&s, "filter.lens_blur", .{ .layer = 1, .settings = .{ .radius = 8, .glow = 100 } });
+    // As bright everywhere inside, and nothing outside.
+    const inside = (try pixel(&s, 30, 30))[0];
+    try t.expect(inside >= 20 and inside > plain * 5);
+    for ([_][2]i32{ .{ 37, 30 }, .{ 30, 23 }, .{ 35, 35 }, .{ 25, 26 } }) |q| try t.expectEqual(inside, (try pixel(&s, q[0], q[1]))[0]);
+    for ([_][2]i32{ .{ 39, 30 }, .{ 37, 37 }, .{ 30, 21 } }) |q| try t.expectEqual(0, (try pixel(&s, q[0], q[1]))[0]);
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 250, 130, 201 } });
+    try run(&s, "filter.lens_blur", .{ .layer = 1, .settings = .{ .radius = 8, .glow = 100 } });
+    for ([_][2]i32{ .{ 0, 0 }, .{ 60, 60 }, .{ 20, 41 } }) |q| try t.expectEqual([4]u8{ 250, 130, 201, 255 }, try pixel(&s, q[0], q[1]));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();
