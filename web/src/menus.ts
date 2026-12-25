@@ -25,26 +25,31 @@ const ADJUSTMENTS: Entry[] = [
 ];
 
 export const MENUS: Menu[] = [
-  { title: "File", items: list("new", "open", "-", "close", "save", "-", "export", "place") },
+  { title: "File", items: [
+    ...list("new", "open", "-", "close", "save", "-", "export", "place", "-"),
+    { title: "Recordings", items: list("record", "play", "play-files", "-", "recording-open", "recording-manage") },
+  ] },
   { title: "Edit", items: [
     ...list("undo", "redo", "-", "fill", "fill-back", "gradient", "clear", "-"),
     { title: "Transform", items: list("transform", "-", "flip-h", "flip-v") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },
-  { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("-", "image-size", "canvas-size", "crop-selection")] },
+  { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("-", "image-size", "canvas-size", "crop-selection"),
+    { title: "Turn image", items: list("rotate-right", "rotate-left", "rotate-half", "-", "flip-image-h", "flip-image-v") }] },
   { title: "Layer", items: [
     ...list("layer-add"),
     { title: "New adjustment layer", items: ADJUSTMENTS },
     ...list("text-add", "shape-add"),
-    ...list("layer-duplicate", "layer-delete", "-", "rename", "toggle-visible", "toggle-lock", "-"),
+    ...list("layer-duplicate", "selection-copy", "selection-cut", "layer-delete", "-", "rename", "toggle-visible", "toggle-lock", "-"),
     { title: "Layer style", items: [
       { id: "style-shadow", text: "Shadow" }, { id: "style-glow", text: "Glow" }, { id: "style-stroke", text: "Outline" }, { id: "style-overlay", text: "Color overlay" },
     ] },
     { title: "Mask", items: list("mask-add", "mask-delete", "-", "mask-toggle", "mask-edit") },
-    ...list("rasterize", "-", "layer-group", "layer-out", "-"),
+    ...list("layer-clip", "rasterize", "-", "layer-group", "layer-out"),
     { title: "Arrange", items: list("layer-up", "layer-down", "-", "nudge") },
+    ...list("-", "merge-down", "merge-group", "merge-copy", "flatten"),
   ] },
-  { title: "Select", items: list("select-all", "select-exact", "select-none", "select-invert", "-", "select-feather") },
+  { title: "Select", items: list("select-all", "select-exact", "select-none", "select-invert", "-", "select-layer", "select-mask", "-", "select-grow", "select-shrink", "select-border", "select-feather") },
   { title: "Filter", items: [
     { title: "Blur", items: list("filter-gaussian_blur", "filter-motion_blur") },
     { title: "Noise", items: list("filter-noise", "filter-median") },

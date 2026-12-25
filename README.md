@@ -40,9 +40,9 @@ bun run test     # types, engine, server, shell, and browser tests in Google Chr
 
 | Path | Content |
 |------|---------|
-| `engine/src/` | Zig engine: documents, history, compositing, painting, filters, shapes, text, file formats |
+| `engine/src/` | Zig engine: documents, history, compositing, painting, filters, merging, shapes, text, file formats |
 | `server/` | Optional server in Zig: static files and the gRPC service |
-| `web/src/` | Svelte interface in `components/`, plus input, WebGL and recovery |
+| `web/src/` | Svelte interface in `components/`, plus input, WebGL, recordings and recovery |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |

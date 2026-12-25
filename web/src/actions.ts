@@ -2,14 +2,15 @@
 import type { App, Field, Question, Values } from "./app.svelte.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
-import { EngineError, type Settings, type Shape, type Style } from "./engine.ts";
+import type { ImageType } from "./images.ts";
+import { baseOf, EngineError, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
 
 export interface Action {
   id: string;
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated" | "below" | "group";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -41,6 +42,8 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "layer") return !!app.layer;
   if (a.needs === "selection") return app.doc.selection;
   if (a.needs === "pixels") return app.layer?.kind === "pixel";
+  if (a.needs === "below") return !!app.layer && app.doc.layers.find((l) => l.parent === app.layer!.parent) !== app.layer;
+  if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
   if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text);
   if (a.needs === "mask") return !!app.layer?.mask;
   if (a.needs === "undo") return !!app.doc.undo;
@@ -126,8 +129,8 @@ async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
   await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (v) => ({ ...on, settings: { ...v, ...extra } }));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : "image/png,image/jpeg,image/webp,.psd,.webstudio" });
+export function openPicker(app: App, place: "document" | "layer" | "font" | "recording"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" ? ".json" : "image/png,image/jpeg,image/webp,.psd,.webstudio" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -243,6 +246,77 @@ export async function save(app: App): Promise<void> {
   }
 }
 
+/** Joins layers. Asks first when hidden ones would be lost, which `among` are part of it. */
+async function merge(app: App, command: string, params: object, among: Layer[]): Promise<void> {
+  const all = app.doc!.layers;
+  const inside = (l: Layer): boolean => among.includes(l) || all.some((g) => g.id === l.parent && inside(g));
+  const lost = all.filter((l) => !l.visible && inside(l)).length;
+  if (lost && !(await app.ask({ title: "Merge without the hidden layers?", submit: "Merge", fields: [], note: `${lost === 1 ? "One hidden layer" : `${lost} hidden layers`} will be deleted. You can undo this.` }))) return;
+  await app.change(command, params);
+}
+
+/** What merging down joins; see `Merge.down` in the engine. */
+function mergedDown(app: App): Layer[] {
+  const [doc, layer] = [app.doc!, app.layer!];
+  const siblings = doc.layers.filter((l) => l.parent === layer.parent);
+  const below = siblings[siblings.indexOf(layer) - 1]!;
+  if (baseOf(doc, layer)) return [below, layer];
+  const base = baseOf(doc, below) ?? below;
+  return siblings.filter((l) => l === base || l === layer || [base, layer].includes(baseOf(doc, l)!));
+}
+
+async function amount(app: App, title: string, submit: string, command: string, label: string, key: string, value: number): Promise<void> {
+  const v = await app.ask({ title, submit, fields: [{ key, label, value, min: 1, max: 500 }] });
+  if (v) app.run(command, { [key]: v[key] });
+}
+
+/** Starts a recording, or ends it and asks what to do with it. */
+async function record(app: App): Promise<void> {
+  const { recorder } = app;
+  if (!recorder.on) return recorder.start();
+  if (!recorder.count) {
+    recorder.stop();
+    return app.notice("The recording had no steps, so it was not kept.");
+  }
+  let n = 1;
+  while (recorder.list.some((r) => r.name === `Recording ${n}`)) n++;
+  const v = await app.ask({ title: "Stop recording", submit: "Stop recording", note: `${recorder.count} ${recorder.count === 1 ? "step was" : "steps were"} recorded.`, fields: [
+    { key: "name", label: "Name", value: `Recording ${n}` },
+    { key: "what", label: "The steps", value: "keep", options: [["keep", "Keep them"], ["drop", "Delete them"]] },
+  ] });
+  if (!v || !recorder.on) return;
+  const steps = recorder.stop();
+  if (v.what === "keep") recorder.keep(String(v.name).slice(0, 255), steps);
+}
+
+/** Lets the person choose a recording, with more fields if needed. */
+async function chosen(app: App, title: string, submit: string, more: Field[] = [], note?: string) {
+  const { list, on } = app.recorder;
+  if (on) return void app.notice("Stop recording first.");
+  if (!list.length) return void app.notice("There are no recordings yet. Choose “Record steps” in the File menu under Recordings.");
+  const v = await app.ask({ title, submit, note, fields: [{ key: "name", label: "Recording", value: list[0]!.name, options: list.map((r) => [r.name, r.name]) }, ...more] });
+  const recording = v && app.recorder.list.find((r) => r.name === v.name);
+  return recording ? { v, recording } : undefined;
+}
+
+async function playFiles(app: App): Promise<void> {
+  const c = await chosen(app, "Play a recording on files", "Choose files", [
+    { key: "type", label: "Save as", value: "png", options: [["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP"]] },
+    { key: "quality", label: "Quality of JPEG and WebP (%)", value: 90, min: 1, max: 100 },
+  ], "Your files stay as they are. The results are saved as downloads.");
+  if (!c) return;
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,.psd,.webstudio" });
+  input.onchange = () => void app.recorder.playFiles(c.recording, [...(input.files ?? [])], { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
+  input.click();
+}
+
+async function manageRecordings(app: App): Promise<void> {
+  const c = await chosen(app, "Manage recordings", "Continue", [{ key: "what", label: "What to do", value: "save", options: [["save", "Save as a file"], ["delete", "Delete"]] }]);
+  if (!c) return;
+  if (c.v.what === "delete") app.recorder.remove(c.recording.name);
+  else download(new Blob([app.recorder.file(c.recording)], { type: "application/json" }), `${c.recording.name}.json`);
+}
+
 export async function closeDocument(app: App, id: number): Promise<void> {
   if (app.unsaved(id)) {
     const title = app.state.documents.find((d) => d.id === id)!.name;
@@ -278,11 +352,25 @@ export function actions(app: App): Action[] {
     { id: "save", title: "Save document", keys: "Mod+S", needs: "document", run: () => save(app) },
     { id: "export", title: "Export image", asks: true, keys: "Mod+E", needs: "document", run: () => (app.dialog = { kind: "export" }) },
     { id: "close", title: "Close document", needs: "document", run: () => closeDocument(app, app.doc!.id) },
+    { id: "record", title: "Record steps", needs: "document", on: () => app.recorder.on, run: () => record(app) },
+    { id: "play", title: "Play a recording", asks: true, needs: "document", run: async () => {
+      const c = await chosen(app, "Play a recording", "Play");
+      if (c) await app.recorder.play(c.recording);
+    } },
+    { id: "play-files", title: "Play a recording on files", asks: true, run: () => playFiles(app) },
+    { id: "recording-open", title: "Open recordings from a file", asks: true, run: () => openPicker(app, "recording") },
+    { id: "recording-manage", title: "Manage recordings", asks: true, run: () => manageRecordings(app) },
     { id: "undo", title: "Undo", keys: "Mod+Z", needs: "undo", run: () => (app.engine.changing ? app.cancelChange() : app.run("history.undo")) },
     { id: "redo", title: "Redo", keys: "Mod+Shift+Z", needs: "redo", run: run("history.redo") },
     { id: "image-size", title: "Image size", asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: "Canvas size", asks: true, needs: "document", run: () => resize(app, false) },
     { id: "crop-selection", title: "Crop to selection", needs: "selection", run: () => app.run("document.crop_to_selection") && app.fit() },
+    { id: "rotate-right", title: "Turn image to the right", needs: "document", run: () => app.run("document.rotate", { turns: 1 }) && app.fit() },
+    { id: "rotate-left", title: "Turn image to the left", needs: "document", run: () => app.run("document.rotate", { turns: 3 }) && app.fit() },
+    { id: "rotate-half", title: "Turn image upside down", needs: "document", run: run("document.rotate", () => ({ turns: 2 })) },
+    { id: "flip-image-h", title: "Flip image left to right", needs: "document", run: run("document.flip", () => ({ axis: "horizontal" })) },
+    { id: "flip-image-v", title: "Flip image top to bottom", needs: "document", run: run("document.flip", () => ({ axis: "vertical" })) },
+    { id: "flatten", title: "Flatten image", needs: "layer", run: () => merge(app, "document.flatten", {}, app.doc!.layers) },
     { id: "zoom-in", title: "Zoom in", keys: "+", needs: "document", run: () => app.zoom(1.25) },
     { id: "zoom-out", title: "Zoom out", keys: "-", needs: "document", run: () => app.zoom(0.8) },
     { id: "zoom-fit", title: "Fit to window", keys: "0", needs: "document", run: () => app.fit() },
@@ -302,6 +390,12 @@ export function actions(app: App): Action[] {
     })),
     { id: "layer-duplicate", title: "Duplicate layer", keys: "Mod+J", needs: "layer", run: run("layer.duplicate", () => ({ id: id() })) },
     { id: "layer-group", title: "Group layer", keys: "Mod+G", needs: "layer", run: run("layer.group", () => ({ id: id() })) },
+    { id: "layer-clip", title: "Clip to layer below", keys: "Mod+Shift+G", needs: "below", on: () => !!app.layer?.clip, run: run("layer.set", () => ({ id: id(), clip: !app.layer!.clip })) },
+    { id: "merge-down", title: "Merge with layer below", keys: "Mod+Shift+E", needs: "below", run: () => merge(app, "layer.merge_down", { id: id() }, mergedDown(app)) },
+    { id: "merge-group", title: "Merge group, mask and effects", needs: "group", run: () => merge(app, "layer.merge", { id: id() }, [app.layer!]) },
+    { id: "merge-copy", title: "Add merged copy of everything", needs: "layer", run: change("layer.add_merged", () => ({})) },
+    { id: "selection-copy", title: "Copy selection to new layer", needs: "selection", run: run("layer.copy_selection", () => ({ id: app.layer?.id ?? 0 })) },
+    { id: "selection-cut", title: "Cut selection to new layer", needs: "selection", run: run("layer.copy_selection", () => ({ id: app.layer?.id ?? 0, cut: true })) },
     { id: "layer-delete", title: "Delete layer", keys: "Shift+Delete", needs: "layer", run: run("layer.delete", () => ({ id: id() })) },
     { id: "layer-up", title: "Move layer up", keys: "Shift+ArrowUp", needs: "layer", run: () => step(app, 1) },
     { id: "layer-down", title: "Move layer down", keys: "Shift+ArrowDown", needs: "layer", run: () => step(app, -1) },
@@ -348,6 +442,11 @@ export function actions(app: App): Action[] {
       const v = await app.ask({ title: "Feather selection", submit: "Feather", fields: [{ key: "radius", label: "Radius (px)", value: 10, min: 0.5, max: 500, step: 0.5 }] });
       if (v) app.run("select.feather", { radius: v.radius });
     } },
+    { id: "select-grow", title: "Grow selection", asks: true, needs: "selection", run: () => amount(app, "Grow selection", "Grow", "select.grow", "By (px)", "radius", 5) },
+    { id: "select-shrink", title: "Shrink selection", asks: true, needs: "selection", run: () => amount(app, "Shrink selection", "Shrink", "select.shrink", "By (px)", "radius", 5) },
+    { id: "select-border", title: "Select a band along the edge", asks: true, needs: "selection", run: () => amount(app, "Select a band along the edge", "Select", "select.border", "Width (px)", "width", 10) },
+    { id: "select-layer", title: "Select the shape of the layer", needs: "pixels", run: run("select.from_layer", () => ({ id: id() })) },
+    { id: "select-mask", title: "Select what the mask shows", needs: "mask", run: run("select.from_layer", () => ({ id: id(), from: "mask" })) },
     ...(["color", "properties", "layers"] as const).map((p): Action => ({
       id: `panel-${p}`, title: `${p[0]!.toUpperCase()}${p.slice(1)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),

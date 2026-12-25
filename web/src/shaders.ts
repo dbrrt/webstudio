@@ -65,13 +65,17 @@ vec4 over(int mode, vec4 b, vec4 s) {
   if (mode == 0 || b.a <= 0.0) return s + b * (1.0 - s.a);
   vec3 m = blend(mode, b.rgb / b.a, s.rgb / s.a);
   return vec4(s.rgb * (1.0 - b.a) + b.rgb * (1.0 - s.a) + s.a * b.a * m, s.a + b.a * (1.0 - s.a));
+}
+vec4 atop(int mode, vec4 b, vec4 s) {
+  if (s.a <= 0.0 || b.a <= 0.0) return b;
+  return vec4(b.rgb * (1.0 - s.a) + s.a * b.a * blend(mode, b.rgb / b.a, s.rgb / s.a), b.a);
 }`;
 
 /** Writes a tile as it is, or blended with a copy of the image below it. */
 export const TILE_FRAGMENT = `${HEAD}
 uniform sampler2D u_tile, u_mask, u_back;
 uniform float u_opacity;
-uniform bool u_straight, u_masked;
+uniform bool u_straight, u_masked, u_clip;
 uniform int u_mode;
 in vec2 v_uv;
 out vec4 o;
@@ -80,7 +84,9 @@ void main() {
   vec4 s = texture(u_tile, v_uv);
   if (u_straight) s.rgb *= s.a;
   s *= u_opacity * (u_masked ? texture(u_mask, v_uv).r : 1.0);
-  o = u_mode == 0 ? s : over(u_mode, texelFetch(u_back, ivec2(gl_FragCoord.xy), 0), s);
+  if (u_mode == 0) { o = s; return; }
+  vec4 b = texelFetch(u_back, ivec2(gl_FragCoord.xy), 0);
+  o = u_clip ? atop(u_mode, b, s) : over(u_mode, b, s);
 }`;
 
 /** Combines a backdrop with a source image, or with an adjusted copy of itself. */
@@ -88,7 +94,7 @@ export const COMBINE_FRAGMENT = `${HEAD}
 uniform sampler2D u_back, u_source, u_mask, u_lut;
 uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance
 uniform float u_opacity;
-uniform bool u_masked, u_stepped;
+uniform bool u_masked, u_stepped, u_clip;
 uniform vec3 u_params;
 out vec4 o;
 ${BLEND}
@@ -127,7 +133,8 @@ void main() {
     o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
     return;
   }
-  o = over(u_mode, b, texelFetch(u_source, at, 0) * k);
+  vec4 s = texelFetch(u_source, at, 0) * k;
+  o = u_clip ? atop(u_mode, b, s) : over(u_mode, b, s);
 }`;
 
 /** Draws the finished image, the area around it, transparency and the selection outline. */

@@ -4,6 +4,7 @@ import { EngineError, type Doc, type Engine, type Layer, type State } from "./en
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
+import { Recorder } from "./recorder.svelte.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
 
 /** The first one is used for new text. */
@@ -101,11 +102,15 @@ export class App {
   /** From where these tools paint to where they take pixels, once the first stroke has started. */
   offset: [number, number] | null = null;
 
+  readonly recorder: Recorder;
+  /** Goes up whenever the person cancels a change. */
+  stops = 0;
   /** What each engine command is called. */
   readonly titles: Map<string, string>;
 
   constructor(readonly engine: Engine) {
     this.titles = new Map(engine.commands().map((c) => [c.name, c.title]));
+    this.recorder = new Recorder(this);
   }
 
   get doc(): Doc | null {
@@ -204,11 +209,11 @@ export class App {
    * Runs an engine command that can take long, while the interface keeps working. Returns whether the
    * change was made, so not when it failed or was canceled.
    */
-  async change(name: string, params: object = {}, replace = false): Promise<boolean> {
+  async change(name: string, params: object = {}, replace = false, coalesce = ""): Promise<boolean> {
     const start = performance.now();
     const title = this.titles.get(name) ?? name;
     try {
-      const done = await this.engine.change(name, params, { replace, progress: (part) => {
+      const done = await this.engine.change(name, params, { replace, coalesce, progress: (part) => {
         // Nothing flashes up for short work, and screen readers do not hear every step.
         const shown = Math.floor(part * 20) * 5;
         if (performance.now() - start > 250 && (this.working?.part !== shown || this.working.title !== title)) this.working = { title, part: shown };
@@ -227,6 +232,7 @@ export class App {
 
   /** Ends the change in progress, which leaves the document as it was. */
   cancelChange(): void {
+    this.stops++;
     this.engine.cancelChange();
     this.working = null;
   }
@@ -267,6 +273,11 @@ export class App {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (/\.ttf$/i.test(file.name)) {
           this.notice(`You can now use the font ${this.addFont(bytes)}.`);
+          continue;
+        }
+        if (/\.json$/i.test(file.name)) {
+          const names = this.recorder.open(new TextDecoder().decode(bytes));
+          this.notice(`You can now play ${names.map((n) => `“${n}”`).join(", ")}, in the File menu under Recordings.`);
           continue;
         }
         const name = file.name.replace(/\.[^.]*$/, "") || "Untitled";

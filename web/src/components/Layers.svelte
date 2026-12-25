@@ -1,7 +1,7 @@
 <script lang="ts">
   import { available, NEW_ADJUSTMENTS, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { MODES, type Doc, type Layer, type Mode } from "../engine.ts";
+  import { baseOf, MODES, type Doc, type Layer, type Mode } from "../engine.ts";
   import type { Icon } from "../icons.ts";
   import IconButton from "./IconButton.svelte";
   import Panel from "./Panel.svelte";
@@ -28,7 +28,7 @@
   });
 
   const about = (l: Layer) =>
-    [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : "") : sentence(l.kind), l.style ? "Styled" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
+    [l.kind === "pixel" ? (l.text ? "Text" : l.shape ? "Shape" : "") : sentence(l.kind), l.style ? "Styled" : "", baseOf(doc, l) ? "Clipped" : "", l.mode === "normal" ? "" : sentence(l.mode), l.opacity < 1 ? percent(l.opacity) : "",
       l.mask ? (l.mask_enabled ? "Masked" : "Mask off") : ""].filter(Boolean).join(", ");
 
   function drop(e: DragEvent, on: Layer) {
@@ -57,11 +57,17 @@
       {#key layer.id}
         <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.run("layer.set", { id: layer.id, opacity }, key)} />
       {/key}
+      <label class="check"><input type="checkbox" checked={layer.clip} disabled={!layer.clip && !available(app, action("layer-clip"))}
+        onchange={(e) => {
+          action("layer-clip").run();
+          // The engine can refuse, and then the box has to follow.
+          e.currentTarget.checked = !!app.layer?.clip;
+        }} />Clip to layer below</label>
     </section>
   {/if}
   <ul class="stack" aria-label="Layers, top first">
     {#each rows as { layer: l, depth } (l.id)}
-      <li class={["layer", { active: l.id === doc.layer, over: over === l.id && dragged !== l.id }]} style:padding-inline-start={`${depth * 16}px`} draggable="true"
+      <li class={["layer", { active: l.id === doc.layer, over: over === l.id && dragged !== l.id }]} style:padding-inline-start={`${(depth + (baseOf(doc, l) ? 1 : 0)) * 16}px`} draggable="true"
         ondragstart={() => (dragged = l.id)} ondragend={() => (dragged = over = 0)}
         ondragover={(e) => dragged && (e.preventDefault(), (over = l.id))} ondragleave={() => (over = 0)} ondrop={(e) => drop(e, l)}>
         <IconButton name={l.visible ? "eye" : "hidden"} label={`${l.visible ? "Hide" : "Show"} ${l.name}`} onclick={() => app.run("layer.set", { id: l.id, visible: !l.visible })} />

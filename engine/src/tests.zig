@@ -1036,3 +1036,333 @@ test "a change can take the place of the newest state" {
     try run(&s, "history.undo", .{});
     try t.expectEqual(200, o.current().nodes.items[0].pixels.rgba(3, 3)[0]);
 }
+
+/// A gray image with a red box (layer 2) and a green layer over everything (layer 3).
+fn stacked() !Session {
+    var s = try new(300, 40, .{ 100, 100, 100 });
+    errdefer s.deinit();
+    try run(&s, "layer.add", .{});
+    try run(&s, "select.rectangle", .{ .x = 10, .y = 10, .width = 20, .height = 20 });
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 255, 0, 0 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.add", .{});
+    try run(&s, "paint.fill", .{ .layer = 3, .color = .{ 0, 255, 0 } });
+    return s;
+}
+
+fn expectNear(a: []const u8, b: []const u8) !void {
+    try t.expectEqual(a.len, b.len);
+    var i: usize = 0;
+    while (i < a.len) : (i += 4) {
+        try t.expect(@abs(@as(i32, a[i + 3]) - b[i + 3]) <= 1);
+        // Color means little where hardly anything is left of it.
+        if (a[i + 3] < 128) continue;
+        for (a[i..][0..3], b[i..][0..3]) |x, y| try t.expect(@abs(@as(i32, x) - y) <= 1);
+    }
+}
+
+test "a clipped layer shows only where the one below does" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 3, .clip = true });
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 15, 15));
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 5, 5));
+    // The opacity of the lower layer applies to the result, without its own color showing through.
+    try run(&s, "layer.set", .{ .id = 2, .opacity = 0.5 });
+    try t.expectEqual([4]u8{ 50, 178, 50, 255 }, try pixel(&s, 15, 15));
+    try run(&s, "layer.set", .{ .id = 3, .opacity = 0.5 });
+    try t.expectEqual([4]u8{ 114, 114, 50, 255 }, try pixel(&s, 15, 15));
+    try run(&s, "layer.set", .{ .id = 2, .opacity = 1, .mode = "multiply" });
+    try t.expectEqual([4]u8{ 50, 50, 0, 255 }, try pixel(&s, 15, 15));
+    // An adjustment changes only the layer it is clipped to.
+    try run(&s, "layer.set", .{ .id = 2, .mode = "normal" });
+    try run(&s, "layer.delete", .{ .id = 3 });
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .invert = struct {}{} } });
+    try run(&s, "layer.set", .{ .id = cur(&s).active, .clip = true });
+    try t.expectEqual([4]u8{ 0, 255, 255, 255 }, try pixel(&s, 15, 15));
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 5, 5));
+    try run(&s, "layer.set", .{ .id = 2, .visible = false });
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 15, 15));
+}
+
+test "clipping needs a layer below, and new layers join it" {
+    var s = try stacked();
+    defer s.deinit();
+    try t.expectError(error.NothingBelow, run(&s, "layer.set", .{ .id = 1, .clip = true }));
+    try run(&s, "layer.set", .{ .id = 3, .clip = true });
+    try run(&s, "layer.activate", .{ .id = 2 });
+    try run(&s, "layer.add", .{});
+    try t.expect((try cur(&s).node(4)).clip);
+    try run(&s, "layer.duplicate", .{ .id = 2 });
+    try t.expect((try cur(&s).node(5)).clip);
+    try run(&s, "layer.group", .{ .id = 3 });
+    try t.expect((try cur(&s).node(6)).clip and !(try cur(&s).node(3)).clip);
+    try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 5, 5));
+    // At the bottom it has no effect, instead of hiding the layer.
+    for ([_]u32{ 1, 2, 4, 5 }) |id| try run(&s, "layer.delete", .{ .id = id });
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 5, 5));
+}
+
+test "clipping is kept in files" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 2, .opacity = 0.5 });
+    try run(&s, "layer.set_style", .{ .id = 2, .style = .{ .shadow = .{ .size = 6 } } });
+    try run(&s, "layer.set", .{ .id = 3, .clip = true, .opacity = 0.8 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    try s.addDocument(try format.load(gpa, file), "native");
+    const native = try image(&s);
+    defer gpa.free(native);
+    try t.expectEqualSlices(u8, before, native);
+    var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+    defer j.destroy();
+    const other = while (true) if (try j.step()) |f| break f;
+    defer gpa.free(other);
+    var w: psd.Warnings = .{};
+    try s.addDocument(try psd.load(gpa, other, &w), "psd");
+    try t.expectEqual(0, w.len);
+    const after = try image(&s);
+    defer gpa.free(after);
+    try expectNear(before, after);
+    try t.expect(cur(&s).nodes.items[cur(&s).nodes.items.len - 1].clip);
+}
+
+test "merging keeps the look" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 3, .opacity = 0.4 });
+    try run(&s, "layer.set", .{ .id = 2, .opacity = 0.7, .name = "Box" });
+    try run(&s, "layer.move", .{ .id = 3, .dx = -20, .dy = 0 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "layer.merge_down", .{ .id = 3 });
+    try t.expectEqual(2, cur(&s).nodes.items.len);
+    try t.expectEqual(2, cur(&s).active);
+    try t.expectEqualStrings("Box", (try cur(&s).node(2)).name);
+    // What lies outside the canvas is still there.
+    try t.expect((try cur(&s).node(2)).pixels.rgba(-10, 5)[3] > 0);
+    const after = try image(&s);
+    defer gpa.free(after);
+    try expectNear(before, after);
+    try t.expectError(error.NothingBelow, run(&s, "layer.merge_down", .{ .id = 1 }));
+    try run(&s, "layer.set", .{ .id = 1, .locked = true });
+    try t.expectError(error.LayerLocked, run(&s, "layer.merge_down", .{ .id = 2 }));
+    try run(&s, "layer.set", .{ .id = 1, .locked = false, .visible = false });
+    try t.expectError(error.LayerHidden, run(&s, "layer.merge_down", .{ .id = 2 }));
+}
+
+test "merging down respects clipping" {
+    // Merging the clipped layer into its base, and a base together with what is clipped to it.
+    for ([_]u32{ 3, 2 }) |id| {
+        var s = try stacked();
+        defer s.deinit();
+        try run(&s, "layer.set", .{ .id = 3, .clip = true, .opacity = 0.5 });
+        const before = try image(&s);
+        defer gpa.free(before);
+        try run(&s, "layer.merge_down", .{ .id = id });
+        const after = try image(&s);
+        defer gpa.free(after);
+        try expectNear(before, after);
+        try t.expectEqual(id - 1, cur(&s).nodes.items.len);
+        try cur(&s).validate();
+    }
+}
+
+test "groups, everything, or a copy can be merged" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.set", .{ .id = 3, .opacity = 0.4 });
+    try run(&s, "layer.group", .{ .id = 3 });
+    try run(&s, "layer.arrange", .{ .id = 2, .parent = 4 });
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 25, .height = 40 });
+    try run(&s, "mask.add", .{ .id = 4 });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set", .{ .id = 4, .opacity = 0.9, .mode = "screen" });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "layer.merge", .{ .id = 4 });
+    try t.expectEqual(2, cur(&s).nodes.items.len);
+    const n = try cur(&s).node(4);
+    try t.expect(n.kind == .pixel and n.mask == null and n.mode == .screen);
+    const one = try image(&s);
+    defer gpa.free(one);
+    try expectNear(before, one);
+    try run(&s, "history.undo", .{});
+    try run(&s, "layer.add_merged", .{});
+    try t.expectEqual(5, cur(&s).nodes.items.len);
+    try t.expectEqual(0, (try cur(&s).node(cur(&s).active)).parent);
+    const two = try image(&s);
+    defer gpa.free(two);
+    try expectNear(before, two);
+    try run(&s, "history.undo", .{});
+    try run(&s, "document.flatten", .{});
+    try t.expectEqual(1, cur(&s).nodes.items.len);
+    const three = try image(&s);
+    defer gpa.free(three);
+    try expectNear(before, three);
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .invert = struct {}{} } });
+    try t.expectError(error.NotPaintable, run(&s, "layer.merge", .{ .id = cur(&s).active }));
+}
+
+test "merging runs in steps and survives running out of memory" {
+    var s = try stacked();
+    defer s.deinit();
+    try t.expect(try begin(&s, "document.flatten", .{}, false));
+    var steps: usize = 0;
+    while (!try s.stepChange()) steps += 1;
+    try t.expect(steps >= 2);
+    inline for (.{ "layer.merge_down", "layer.copy_selection", "select.grow", "document.rotate" }, .{
+        "{\"id\":3}", "{\"id\":2,\"cut\":true}", "{\"radius\":3}", "{\"turns\":1}",
+    }) |name, params| {
+        var fail_at: usize = 0;
+        while (true) : (fail_at += 1) {
+            var failing = t.FailingAllocator.init(gpa, .{});
+            var u: Session = .{ .gpa = failing.allocator() };
+            defer u.deinit();
+            try run(&u, "document.create", .{ .width = 30, .height = 30, .background = .{ 5, 6, 7 } });
+            for (0..2) |_| try run(&u, "layer.add", .{});
+            try run(&u, "paint.fill", .{ .layer = 2, .color = .{ 90, 0, 0 } });
+            try run(&u, "select.rectangle", .{ .x = 5, .y = 5, .width = 9, .height = 9 });
+            failing.fail_index = failing.alloc_index + fail_at;
+            const r = commands.run(&u, "{\"name\":\"" ++ name ++ "\",\"params\":" ++ params ++ "}");
+            failing.fail_index = std.math.maxInt(usize);
+            if (r) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
+            try t.expectEqual(3, cur(&u).nodes.items.len);
+            try t.expectEqual([4]u8{ 90, 0, 0, 255 }, try pixel(&u, 10, 10));
+        }
+        try t.expect(fail_at > 5);
+    }
+}
+
+test "copying and cutting what is selected" {
+    var s = try stacked();
+    defer s.deinit();
+    try t.expectError(error.NoSelection, run(&s, "layer.copy_selection", .{ .id = 3 }));
+    try run(&s, "layer.move", .{ .id = 3, .dx = 7, .dy = 3 });
+    try run(&s, "select.rectangle", .{ .x = 100, .y = 10, .width = 20.5, .height = 10 });
+    try run(&s, "layer.set", .{ .id = 3, .opacity = 0.5 });
+    try run(&s, "layer.copy_selection", .{ .id = 3 });
+    const n = (try cur(&s).node(4)).*;
+    try t.expectEqual(0.5, n.opacity);
+    try t.expectEqual(tile.Rect{ .x = 100, .y = 10, .w = 21, .h = 10 }, transform.extent(cur(&s), 4).?);
+    try t.expectEqual([4]u8{ 0, 255, 0, 128 }, n.pixels.rgba(120 - 7, 12 - 3));
+    try run(&s, "history.undo", .{});
+    try run(&s, "layer.copy_selection", .{ .id = 3, .cut = true });
+    try t.expectEqual(0, (try cur(&s).node(3)).pixels.rgba(110 - 7, 12 - 3)[3]);
+    try t.expectEqual(127, (try cur(&s).node(3)).pixels.rgba(120 - 7, 12 - 3)[3]);
+    try t.expectEqual(255, (try cur(&s).node(3)).pixels.rgba(121 - 7, 12 - 3)[3]);
+    try t.expectError(error.Empty, run(&s, "layer.copy_selection", .{ .id = 2 }));
+    // What a mask hides is not copied.
+    try run(&s, "history.undo", .{});
+    try run(&s, "select.invert", .{});
+    try run(&s, "mask.add", .{ .id = 3 });
+    try run(&s, "select.all", .{});
+    try run(&s, "layer.copy_selection", .{ .id = 3 });
+    try t.expectEqual(0, (try cur(&s).node(cur(&s).active)).pixels.rgba(110 - 7, 12 - 3)[3]);
+}
+
+test "growing, shrinking and following the edge of a selection" {
+    var s = try new(60, 50, null);
+    defer s.deinit();
+    try t.expectError(error.NoSelection, run(&s, "select.grow", .{ .radius = 4 }));
+    try run(&s, "select.rectangle", .{ .x = 20, .y = 20, .width = 10, .height = 10 });
+    try run(&s, "select.grow", .{ .radius = 5 });
+    const at = struct {
+        fn f(x: *Session, px: i32, py: i32) u8 {
+            return cur(x).selection.?.byte(px, py);
+        }
+    }.f;
+    for ([_][2]i32{ .{ 15, 25 }, .{ 34, 25 }, .{ 25, 15 }, .{ 25, 34 } }) |p| try t.expectEqual(255, at(&s, p[0], p[1]));
+    for ([_][2]i32{ .{ 14, 25 }, .{ 35, 25 }, .{ 15, 15 }, .{ 34, 34 } }) |p| try t.expectEqual(0, at(&s, p[0], p[1]));
+    try run(&s, "history.undo", .{});
+    try run(&s, "select.shrink", .{ .radius = 3 });
+    try t.expectEqual(tile.Rect{ .x = 23, .y = 23, .w = 4, .h = 4 }, transform.content(&cur(&s).selection.?).?);
+    try run(&s, "history.undo", .{});
+    try run(&s, "select.border", .{ .width = 4 });
+    for ([_][2]i32{ .{ 18, 25 }, .{ 21, 25 }, .{ 25, 31 } }) |p| try t.expectEqual(255, at(&s, p[0], p[1]));
+    for ([_][2]i32{ .{ 17, 25 }, .{ 22, 25 }, .{ 25, 32 } }) |p| try t.expectEqual(0, at(&s, p[0], p[1]));
+    // The edge of the image is not an edge of the selection.
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 30, .height = 50 });
+    try run(&s, "select.shrink", .{ .radius = 5 });
+    try t.expectEqual(tile.Rect{ .x = 0, .y = 0, .w = 25, .h = 50 }, transform.content(&cur(&s).selection.?).?);
+}
+
+test "a selection can come from a layer or mask" {
+    var s = try stacked();
+    defer s.deinit();
+    try run(&s, "layer.move", .{ .id = 2, .dx = 5, .dy = 0 });
+    try run(&s, "select.from_layer", .{ .id = 2 });
+    try t.expectEqual(tile.Rect{ .x = 15, .y = 10, .w = 20, .h = 20 }, transform.content(&cur(&s).selection.?).?);
+    try t.expectError(error.NoMask, run(&s, "select.from_layer", .{ .id = 2, .from = "mask" }));
+    try run(&s, "mask.add", .{ .id = 3 });
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 20, .height = 40 });
+    try run(&s, "select.from_layer", .{ .id = 3, .from = "mask", .combine = "subtract" });
+    const p = &cur(&s).selection.?;
+    for ([_][3]i32{ .{ 16, 15, 0 }, .{ 14, 15, 255 }, .{ 16, 5, 255 }, .{ 25, 5, 0 } }) |q| try t.expectEqual(q[2], p.byte(q[0], q[1]));
+}
+
+test "turning and mirroring the image is exact" {
+    var s = try new(300, 270, .{ 9, 9, 9 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 200, 10, 60 } }, .from = .{ 0, 0 }, .to = .{ 300, 200 }, .end = .{ 0, 90, 200 }, .end_opacity = 0.3 });
+    try run(&s, "layer.move", .{ .id = 1, .dx = -13, .dy = 31 });
+    try run(&s, "select.ellipse", .{ .x = 20, .y = 30, .width = 200, .height = 100 });
+    try run(&s, "mask.add", .{ .id = 1 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    var selected = try cur(&s).selection.?.clone(gpa);
+    defer selected.deinit(gpa);
+    const corner = try pixel(&s, 60, 50);
+    try run(&s, "document.rotate", .{ .turns = 1 });
+    try t.expectEqual([2]i32{ 270, 300 }, .{ cur(&s).w, cur(&s).h });
+    try t.expectEqual(corner, try pixel(&s, 269 - 50, 60));
+    try run(&s, "document.rotate", .{ .turns = 1 });
+    try run(&s, "document.rotate", .{ .turns = 2 });
+    const turned = try image(&s);
+    defer gpa.free(turned);
+    try t.expectEqualSlices(u8, before, turned);
+    try run(&s, "document.rotate", .{ .turns = 3 });
+    try t.expectEqual(corner, try pixel(&s, 50, 299 - 60));
+    try run(&s, "document.rotate", .{ .turns = 1 });
+    for ([_][]const u8{ "horizontal", "vertical" }) |axis| {
+        try run(&s, "document.flip", .{ .axis = axis });
+        try t.expectEqual(corner, try pixel(&s, if (axis[0] == 'h') 299 - 60 else 60, if (axis[0] == 'h') 50 else 269 - 50));
+        try run(&s, "document.flip", .{ .axis = axis });
+    }
+    try t.expect(cur(&s).selection.?.eql(&selected, cur(&s).canvas()));
+    try t.expectError(error.InvalidParams, run(&s, "document.rotate", .{ .turns = 4 }));
+}
+
+test "PSD layers clipped to an adjustment stay visible" {
+    // Bottom to top: a layer, then one of the kind given, then one that is clipped.
+    for ([_]?[]const u8{ "levl", null }) |extra| {
+        var p: Psd = .{};
+        defer p.out.deinit(gpa);
+        try p.text("8BPS\x00\x01\x00\x00\x00\x00\x00\x00");
+        try p.int(u16, 3);
+        try p.int(u32, 1);
+        try p.int(u32, 1);
+        try p.int(u16, 8);
+        try p.int(u16, 3);
+        try p.int(u32, 0);
+        try p.int(u32, 0);
+        const all = try p.begin();
+        const info = try p.begin();
+        try p.int(i16, 2);
+        try p.layer(.{ 0, 0, 0, 0 }, &.{}, "norm", 255, null, null, extra);
+        const at = p.out.items.len;
+        try p.layer(.{ 0, 0, 1, 1 }, &.{.{ 0, 3 }}, "norm", 255, null, null, null);
+        const flag = std.mem.indexOfPos(u8, p.out.items, at, "8BIMnorm\xff").? + 9;
+        p.out.items[flag] = 1;
+        try p.text("\x00\x00\x80");
+        p.end(info);
+        p.end(all);
+        var w: psd.Warnings = .{};
+        var d = try psd.load(gpa, p.out.items, &w);
+        defer d.deinit(gpa);
+        try t.expectEqual(extra == null, d.nodes.items[1].clip);
+    }
+}
