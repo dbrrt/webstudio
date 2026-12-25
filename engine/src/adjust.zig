@@ -129,8 +129,38 @@ pub const Color = [3]u16;
 pub fn validColor(c: Color) bool {
     return @max(c[0], c[1], c[2]) <= 255;
 }
-/// Colors for black and for white.
-pub const GradientMap = struct { from: Color = .{ 0, 0, 0 }, to: Color = .{ 255, 255, 255 } };
+pub const Stop = struct { at: f32, color: Color };
+/// Colors for black and for white, and for lightnesses in between, in increasing order.
+pub const GradientMap = struct {
+    from: Color = .{ 0, 0, 0 },
+    to: Color = .{ 255, 255, 255 },
+    stops: [14]Stop = @splat(.{ .at = 0, .color = .{ 0, 0, 0 } }),
+    len: u8 = 0,
+
+    fn valid(g: *const GradientMap) bool {
+        if (!validColor(g.from) or !validColor(g.to) or g.len > g.stops.len) return false;
+        var last: f32 = 0;
+        for (g.stops[0..g.len]) |s| {
+            if (!in(s.at, last + 1, 254) or !validColor(s.color)) return false;
+            last = s.at;
+        }
+        return true;
+    }
+
+    fn color(g: *const GradientMap, x: f32) [3]f32 {
+        var a: Stop = .{ .at = 0, .color = g.from };
+        const b: Stop = for (g.stops[0..g.len]) |s| {
+            if (s.at >= x) break s;
+            a = s;
+        } else .{ .at = 255, .color = g.to };
+        var c: [3]f32 = undefined;
+        for (&c, a.color, b.color) |*o, p, q| {
+            const from: f32 = @floatFromInt(p);
+            o.* = from + (@as(f32, @floatFromInt(q)) - from) * (x - a.at) / (b.at - a.at);
+        }
+        return c;
+    }
+};
 /// Light through colored glass. `density` in percent; `keep` restores the lightness.
 pub const PhotoFilter = struct { color: Color = .{ 236, 138, 0 }, density: f32 = 25, keep: bool = true };
 
@@ -183,7 +213,7 @@ pub const Adjustment = union(Kind) {
                 in(h.center, -360, 360) and in(h.width, 0, 360) and in(h.soft, 0, 180),
             .brightness_contrast => |b| return in(b.brightness, -100, 100) and in(b.contrast, -100, 100),
             .invert => return true,
-            .gradient_map => |v| return validColor(v.from) and validColor(v.to),
+            .gradient_map => |v| return v.valid(),
             .threshold => |v| return in(v.level, 1, 255),
             .posterize => |v| return in(v.levels, 2, 64) and @floor(v.levels) == v.levels,
             .exposure => |v| return in(v.stops, -10, 10) and in(v.offset, -0.5, 0.5) and in(v.gamma, 0.1, 10),
@@ -251,11 +281,7 @@ pub const Adjustment = union(Kind) {
                         x + 0.51 * (low * v.low_blue + mid * v.mid_blue + high * v.high_blue),
                     };
                 },
-                .gradient_map => |v| blk: {
-                    var c: [3]f32 = undefined;
-                    for (&c, v.from, v.to) |*o, p, q| o.* = @as(f32, @floatFromInt(p)) + (@as(f32, @floatFromInt(q)) - @as(f32, @floatFromInt(p))) * x / 255;
-                    break :blk c;
-                },
+                .gradient_map => |v| v.color(x),
                 .hue_saturation, .vibrance, .black_white, .channel_mixer, .photo_filter => @splat(x),
             };
             for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));

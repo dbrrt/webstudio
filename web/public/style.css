@@ -137,3 +137,4 @@ kbd { font: inherit; color: var(--quiet); }
   #menus button { padding-inline: 6px; }
   #panels { width: auto; border-inline-start: 0; border-top: 1px solid var(--line); }
 }
+.gradient { height: 16px; border: 1px solid var(--line, currentColor); border-radius: 3px; }

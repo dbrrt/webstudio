@@ -3,6 +3,7 @@
   import { fromHex, toHex, type Color } from "../color.ts";
   import type { Settings } from "../engine.ts";
   import Curves from "./Curves.svelte";
+  import GradientMap from "./GradientMap.svelte";
   import Slider from "./Slider.svelte";
   let { app, id, settings }: { app: App; id: number; settings: Settings } = $props();
 
@@ -49,10 +50,7 @@
 {#if "curves" in settings}
   <Curves {app} {id} curves={settings.curves} />
 {:else if "gradient_map" in settings}
-  {#each [["from", "Color for black"], ["to", "Color for white"]] as const as [end, label] (end)}
-    <label class="row"><span>{label}</span><input type="color" value={toHex(settings.gradient_map[end] as Color)}
-      oninput={(e) => app.run("layer.set_adjustment", { id, settings: { gradient_map: { ...settings.gradient_map, [end]: fromHex(e.currentTarget.value) } } }, `map-${id}-${end}`)} /></label>
-  {/each}
+  <GradientMap {app} {id} map={settings.gradient_map} />
 {:else if "photo_filter" in settings}
   <label class="row"><span>Color</span><input type="color" value={toHex(settings.photo_filter.color as Color)} oninput={(e) => photo({ color: fromHex(e.currentTarget.value) }, `photo-${id}`)} /></label>
   <Slider label="Density" value={settings.photo_filter.density} min={0} max={100} step={1} set={(density, key) => photo({ density }, key)} />

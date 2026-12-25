@@ -11,6 +11,7 @@ export type Mode = (typeof MODES)[number];
 
 export type Point = { x: number; y: number };
 export type Tones = { in_black: number; in_white: number; gamma: number; out_black: number; out_white: number };
+export type GradientMap = { from: number[]; to: number[]; stops?: { at: number; color: number[] }[] };
 export type Settings =
   | { levels: Tones & { channels?: Partial<Tones>[] } }
   | { curves: { points: Point[]; channels?: Point[][] } }
@@ -26,7 +27,7 @@ export type Settings =
   | { color_balance: Record<`${"low" | "mid" | "high"}_${"red" | "green" | "blue"}`, number> }
   | { black_white: { red: number; green: number; blue: number } }
   | { channel_mixer: Record<string, number> }
-  | { gradient_map: { from: number[]; to: number[] } };
+  | { gradient_map: GradientMap };
 
 export interface Shape {
   kind: "rectangle" | "ellipse" | "line";

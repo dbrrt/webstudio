@@ -96,6 +96,7 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { photo_filter: { color: [0, 90, 236], density: 80, keep: false } },
     { channel_mixer: { red_red: 40, red_green: 80, red_blue: -20, green_red: 10, green_green: 90, green_blue: 0, blue_red: 0, blue_green: 60, blue_blue: 70, red_add: 5, green_add: -8, blue_add: 0 } },
     { gradient_map: { from: [40, 0, 90], to: [255, 230, 120] } },
+    { gradient_map: { from: [40, 0, 90], to: [255, 230, 120], stops: [{ at: 90, color: [200, 30, 60] }, { at: 170, color: [250, 140, 40] }] } },
   ];
   // At the jump of a table, any rounding decides between two far apart values. Those are checked on
   // solid colors, and for the share of pixels that differ.
@@ -207,4 +208,18 @@ test("hue and saturation can change one range of colors", async () => {
   expect(await pixel(15, 5)).toEqual([40, 40, 200, 255]);
   await choose("all");
   expect(await pixel(15, 5)).toEqual([120, 120, 120, 255]);
+});
+
+test("colors can be put into a gradient map and taken out", async () => {
+  await fresh(20, 20, [100, 100, 100]);
+  await command("layer.add_adjustment", { settings: { gradient_map: {} } });
+  const stops = async () => (await active()).layers.at(-1).adjustment.gradient_map.stops;
+  const press = (text: string) => page.run((t) => [...document.querySelectorAll<HTMLButtonElement>("#properties button")].find((b) => b.textContent!.trim() === t)!.click(), text);
+  await press("Add color");
+  await press("Add color");
+  // The new ones lie on the gradient, so nothing changes yet.
+  expect(await stops()).toEqual([{ at: 64, color: [64, 64, 64] }, { at: 128, color: [128, 128, 128] }]);
+  expect(await pixel(5, 5)).toEqual([100, 100, 100, 255]);
+  await press("Remove");
+  expect(await stops()).toEqual([{ at: 128, color: [128, 128, 128] }]);
 });

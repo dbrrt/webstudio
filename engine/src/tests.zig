@@ -614,6 +614,31 @@ test "curves for each channel come before the one for all" {
     try t.expectError(error.InvalidParams, commands.parseSettings(bad));
 }
 
+test "gradient maps can have colors in between" {
+    const Case = struct { []const u8, ?[3][3]u8 };
+    // The colors at 0, 64 and 200.
+    for ([_]Case{
+        .{ "{\"from\":[0,0,0],\"to\":[255,255,255]}", .{ @splat(0), @splat(64), @splat(200) } },
+        .{ "{\"from\":[0,0,0],\"to\":[255,255,255],\"stops\":[{\"at\":128,\"color\":[128,128,128]}]}", .{ @splat(0), @splat(64), @splat(200) } },
+        .{ "{\"from\":[0,0,0],\"to\":[0,0,255],\"stops\":[{\"at\":64,\"color\":[200,0,0]},{\"at\":145,\"color\":[0,100,0]}]}", .{ .{ 0, 0, 0 }, .{ 200, 0, 0 }, .{ 0, 50, 128 } } },
+        .{ "{\"stops\":[{\"at\":90,\"color\":[0,0,0]},{\"at\":90,\"color\":[0,0,0]}]}", null },
+        .{ "{\"stops\":[{\"at\":0,\"color\":[0,0,0]}]}", null },
+        .{ "{\"stops\":[{\"at\":9,\"color\":[0,300,0]}]}", null },
+    }) |c| {
+        var buf: [300]u8 = undefined;
+        const s = try std.json.parseFromSlice(commands.Settings, gpa, try std.fmt.bufPrint(&buf, "{{\"gradient_map\":{s}}}", .{c[0]}), .{});
+        defer s.deinit();
+        const want = c[1] orelse {
+            try t.expectError(error.InvalidParams, commands.parseSettings(s.value));
+            continue;
+        };
+        const a = try commands.parseSettings(s.value);
+        const table = a.table();
+        for (want, [_]usize{ 0, 64, 200 }) |color, x| try t.expectEqual(color, .{ table[0][x], table[1][x], table[2][x] });
+        try t.expectEqual(table, (try commands.parseSettings(commands.settingsOf(&a))).table());
+    }
+}
+
 test "warmth and tint change the light" {
     const f: adj.Adjustment = .{ .photo_filter = .{ .color = .{ 236, 138, 0 }, .density = 60 } };
     const c: bl.Rgb = .{ 0.3, 0.5, 0.6 };
@@ -772,7 +797,7 @@ test "stored colors are written as numbers" {
     try run(&s, "layer.add_adjustment", .{ .settings = .{ .gradient_map = .{ .from = .{ 65, 66, 67 }, .to = .{ 0, 0, 0 } } } });
     const text = try std.json.Stringify.valueAlloc(gpa, commands.settingsOf(&cur(&s).nodes.items[1].adjustment.?), .{});
     defer gpa.free(text);
-    try t.expectEqualStrings("{\"gradient_map\":{\"from\":[65,66,67],\"to\":[0,0,0]}}", text);
+    try t.expectEqualStrings("{\"gradient_map\":{\"from\":[65,66,67],\"to\":[0,0,0],\"stops\":[]}}", text);
     try t.expectError(error.InvalidParams, run(&s, "layer.add_adjustment", .{ .settings = .{ .gradient_map = .{ .from = .{ 256, 0, 0 } } } }));
 }
 

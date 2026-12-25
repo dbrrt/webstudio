@@ -26,7 +26,7 @@ pub const Settings = blk: {
     var types: [from.len]type = undefined;
     for (from, 0..) |f, i| {
         names[i] = f.name;
-        types[i] = if (f.type == adj.Curves) struct { points: []const adj.Point, channels: ?[3][]const adj.Point = null } else f.type;
+        types[i] = if (f.type == adj.Curves) struct { points: []const adj.Point, channels: ?[3][]const adj.Point = null } else if (f.type == adj.GradientMap) struct { from: adj.Color = .{ 0, 0, 0 }, to: adj.Color = .{ 255, 255, 255 }, stops: []const adj.Stop = &.{} } else f.type;
     }
     break :blk @Union(.auto, adj.Kind, &names, &types, &@splat(.{}));
 };
@@ -38,6 +38,7 @@ pub fn settingsOf(a: *const adj.Adjustment) Settings {
             for (&channels, &v.channels) |*o, *c| o.* = c.points[0..c.len];
             return .{ .curves = .{ .points = v.all.points[0..v.all.len], .channels = channels } };
         },
+        .gradient_map => |*v| return .{ .gradient_map = .{ .from = v.from, .to = v.to, .stops = v.stops[0..v.len] } },
         inline else => |v, kind| return @unionInit(Settings, @tagName(kind), v),
     }
 }
@@ -50,6 +51,13 @@ pub fn parseSettings(s: Settings) !adj.Adjustment {
                 o.* = adj.Curve.of(points) orelse return error.InvalidParams;
             };
             break :blk .{ .curves = c };
+        },
+        .gradient_map => |v| blk: {
+            var g: adj.GradientMap = .{ .from = v.from, .to = v.to };
+            if (v.stops.len > g.stops.len) return error.InvalidParams;
+            @memcpy(g.stops[0..v.stops.len], v.stops);
+            g.len = @intCast(v.stops.len);
+            break :blk .{ .gradient_map = g };
         },
         inline else => |v, kind| @unionInit(adj.Adjustment, @tagName(kind), v),
     };
