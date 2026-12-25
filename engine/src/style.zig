@@ -7,6 +7,7 @@ const Plane = tile.Plane;
 const Rect = tile.Rect;
 const doc = @import("document.zig");
 const filter = @import("filter.zig");
+const list = @import("kept.zig");
 const Color = @import("adjust.zig").Color;
 const validColor = @import("adjust.zig").validColor;
 
@@ -80,16 +81,16 @@ pub fn behindShare(a: f32, left: f32) f32 {
     return if (left >= a or a <= 0) 1 else (1 - a) / (1 - left);
 }
 
-/// Brings the planes of every styled layer up to date, redrawing only what changed.
-pub fn refresh(gpa: Allocator, d: *doc.Document) error{OutOfMemory}!void {
-    for (d.nodes.items) |*n| try update(gpa, n);
+/// Brings what is drawn from filters and styles up to date in every layer, redrawing only what changed.
+pub fn refresh(gpa: Allocator, d: *doc.Document) doc.Error!void {
+    for (d.nodes.items) |*n| try update(gpa, d, n, false);
 }
 
 /// Does nothing when the planes are up to date.
-pub fn update(gpa: Allocator, n: *doc.Node) error{OutOfMemory}!void {
-    var u: Update = .{};
+pub fn update(gpa: Allocator, d: *const doc.Document, n: *doc.Node, rough: bool) doc.Error!void {
+    var u: Update = .{ .rough = rough };
     defer u.deinit(gpa);
-    while (!try u.step(gpa, n)) {}
+    while (!try u.step(gpa, d, n)) {}
 }
 
 /// The same as `refresh`, in steps of a few milliseconds.
@@ -103,13 +104,13 @@ pub const Refresh = struct {
 
     pub fn progress(r: *const Refresh, d: *const doc.Document) f64 {
         const n: f64 = @floatFromInt(@max(1, d.nodes.items.len));
-        return (@as(f64, @floatFromInt(r.node)) + r.update.progress()) / n;
+        return (@as(f64, @floatFromInt(r.node)) + (if (r.node < d.nodes.items.len) r.update.progress(&d.nodes.items[r.node]) else 0)) / n;
     }
 
     /// Returns whether every layer is up to date.
-    pub fn step(r: *Refresh, gpa: Allocator, d: *doc.Document) error{OutOfMemory}!bool {
+    pub fn step(r: *Refresh, gpa: Allocator, d: *doc.Document) doc.Error!bool {
         if (r.node >= d.nodes.items.len) return true;
-        if (!try r.update.step(gpa, &d.nodes.items[r.node])) return false;
+        if (!try r.update.step(gpa, d, &d.nodes.items[r.node])) return false;
         r.update.deinit(gpa);
         r.update = .{};
         r.node += 1;
@@ -119,7 +120,10 @@ pub const Refresh = struct {
 
 /// Brings one layer up to date in steps. The layer must not change in between.
 pub const Update = struct {
-    stage: enum { start, overlay, compare, draw } = .start,
+    stage: enum { filters, start, overlay, compare, draw } = .filters,
+    filters: list.Update = .{},
+    /// During a stroke, slow filters can wait.
+    rough: bool = false,
     at: usize = 0,
     /// Tiles whose pixels changed.
     changed: Keys = .empty,
@@ -128,17 +132,24 @@ pub const Update = struct {
     area: ?Area = null,
 
     pub fn deinit(u: *Update, gpa: Allocator) void {
+        u.filters.deinit(gpa);
         u.changed.deinit(gpa);
         u.dirty.deinit(gpa);
         if (u.area) |*a| a.deinit();
     }
 
-    fn progress(u: *const Update) f64 {
-        return if (u.stage == .draw) filter.ratio(u.at, u.dirty.count()) else 0;
+    fn progress(u: *const Update, n: *const doc.Node) f64 {
+        const share: f64 = if (n.filters.len == 0) 0 else if (n.style == null) 1 else 0.7;
+        if (u.stage == .filters) return share * u.filters.progress(n);
+        return share + (1 - share) * if (u.stage == .draw) filter.ratio(u.at, u.dirty.count()) else 0;
     }
 
     /// Returns whether the layer is up to date.
-    pub fn step(u: *Update, gpa: Allocator, n: *doc.Node) error{OutOfMemory}!bool {
+    pub fn step(u: *Update, gpa: Allocator, d: *const doc.Document, n: *doc.Node) doc.Error!bool {
+        if (u.stage == .filters) {
+            if (try u.filters.step(gpa, d, n, u.rough)) u.stage = .start;
+            return false;
+        }
         const s = n.style orelse {
             if (n.drawn) |*old| old.deinit(gpa);
             n.drawn = null;
@@ -146,6 +157,7 @@ pub const Update = struct {
         };
         const pad = s.reach();
         switch (u.stage) {
+            .filters => unreachable,
             .start => {
                 if (n.drawn) |*old| if (old.fill != faded(n) or !std.meta.eql(old.style, s)) {
                     old.deinit(gpa);
@@ -153,7 +165,7 @@ pub const Update = struct {
                 };
                 if (n.drawn == null) n.drawn = .{ .style = s, .fill = faded(n), .face = if (s.overlay != null) .{ .bpp = 4 } else null };
                 const drawn = &n.drawn.?;
-                for ([2][2]*const Plane{ .{ &n.pixels, &drawn.pixels }, .{ &drawn.pixels, &n.pixels } }) |p| {
+                for ([2][2]*const Plane{ .{ n.shown(), &drawn.pixels }, .{ &drawn.pixels, n.shown() } }) |p| {
                     var it = p[0].tiles.iterator();
                     while (it.next()) |e| {
                         const other = p[1].tiles.get(e.key_ptr.*);
@@ -193,14 +205,14 @@ pub const Update = struct {
             }
             if (u.at < u.dirty.count()) return false;
         }
-        const now = try n.pixels.clone(gpa);
+        const now = try n.shown().clone(gpa);
         n.drawn.?.pixels.deinit(gpa);
         n.drawn.?.pixels = now;
         return true;
     }
 
     fn compare(u: *Update, gpa: Allocator, n: *const doc.Node, k: tile.Key, pad: i32) !void {
-        const c = difference(&n.pixels, &n.drawn.?.pixels, k) orelse return;
+        const c = difference(n.shown(), &n.drawn.?.pixels, k) orelse return;
         const r: Rect = .{ .x = c.x - pad, .y = c.y - pad, .w = c.w + 2 * pad, .h = c.h + 2 * pad };
         var y = @divFloor(r.y, block);
         while (y * block < r.y + r.h) : (y += 1) {
@@ -230,7 +242,7 @@ pub fn kept(s: Style, fill: f32) f32 {
 }
 
 fn overlay(gpa: Allocator, n: *const doc.Node, face: *Plane, key: tile.Key, s: Style) !void {
-    const from = n.pixels.tiles.get(key) orelse return drop(gpa, face, key);
+    const from = n.shown().tiles.get(key) orelse return drop(gpa, face, key);
     const to = try face.writable(gpa, key);
     const v = s.overlay.?;
     for (std.mem.bytesAsSlice([4]u8, to.data), std.mem.bytesAsSlice([4]u8, from.data)) |*o, p| {
@@ -355,7 +367,7 @@ const Area = struct {
                 defer gpa.free(row);
                 const rows = filter.advance(&a.at, a.h, w);
                 for (rows[0]..rows[1]) |y| {
-                    n.pixels.read(.{ .x = a.r.x - a.pad, .y = a.r.y - a.pad + @as(i32, @intCast(y)), .w = @intCast(w), .h = 1 }, row);
+                    n.shown().read(.{ .x = a.r.x - a.pad, .y = a.r.y - a.pad + @as(i32, @intCast(y)), .w = @intCast(w), .h = 1 }, row);
                     for (a.alpha[y * w ..][0..w], 0..) |*o, x| o.* = row[x * 4 + 3];
                     a.even = a.even and std.mem.allEqual(u8, a.alpha[y * w ..][0..w], a.alpha[0]);
                 }

@@ -307,8 +307,8 @@ export class Tools {
       const p = this.#at(e);
       app.offset ??= [Math.round(app.source.x - p.x), Math.round(app.source.y - p.y)];
     }
-    if (effect !== "paint" && app.target === "mask") {
-      app.notice("This tool works on pixels. Turn off “Paint mask” first.", "error");
+    if (effect !== "paint" && app.target !== "pixels") {
+      app.notice("This tool works on pixels. Turn off painting on the mask first.", "error");
       return null;
     }
     const point = (m: PointerEvent) => {
@@ -316,12 +316,7 @@ export class Tools {
       app.engine.strokePoint(p.x, p.y, m.pointerType === "pen" ? m.pressure : 1);
     };
     const stop = (keep: boolean) => {
-      try {
-        app.engine.strokeEnd(keep);
-      } catch (err) {
-        app.fail(err);
-      }
-      app.refresh();
+      void app.endStroke(keep);
     };
     try {
       app.engine.strokeBegin({
@@ -331,7 +326,7 @@ export class Tools {
       point(e);
       app.onFrame();
     } catch (err) {
-      app.engine.strokeEnd(false);
+      void app.engine.strokeEnd(false).catch(() => {});
       app.fail(err);
       return null;
     }

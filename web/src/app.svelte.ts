@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { EngineError, type Doc, type Engine, type Layer, type State } from "./engine.ts";
+import { EngineError, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
@@ -74,13 +74,17 @@ export class App {
     gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });
   /** The filter used last, with its settings. */
-  lastFilter: { command: string; settings?: object } | null = null;
+  lastFilter: { id: string; settings: object } | null = null;
+  /** Whether new filters stay editable, when they go on the pixels of a layer. */
+  keepFilters = $state(globalThis.localStorage?.getItem("keep-filters") !== "off");
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */
   panels = $state({ color: true, histogram: false, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
   editMask = $state(false);
+  /** Whether it goes to the mask of that layer's filters. */
+  editFilterMask = $state(false);
   dialog: Dialog | null = $state.raw(null);
   notices: Notice[] = $state.raw([]);
   #noticeId = 0;
@@ -131,13 +135,20 @@ export class App {
   get dpr(): number {
     return globalThis.devicePixelRatio || 1;
   }
-  get target(): "pixels" | "mask" {
+  get target(): Target {
+    if (this.editFilterMask && this.layer?.filter_mask) return "filter_mask";
     return this.editMask && this.layer?.mask ? "mask" : "pixels";
   }
 
   unsaved(id: number): boolean {
     const d = this.state.documents.find((x) => x.id === id);
     return !!d && d.revision !== (this.saved.get(id) ?? 0);
+  }
+
+  /** Chooses where painting goes. */
+  paintOn(target: Target): void {
+    this.editMask = target === "mask";
+    this.editFilterMask = target === "filter_mask";
   }
 
   setSource(x: number, y: number): void {
@@ -167,6 +178,7 @@ export class App {
     this.state = this.engine.state();
     if (!this.#fonts && this.doc?.layers.some((l) => l.text)) void this.loadFonts();
     if (!this.layer?.mask) this.editMask = false;
+    if (!this.layer?.filter_mask) this.editFilterMask = false;
     if (this.doc && !this.views.has(this.doc.id)) {
       // The panels and tabs take room from the canvas, so they have to be in place before fitting.
       flushSync();
@@ -212,14 +224,23 @@ export class App {
    * change was made, so not when it failed or was canceled.
    */
   async change(name: string, params: object = {}, replace = false, coalesce = ""): Promise<boolean> {
+    return this.#wait(this.titles.get(name) ?? name, (progress) => this.engine.change(name, params, { replace, coalesce, progress }));
+  }
+
+  /** Ends a stroke, which can take a while on a layer with slow filters. */
+  async endStroke(keep: boolean): Promise<void> {
+    if (!(await this.#wait("Filters", (progress) => this.engine.strokeEnd(keep, progress)))) this.refresh();
+  }
+
+  async #wait(title: string, work: (progress: (part: number) => void) => Promise<boolean>): Promise<boolean> {
     const start = performance.now();
-    const title = this.titles.get(name) ?? name;
     try {
-      const done = await this.engine.change(name, params, { replace, coalesce, progress: (part) => {
+      const done = await work((part) => {
+        this.onFrame();
         // Nothing flashes up for short work, and screen readers do not hear every step.
         const shown = Math.floor(part * 20) * 5;
         if (performance.now() - start > 250 && (this.working?.part !== shown || this.working.title !== title)) this.working = { title, part: shown };
-      } });
+      });
       if (!done) return false;
       this.working = null;
       this.refresh();
@@ -241,8 +262,17 @@ export class App {
 
   setTypedKeys(on: boolean): void {
     this.typedKeys = on;
+    this.#remember("typed-keys", on);
+  }
+
+  setKeepFilters(on: boolean): void {
+    this.keepFilters = on;
+    this.#remember("keep-filters", on);
+  }
+
+  #remember(key: string, on: boolean): void {
     try {
-      localStorage.setItem("typed-keys", on ? "on" : "off");
+      localStorage.setItem(key, on ? "on" : "off");
     } catch {
       // Without storage the choice lasts until the page closes.
     }

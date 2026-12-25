@@ -5,6 +5,7 @@
   import type { Doc } from "../engine.ts";
   import ActionButton from "./ActionButton.svelte";
   import Adjustment from "./Adjustment.svelte";
+  import FilterList from "./FilterList.svelte";
   import Histogram from "./Histogram.svelte";
   import Layers from "./Layers.svelte";
   import Panel from "./Panel.svelte";
@@ -31,13 +32,14 @@
         {#key layer.id}
           {#if layer.mask}
             <div class="row">
-              <label class="check"><input type="checkbox" aria-label="Paint on mask" bind:checked={app.editMask} />Paint mask</label>
+              <label class="check"><input type="checkbox" aria-label="Paint on mask" bind:checked={() => app.editMask, (on) => app.paintOn(on ? "mask" : "pixels")} />Paint mask</label>
               <label class="check"><input type="checkbox" aria-label="Mask on" checked={layer.mask_enabled} onchange={() => action("mask-toggle").run()} />Mask on</label>
               <ActionButton {app} action={action("mask-delete")} text="Delete" />
             </div>
           {/if}
           {#if layer.text}<TextSettings {app} id={layer.id} text={layer.text} />{/if}
           {#if layer.shape}<ShapeSettings {app} id={layer.id} shape={layer.shape} />{/if}
+          {#if layer.filters.length}<FilterList {app} {layer} {action} />{/if}
           {#if layer.kind === "pixel"}<StyleSettings {app} {layer} />{/if}
           {#if layer.adjustment}<Adjustment {app} id={layer.id} settings={layer.adjustment} />{/if}
         {/key}

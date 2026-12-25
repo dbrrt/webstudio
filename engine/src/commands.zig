@@ -10,6 +10,7 @@ const Mode = @import("blend.zig").Mode;
 const adj = @import("adjust.zig");
 const composite = @import("composite.zig");
 const filter = @import("filter.zig");
+const kept = @import("kept.zig");
 const lookup = @import("lookup.zig");
 const Merge = @import("merge.zig").Merge;
 const paint = @import("paint.zig");
@@ -100,6 +101,8 @@ const Lasso = struct { points: []const select.Point, combine: select.Combine = .
 const Similar = struct { x: i32, y: i32, tolerance: u8 = 24, contiguous: bool = true, combine: select.Combine = .replace };
 const Radius = struct { radius: f32 };
 const Border = struct { width: f32 };
+const AddFilter = struct { id: u32, filter: filter.Filter };
+const SetFilters = struct { id: u32, filters: []const kept.Kept };
 const FromLayer = struct { id: u32, from: paint.Target = .pixels, combine: select.Combine = .replace };
 const CopySelection = struct { id: u32, cut: bool = false };
 /// Clockwise, in right angles.
@@ -155,6 +158,11 @@ const registry = .{
     command("layer.add_text", "Add text", addText),
     command("layer.set_text", "Change text", setText),
     command("layer.set_style", "Layer style", setStyle),
+    command("layer.add_filter", "Add filter", addFilter),
+    command("layer.set_filters", "Change filters", setFilters),
+    command("layer.apply_filters", "Apply filters", applyFilters),
+    command("layer.add_filter_mask", "Mask filters", addFilterMask),
+    command("layer.delete_filter_mask", "Delete filter mask", deleteFilterMask),
     command("mask.add", "Add mask", addMask),
     command("mask.delete", "Delete mask", deleteMask),
     command("paint.stroke", "Paint", stroke),
@@ -532,7 +540,7 @@ fn colorsOf(n: *const doc.Node) doc.Error![3]Spread {
     var total: u64 = 0;
     var sum: [3]u64 = @splat(0);
     var square: [3]u64 = @splat(0);
-    var it = n.pixels.tiles.valueIterator();
+    var it = n.shown().tiles.valueIterator();
     while (it.next()) |t| for (std.mem.bytesAsSlice([4]u8, t.*.data)) |q| {
         total += q[3];
         for (0..3) |i| {
@@ -732,14 +740,16 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
     // Cutting replaces tiles, so their places are listed first.
     var keys: std.ArrayList(tile.Key) = .empty;
     defer keys.deinit(gpa);
-    try keys.ensureTotalCapacity(gpa, n.pixels.tiles.count());
-    var it = n.pixels.tiles.keyIterator();
+    try keys.ensureTotalCapacity(gpa, n.pixels.tiles.count() + n.shown().tiles.count());
+    var it = n.shown().tiles.keyIterator();
     while (it.next()) |key| keys.appendAssumeCapacity(key.*);
+    it = n.pixels.tiles.keyIterator();
+    while (it.next()) |key| if (!n.shown().tiles.contains(key.*)) keys.appendAssumeCapacity(key.*);
     for (keys.items) |key| {
         const r: tile.Rect = .{ .x = key.x * tile.size, .y = key.y * tile.size, .w = tile.size, .h = tile.size };
         s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, &buf.sel);
         if (std.mem.allEqual(u8, &buf.sel, 0)) continue;
-        n.pixels.read(r, &buf.px);
+        n.shown().read(r, &buf.px);
         if (mask) |m| m.read(r, &buf.mask) else @memset(&buf.mask, 255);
         var any = false;
         for (buf.sel, buf.mask, 0..) |v, m, i| {
@@ -747,9 +757,8 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
             a.* = @intCast((@as(u32, a.*) * v * m + 255 * 255 / 2) / (255 * 255));
             if (a.* == 0) buf.px[i * 4 ..][0..4].* = @splat(0) else any = true;
         }
-        if (!any) continue;
-        try out.write(gpa, r, &buf.px);
-        if (!p.cut) continue;
+        if (any) try out.write(gpa, r, &buf.px);
+        if (!p.cut or !n.pixels.tiles.contains(key)) continue;
         const t = try n.pixels.writable(gpa, key);
         for (buf.sel, 0..) |v, i| {
             const a = &t.data[i * 4 + 3];
@@ -836,7 +845,64 @@ fn setStyle(_: Allocator, d: *Document, p: SetStyle) doc.Error!void {
     n.style = p.style;
 }
 
+fn setFilters(gpa: Allocator, d: *Document, p: SetFilters) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    if (n.kind != .pixel) return error.NotPaintable;
+    if (p.filters.len > kept.max) return error.TooManyFilters;
+    for (p.filters) |k| if (!k.filter.valid()) return error.InvalidParams;
+    const first = n.filters.len == 0;
+    const now = try gpa.dupe(kept.Kept, p.filters);
+    gpa.free(n.filters);
+    n.filters = now;
+    if (now.len == 0) return n.clearFilters(gpa);
+    // Like a filter that is applied at once, the first one stays inside the selection.
+    if (first and d.selection != null) n.filter_mask = try selectionMask(gpa, d, n);
+}
+
+fn addFilter(gpa: Allocator, d: *Document, p: AddFilter) doc.Error!void {
+    var all: [kept.max]kept.Kept = undefined;
+    const have = (try d.node(p.id)).filters;
+    if (have.len == all.len) return error.TooManyFilters;
+    @memcpy(all[0..have.len], have);
+    all[have.len] = .{ .filter = p.filter };
+    try setFilters(gpa, d, .{ .id = p.id, .filters = all[0 .. have.len + 1] });
+}
+
+/// Puts what the filters show in place of the pixels.
+fn applyFilters(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    const px = try paint.target(d, p.id, .pixels);
+    const n = try d.node(p.id);
+    if (n.filters.len == 0) return error.InvalidParams;
+    const now = try n.shown().clone(gpa);
+    px.deinit(gpa);
+    px.* = now;
+    n.clearFilters(gpa);
+}
+
+fn addFilterMask(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    if (n.filters.len == 0 or n.filter_mask != null) return error.InvalidParams;
+    n.filter_mask = try selectionMask(gpa, d, n);
+}
+
+fn deleteFilterMask(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    try editable(d, p.id);
+    const n = try d.node(p.id);
+    if (n.filter_mask) |*m| m.deinit(gpa) else return error.NoMask;
+    n.filter_mask = null;
+}
+
 fn maskFromSelection(gpa: Allocator, d: *Document, n: *doc.Node) !void {
+    const m = try selectionMask(gpa, d, n);
+    if (n.mask) |*old| old.deinit(gpa);
+    n.mask = m;
+    n.mask_enabled = true;
+}
+
+/// White where the document is selected, or everywhere without a selection.
+fn selectionMask(gpa: Allocator, d: *const Document, n: *const doc.Node) !tile.Plane {
     // Masks share their layer's offset, so the selection is shifted into layer coordinates.
     var m: tile.Plane = .{ .bpp = 1, .fill = if (d.selection == null) 255 else 0 };
     errdefer m.deinit(gpa);
@@ -846,9 +912,7 @@ fn maskFromSelection(gpa: Allocator, d: *Document, n: *doc.Node) !void {
         try m.write(gpa, .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h }, buf);
         m.trim(gpa);
     }
-    if (n.mask) |*old| old.deinit(gpa);
-    n.mask = m;
-    n.mask_enabled = true;
+    return m;
 }
 
 fn addMask(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
@@ -955,7 +1019,11 @@ fn selectSimilar(gpa: Allocator, d: *Document, p: Similar) doc.Error!void {
 
 fn selectFromLayer(gpa: Allocator, d: *Document, p: FromLayer) doc.Error!void {
     const n = try d.node(p.id);
-    const from = if (p.from == .mask) (if (n.mask) |*m| m else return error.NoMask) else &n.pixels;
+    const from = switch (p.from) {
+        .pixels => n.shown(),
+        .mask => if (n.mask) |*m| m else return error.NoMask,
+        .filter_mask => if (n.filter_mask) |*m| m else return error.NoMask,
+    };
     if (p.from == .pixels and n.kind != .pixel) return error.NotPaintable;
     const w: usize = @intCast(d.w);
     const buf = try gpa.alloc(u8, w * @as(usize, @intCast(d.h)));

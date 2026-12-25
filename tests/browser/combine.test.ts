@@ -92,9 +92,9 @@ test("painting on a clipped layer shows at once", async () => {
     out.push(at(100, 100), at(200, 100));
     app.engine.strokeEnd(true);
     app.refresh();
-    return out;
+    return [...out, gl.getError()];
   });
-  expect(shown).toEqual([[0, 0, 0], [255, 0, 0], [255, 255, 255]]);
+  expect(shown).toEqual([[0, 0, 0], [255, 0, 0], [255, 255, 255], 0]);
 });
 
 test("merging from the menu keeps the look, and asks before hidden layers are lost", async () => {

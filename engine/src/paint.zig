@@ -9,7 +9,7 @@ const Document = doc.Document;
 const filter = @import("filter.zig");
 const heal = @import("heal.zig");
 
-pub const Target = enum { pixels, mask };
+pub const Target = enum { pixels, mask, filter_mask };
 
 /// What a stroke does. All but `paint` start from the layer's own pixels, and work on pixels only.
 pub const Effect = enum { paint, clone, heal, dodge, burn, blur, sharpen };
@@ -29,7 +29,7 @@ pub const Brush = struct {
     offset: [2]i32 = .{ 0, 0 },
 
     pub fn valid(b: Brush) bool {
-        if (b.effect != .paint and (b.erase or b.target == .mask)) return false;
+        if (b.effect != .paint and (b.erase or b.target != .pixels)) return false;
         for (b.offset) |v| if (@abs(@as(i64, v)) > 1 << 17) return false;
         return b.size >= 1 and b.size <= 2000 and b.hardness >= 0 and b.hardness <= 1 and b.opacity >= 0 and b.opacity <= 1;
     }
@@ -46,6 +46,7 @@ pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
         at = a.parent;
     }
     if (which == .mask) return if (n.mask) |*m| m else error.NoMask;
+    if (which == .filter_mask) return if (n.filter_mask) |*m| m else error.NoMask;
     if (n.kind != .pixel) return error.NotPaintable;
     if (n.source != null) return error.Generated;
     return &n.pixels;

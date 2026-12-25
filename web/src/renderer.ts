@@ -32,8 +32,10 @@ interface Piece {
 }
 
 const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
+/** The pixels of a layer with its filters. */
+const own = (l: Layer): number => l.filtered ? PLANE.filtered : PLANE.pixels;
 /** The planes that show a pixel layer: its effects, then its pixels, which a color overlay replaces. */
-const planes = (l: Layer): number[] => [...(l.style ? [PLANE.behind] : []), l.style?.overlay ? PLANE.face : PLANE.pixels];
+const planes = (l: Layer): number[] => [...(l.style ? [PLANE.behind] : []), l.style?.overlay ? PLANE.face : own(l)];
 
 const shows = (l: Layer) => l.visible && l.opacity > 0;
 
@@ -313,12 +315,14 @@ export class Renderer {
     gl.uniform1i(p.at("u_straight"), lod === EXACT && colored(plane) ? 1 : 0);
     this.#bind(1, this.#blank);
     this.#bind(2, back?.tex ?? this.#blank);
+    // What was left there can be the target itself, and then nothing would be drawn.
+    this.#bind(3, this.#blank);
     gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
     if (layer && mode === 0) gl.enable(gl.BLEND);
     if (clip) gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     // Effects need to know what the layer's own pixels hide.
     const overlay = layer?.style?.overlay?.opacity ?? 0;
-    const own = layer && plane === PLANE.behind ? new Map(this.#split(id, PLANE.pixels, lod).map((t) => [`${t.x},${t.y}`, t])) : null;
+    const hiding = layer && plane === PLANE.behind ? new Map(this.#split(id, own(layer), lod).map((t) => [`${t.x},${t.y}`, t])) : null;
     gl.uniform1i(p.at("u_own"), 3);
     const span = SIZE << Math.max(0, lod); // document pixels per piece
     const size = span * view.scale;
@@ -331,10 +335,10 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE1);
         this.#upload(mask, id, PLANE.mask, lod);
       }
-      const hides = own?.get(`${t.x},${t.y}`);
+      const hides = hiding?.get(`${t.x},${t.y}`);
       if (hides) {
         gl.activeTexture(gl.TEXTURE3);
-        this.#upload(hides, id, PLANE.pixels, lod);
+        this.#upload(hides, id, own(layer!), lod);
       }
       gl.uniform1f(p.at("u_left"), hides ? overlay + (1 - overlay) * layer!.fill : -1);
       gl.uniform1i(p.at("u_masked"), mask ? 1 : 0);

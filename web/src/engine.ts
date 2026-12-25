@@ -59,6 +59,12 @@ export interface Style {
   overlay?: { color: number[]; opacity: number } | null;
 }
 
+export interface Kept {
+  /** The name of a filter with its settings. */
+  filter: Record<string, Record<string, unknown>>;
+  on: boolean;
+}
+
 export interface Layer {
   id: number;
   parent: number;
@@ -84,6 +90,11 @@ export interface Layer {
   shape: Required<Shape> | null;
   text: Text | null;
   style: Style | null;
+  /** Filters that stay editable, in the order in which they apply. */
+  filters: Kept[];
+  /** Whether filters replace the pixels on screen. */
+  filtered: boolean;
+  filter_mask: boolean;
 }
 
 export interface Doc {
@@ -112,9 +123,11 @@ export interface State {
 
 export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen";
 
+export type Target = "pixels" | "mask" | "filter_mask";
+
 export interface Brush {
   layer: number;
-  target: "pixels" | "mask";
+  target: Target;
   erase?: boolean;
   color?: number[];
   size?: number;
@@ -138,7 +151,7 @@ export interface Tile {
 }
 
 export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native"; width: number; height: number };
-export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5 } as const;
+export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7 } as const;
 
 export class EngineError extends Error {
   constructor(readonly code: string, message: string) {
@@ -272,8 +285,16 @@ export class Engine {
    * and takes its place. Returns false when it was canceled.
    */
   async change(name: string, params: object = {}, { replace = false, coalesce = "", progress }: { replace?: boolean; coalesce?: string; progress?: (part: number) => void } = {}): Promise<boolean> {
-    let status = this.#with([JSON.stringify({ name, params, replace, coalesce })], this.#x.ws_change_start);
+    const status = this.#with([JSON.stringify({ name, params, replace, coalesce })], this.#x.ws_change_start);
     if (status === 1) this.#check(status);
+    if (!(await this.#finish(status, progress))) return false;
+    this.#changed();
+    this.onStep?.(name, params, { coalesce, replace });
+    return true;
+  }
+
+  /** Works on the change that was started. Returns false when it was canceled. */
+  async #finish(status: number, progress?: (part: number) => void, seen = false): Promise<boolean> {
     const mine = (this.#change = {});
     // Short changes finish at once, so that nothing else can come in between.
     for (let time = 30; ; time = 6) {
@@ -282,11 +303,10 @@ export class Engine {
       if (status !== 2) {
         this.#change = null;
         this.#check(status);
-        this.#changed();
-        this.onStep?.(name, params, { coalesce, replace });
         return true;
       }
       progress?.(this.#x.ws_change_progress());
+      if (seen) this.#changed();
       await pause();
       if (this.#change !== mine) return false;
     }
@@ -410,11 +430,16 @@ export class Engine {
     this.#stroke?.points.push([x, y, pressure]);
   }
 
-  strokeEnd(keep: boolean): void {
+  /** Slow filters on the layer can take a while after a stroke. Until then it is only shown. */
+  async strokeEnd(keep: boolean, progress?: (part: number) => void): Promise<boolean> {
     this.#changed();
     const stroke = this.#stroke;
     this.#stroke = null;
-    this.#check(this.#x.ws_stroke_end(keep ? 1 : 0));
+    const status = this.#x.ws_stroke_end(keep ? 1 : 0);
+    if (status !== 2) this.#check(status);
+    else if (!(await this.#finish(status, progress, true))) return false;
+    this.#changed();
     if (keep && stroke) this.onStep?.("paint.stroke", stroke, { coalesce: "", replace: false });
+    return true;
   }
 }

@@ -260,14 +260,14 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
             drawn = moved.matrix;
             break :blk try source.render(gpa, moved);
         } else try resample(gpa, &n.pixels, local);
-        if (n.mask) |*mask| {
+        for ([2]*?Plane{ &n.mask, &n.filter_mask }) |place| if (place.*) |*mask| {
             const mk = resample(gpa, mask, local) catch |e| {
                 px.deinit(gpa);
                 return e;
             };
             mask.deinit(gpa);
-            n.mask = mk;
-        }
+            place.* = mk;
+        };
         n.pixels.deinit(gpa);
         n.pixels = px;
         if (drawn) |w| n.source.?.matrix = w;

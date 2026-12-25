@@ -82,7 +82,7 @@ pub const Writer = struct {
                 .pixel => {
                     if (n.drawn) |*s| if (transform.content(&s.behind)) |c|
                         try w.items.append(w.gpa, .{ .kind = .effects, .node = i, .area = w.fit(c, n), .mask = mask });
-                    try w.items.append(w.gpa, .{ .kind = .pixels, .node = i, .area = w.fit(transform.content(&n.pixels), n), .mask = mask });
+                    try w.items.append(w.gpa, .{ .kind = .pixels, .node = i, .area = w.fit(transform.content(n.shown()), n), .mask = mask });
                 },
             }
         }
@@ -127,7 +127,7 @@ pub const Writer = struct {
             const wide: usize = @intCast(r.w);
             const plane = switch (it.kind) {
                 .effects => &n.drawn.?.behind,
-                else => if (n.drawn) |*s| (if (s.face) |*f| f else &n.pixels) else &n.pixels,
+                else => n.face(),
             };
             const end = @min(high, w.y + rows_per_step);
             while (w.y < end) : (w.y += 1) {
@@ -150,7 +150,7 @@ pub const Writer = struct {
 
     /// Leaves out what the layer's own pixels hide. In the file, effects are a layer that knows nothing of them.
     fn behind(w: *Writer, n: *const doc.Node, line: Rect, alpha: []u8) !void {
-        n.pixels.read(line, w.row[0 .. alpha.len * 4]);
+        n.shown().read(line, w.row[0 .. alpha.len * 4]);
         const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
         const cover = try w.gpa.alloc(u8, alpha.len);
         defer w.gpa.free(cover);

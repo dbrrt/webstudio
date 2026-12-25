@@ -90,6 +90,8 @@ pub const Change = struct {
     replace: bool,
     work: Work,
     effects: ?style.Refresh = null,
+    /// Whether this is the end of a stroke, which stays on screen meanwhile.
+    stroke: bool = false,
 
     pub fn deinit(c: *Change, gpa: Allocator) void {
         c.work.deinit(gpa);
@@ -100,7 +102,7 @@ pub const Change = struct {
     /// From 0 to 1.
     pub fn progress(c: *Change) f64 {
         const styled = for (c.doc.nodes.items) |*n| {
-            if (n.style != null) break true;
+            if (n.style != null or n.filters.len > 0) break true;
         } else false;
         if (c.effects) |*e| return if (styled) 0.5 + e.progress(&c.doc) / 2 else 1;
         const part = c.work.progress(&c.doc);
@@ -151,10 +153,11 @@ pub const Session = struct {
     pub fn visible(s: *Session) doc.Error!*Document {
         if (s.stroke) |*k| {
             // Many points can arrive between two frames, so effects follow only when they are seen.
-            if (k.stale) try style.update(s.gpa, try k.doc.node(k.stroke.brush.layer));
+            if (k.stale) try style.update(s.gpa, &k.doc, try k.doc.node(k.stroke.brush.layer), true);
             k.stale = false;
             return &k.doc;
         }
+        if (s.change) |*c| if (c.stroke) return &c.doc;
         return (try s.open()).current();
     }
 
@@ -253,20 +256,22 @@ pub const Session = struct {
     }
 
     pub fn endStroke(s: *Session) !void {
+        try s.leaveStroke();
+        while (!try s.stepChange()) {}
+    }
+
+    /// Ends a stroke and leaves a change that draws what slow filters left out.
+    pub fn leaveStroke(s: *Session) !void {
         const k = &(s.stroke orelse return error.InvalidParams);
         const label = k.stroke.label();
         k.stroke.finish(s.gpa, &k.doc) catch |e| {
             s.cancelStroke();
             return e;
         };
-        style.refresh(s.gpa, &k.doc) catch |e| {
-            s.cancelStroke();
-            return e;
-        };
         k.stroke.deinit(s.gpa);
         const d = k.doc;
         s.stroke = null;
-        try s.commit(d, label, 0);
+        s.change = .{ .doc = d, .label = label, .coalesce = 0, .replace = false, .work = .none, .stroke = true };
     }
 
     pub fn cancelStroke(s: *Session) void {

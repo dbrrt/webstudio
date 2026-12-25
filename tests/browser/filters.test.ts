@@ -1,7 +1,9 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { active, command, finished, fresh, notices, page, pixel, useBrowser } from "./helpers.ts";
 
 useBrowser();
+// These are about filters that change pixels at once; `kept-filters.test.ts` is about the others.
+beforeEach(() => page.run(() => void ((globalThis as any).webstudio.app.keepFilters = false)));
 
 const act = (id: string) => page.run((i) => void (globalThis as any).webstudio.actions.find((a: any) => a.id === i).run(), id);
 
@@ -52,7 +54,7 @@ test("shadows and highlights can be chosen from the menu", async () => {
 });
 
 test("every filter works with the settings its form starts with", async () => {
-  const ids = await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.id as string).filter((id: string) => /^filter-(?!last)/.test(id)) as string[]);
+  const ids = await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.id as string).filter((id: string) => /^filter-(?!last|mask)/.test(id)) as string[]);
   expect(ids.length).toBeGreaterThan(12);
   await fresh(90, 60, [200, 120, 60]);
   await command("filter.noise", { layer: 1, settings: { amount: 30, gray: false } });

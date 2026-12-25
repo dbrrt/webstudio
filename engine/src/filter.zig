@@ -8,6 +8,8 @@ const doc = @import("document.zig");
 const Document = doc.Document;
 const paint = @import("paint.zig");
 const warp = @import("warp.zig");
+const Color = @import("adjust.zig").Color;
+const validColor = @import("adjust.zig").validColor;
 const transform = @import("transform.zig");
 
 pub const Filter = union(enum) {
@@ -55,7 +57,7 @@ pub const Filter = union(enum) {
     /// Moves pixels, and those that leave come back on the other side.
     offset: struct { x: i32 = 0, y: i32 = 0 },
     /// Replaces everything by a pattern that depends on the position in the document only.
-    texture: struct { kind: enum { clouds, ridges, grain } = .clouds, size: f32 = 150, detail: i32 = 6, from: [3]u8 = .{ 0, 0, 0 }, to: [3]u8 = .{ 255, 255, 255 }, seed: u32 = 1 },
+    texture: struct { kind: enum { clouds, ridges, grain } = .clouds, size: f32 = 150, detail: i32 = 6, from: Color = .{ 0, 0, 0 }, to: Color = .{ 255, 255, 255 }, seed: u32 = 1 },
     /// Dots of `size` pixels, in black or in the colors of the image.
     halftone: struct { size: f32 = 8, angle: f32 = 45, color: bool = false },
     /// Few levels for each channel, in a pattern or a mix that looks like the levels in between.
@@ -69,7 +71,7 @@ pub const Filter = union(enum) {
     /// Light comes from `angle`. `amount` in percent.
     emboss: struct { angle: f32 = 135, height: f32 = 2, amount: f32 = 100 },
 
-    fn valid(self: Filter) bool {
+    pub fn valid(self: Filter) bool {
         const in = struct {
             fn f(v: f32, lo: f32, hi: f32) bool {
                 return v >= lo and v <= hi; // false for NaN
@@ -95,7 +97,7 @@ pub const Filter = union(enum) {
             .polar => true,
             .lens => |v| in(v.bend, -100, 100) and in(v.vignette, -100, 100),
             .offset => |v| @abs(@as(i64, v.x)) <= doc.max_side and @abs(@as(i64, v.y)) <= doc.max_side,
-            .texture => |v| in(v.size, 1, 4000) and v.detail >= 1 and v.detail <= 8,
+            .texture => |v| validColor(v.from) and validColor(v.to) and in(v.size, 1, 4000) and v.detail >= 1 and v.detail <= 8,
             .halftone => |v| in(v.size, 3, 200) and in(v.angle, -360, 360),
             .dither => |v| v.levels >= 2 and v.levels <= 64,
             .oil => |v| v.radius >= 1 and v.radius <= 20 and v.levels >= 2 and v.levels <= 64,
@@ -121,7 +123,7 @@ pub const Filter = union(enum) {
     }
 
     /// Whether a pixel can depend on any other. These can also draw anywhere on the canvas.
-    fn anywhere(f: Filter) bool {
+    pub fn anywhere(f: Filter) bool {
         return switch (f) {
             .radial_blur, .twirl, .pinch, .spherize, .ripple, .polar, .lens, .offset, .texture => true,
             else => false,
@@ -136,8 +138,28 @@ pub const Filter = union(enum) {
         };
     }
 
+    /// Whether it matters where the content begins and ends.
+    pub fn frames(f: Filter) bool {
+        return f.anywhere() or f == .wave;
+    }
+
+    /// Roughly how much longer a pixel takes than one that is only copied.
+    pub fn weight(f: Filter) i64 {
+        return switch (f) {
+            .surface_blur => |v| @as(i64, v.radius * 2 + 1) * (v.radius * 2 + 1),
+            .reduce_noise => 49,
+            .kernel => 25,
+            .motion_blur => |v| @intFromFloat(@ceil(v.distance)),
+            .median => |v| 8 * @as(i64, v.radius) + 8,
+            inline .oil, .lens_blur => |v| 4 * @as(i64, v.radius) + 8,
+            .drawn_edges => |v| 4 * @as(i64, v.radius) + 16,
+            .gaussian_blur, .box_blur, .sharpen, .smart_sharpen, .high_pass, .shadows_highlights => 6,
+            else => 4,
+        };
+    }
+
     /// How far away a pixel can matter.
-    fn reach(f: Filter) i32 {
+    pub fn reach(f: Filter) i32 {
         return switch (f) {
             .gaussian_blur => |v| Box.of(v.radius).reach(),
             .motion_blur => |v| @intFromFloat(@ceil(v.distance / 2) + 1),
@@ -153,7 +175,7 @@ pub const Filter = union(enum) {
             .oil => |v| v.radius,
             .drawn_edges => |v| v.radius,
             .high_pass => |v| Box.of(v.radius).reach(),
-            .smart_sharpen => |v| Box.of(v.radius).reach(),
+            .smart_sharpen => |v| @max(1, Box.of(v.radius).reach()),
             .reduce_noise => 3,
             .kernel => 2,
             .lens_blur => |v| v.radius,
@@ -366,20 +388,38 @@ fn rounded(v: F) Px {
     return @as(@Vector(4, u16), @intFromFloat(@min(@as(F, @splat(65025)), v + @as(F, @splat(0.5)))));
 }
 
-fn unite(a: Rect, b: Rect) Rect {
+pub fn unite(a: Rect, b: Rect) Rect {
     const x = @min(a.x, b.x);
     const y = @min(a.y, b.y);
     return .{ .x = x, .y = y, .w = @max(a.x + a.w, b.x + b.w) - x, .h = @max(a.y + a.h, b.y + b.h) - y };
 }
 
-fn grow(r: Rect, by: i32) Rect {
+pub fn grow(r: Rect, by: i32) Rect {
     return .{ .x = r.x - by, .y = r.y - by, .w = r.w + 2 * by, .h = r.h + 2 * by };
 }
 
 /// A filter at work on one layer, in steps of a few milliseconds.
+/// Where the filter of a list runs, in the layer's own coordinates.
+pub const Place = struct {
+    /// What the layer holds.
+    content: Rect,
+    canvas: Rect,
+    /// Whether the content covers the canvas. Then its edges repeat, and nothing gets transparent there.
+    full: bool,
+    /// Where the layer is, for patterns that belong to the document.
+    origin: [2]i32,
+
+    /// Whether a filter does the same in both places, apart from pixels that changed.
+    pub fn same(a: Place, b: Place, f: Filter) bool {
+        if (a.full != b.full or !std.meta.eql(a.canvas, b.canvas) or !std.meta.eql(a.origin, b.origin)) return false;
+        return !(a.full or f.frames()) or std.meta.eql(a.content, b.content);
+    }
+};
+
 pub const Run = struct {
-    layer: u32,
-    which: paint.Target,
+    layer: u32 = 0,
+    which: paint.Target = .pixels,
+    origin: [2]i32,
     f: Filter,
     /// What changes, in the layer's own coordinates like everything else here.
     area: Rect,
@@ -402,7 +442,7 @@ pub const Run = struct {
         const n = try d.node(id);
         const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
         // A pattern needs nothing to start from.
-        const content = if (which == .mask or f == .texture) canvas else transform.content(p) orelse return null;
+        const content = if (which != .pixels or f == .texture) canvas else transform.content(p) orelse return null;
         const inside = canvas.intersect(content);
         const full = inside.w == canvas.w and inside.h == canvas.h;
         var area = if (full or !f.spreads()) content else grow(content, f.reach());
@@ -423,12 +463,35 @@ pub const Run = struct {
         return .{
             .layer = id,
             .which = which,
+            .origin = .{ n.x, n.y },
             .f = f,
             .area = area,
             .frame = frame,
             .x = area.x,
             .y = area.y,
             .src = .{ .r = from, .px = try gpa.alloc(Px, @as(usize, @intCast(from.w)) * @as(usize, @intCast(from.h))), .clamp = full },
+        };
+    }
+
+    /// Runs a filter of a list, for all it can change or for `part` of that. Returns null when that is nothing.
+    pub fn over(gpa: Allocator, f: Filter, place: Place, part: ?Rect) doc.Error!?Run {
+        const content = place.content;
+        if (content.empty()) return null;
+        var area = if (place.full or !f.spreads()) content else grow(content, f.reach());
+        if (f == .texture or f == .offset) area = unite(content, place.canvas);
+        if (part) |p| area = area.intersect(p);
+        if (area.empty()) return null;
+        var from = if (f.anywhere()) content else grow(area, f.reach());
+        if (place.full) from = from.intersect(content);
+        if (@as(i64, from.w) * from.h > doc.max_pixels) return error.TooLarge;
+        return .{
+            .f = f,
+            .origin = place.origin,
+            .area = area,
+            .frame = if (f == .offset) place.canvas else content,
+            .x = area.x,
+            .y = area.y,
+            .src = .{ .r = from, .px = try gpa.alloc(Px, @as(usize, @intCast(from.w)) * @as(usize, @intCast(from.h))), .clamp = place.full },
         };
     }
 
@@ -453,25 +516,29 @@ pub const Run = struct {
     /// Returns whether the filter is finished.
     pub fn step(r: *Run, gpa: Allocator, d: *Document) doc.Error!bool {
         const p = try paint.target(d, r.layer, r.which);
-        const n = try d.node(r.layer);
+        return r.on(gpa, p, p, if (d.selection) |*s| s else null);
+    }
+
+    /// The same for any plane. Where the filter writes, `p` holds the same as `from` at the start.
+    pub fn on(r: *Run, gpa: Allocator, from: *const Plane, p: *Plane, selection: ?*const Plane) doc.Error!bool {
         switch (r.stage) {
             .read => {
-                try r.read(gpa, p);
+                try r.read(gpa, from);
                 if (r.at < r.src.r.h) return false;
                 r.at = 0;
                 r.stage = .prepare;
             },
             .prepare => {
-                if (!try r.prepare(gpa, n)) return false;
+                if (!try r.prepare(gpa)) return false;
                 r.stage = .write;
             },
             .write => {
                 // One loop per kind, so that the kind is not looked up for every pixel.
                 switch (r.f) {
-                    inline else => |settings, kind| try write(kind, gpa, d, n, p, r.piece(), settings, &r.src, r.taps.items, r.frame),
+                    inline else => |settings, kind| try write(kind, gpa, selection, r.origin, p, r.piece(), settings, &r.src, r.taps.items, r.frame),
                 }
                 if (r.next()) return false;
-                if (r.which == .pixels) p.trim(gpa);
+                if (p.bpp == 4) p.trim(gpa);
                 return true;
             },
         }
@@ -499,7 +566,7 @@ pub const Run = struct {
     }
 
     /// Does what has to happen before the first pixel is written. Returns whether that is all.
-    fn prepare(r: *Run, gpa: Allocator, n: *const doc.Node) !bool {
+    fn prepare(r: *Run, gpa: Allocator) !bool {
         const src = &r.src;
         switch (r.f) {
             .gaussian_blur, .sharpen, .shadows_highlights, .box_blur, .high_pass, .smart_sharpen => {
@@ -513,8 +580,8 @@ pub const Run = struct {
                 return r.blur.?.step();
             },
             .pixelate => |v| {
-                const x0 = @divFloor(r.area.x + n.x, v.size) * v.size - n.x;
-                const y0 = @divFloor(r.area.y + n.y, v.size) * v.size - n.y;
+                const x0 = @divFloor(r.area.x + r.origin[0], v.size) * v.size - r.origin[0];
+                const y0 = @divFloor(r.area.y + r.origin[1], v.size) * v.size - r.origin[1];
                 const across: usize = @intCast(@divFloor(r.area.x + r.area.w - 1 - x0, v.size) + 1);
                 const down: usize = @intCast(@divFloor(r.area.y + r.area.h - 1 - y0, v.size) + 1);
                 const blocks = advance(&r.at, across * down, @intCast(v.size * v.size));
@@ -569,14 +636,14 @@ pub const Run = struct {
 const Tap = struct { x: i32, y: i32, offset: isize };
 
 /// Writes the result in `r`, which lies within one tile.
-fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.Node, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap, frame: Rect) !void {
+fn write(comptime kind: Kind, gpa: Allocator, selection: ?*const Plane, origin: [2]i32, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap, frame: Rect) !void {
     const bpp: usize = p.bpp;
     const work = try gpa.create(struct { px: [tile.size * tile.size * 4]u8, sel: [tile.size * tile.size]u8 });
     defer gpa.destroy(work);
     const count: usize = @intCast(r.w * r.h);
     p.read(r, work.px[0 .. count * bpp]);
-    if (d.selection) |*s| {
-        s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, work.sel[0..count]);
+    if (selection) |s| {
+        s.read(.{ .x = r.x + origin[0], .y = r.y + origin[1], .w = r.w, .h = r.h }, work.sel[0..count]);
         if (std.mem.allEqual(u8, work.sel[0..count], 0)) return;
     } else @memset(work.sel[0..count], 255);
     var state: State(kind) = .{};
@@ -589,7 +656,7 @@ fn write(comptime kind: Kind, gpa: Allocator, d: *const Document, n: *const doc.
         if (k == 0) continue;
         const v = work.px[i * bpp];
         const old: [4]u8 = if (bpp == 1) .{ v, v, v, 255 } else work.px[i * 4 ..][0..4].*;
-        const new = result(kind, settings, src, taps, &state, old, x, y, n.x, n.y, frame);
+        const new = result(kind, settings, src, taps, &state, old, x, y, origin[0], origin[1], frame);
         const out = if (k == 255) unload(new) else mix(load(old), new, k);
         if (bpp == 1) work.px[i] = out[0] else work.px[i * 4 ..][0..4].* = out;
     };

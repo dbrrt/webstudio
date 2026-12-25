@@ -13,6 +13,7 @@ const probe = @import("probe.zig");
 const psd = @import("psd.zig");
 const source = @import("source.zig");
 const Style = @import("style.zig").Style;
+const Kept = @import("kept.zig").Kept;
 const Session = @import("session.zig").Session;
 
 const builtin = @import("builtin");
@@ -56,6 +57,7 @@ fn message(e: doc.Error) []const u8 {
         error.NothingBelow => "There is no layer below that this works with.",
         error.Empty => "Nothing of this layer is inside the selected area.",
         error.Clipped => "This layer is clipped to the one below. Release it first.",
+        error.TooManyFilters => "A layer can keep 16 filters. Apply them first, or delete one.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -143,6 +145,10 @@ const LayerState = struct {
     shape: ?source.Shape,
     text: ?source.Text,
     style: ?Style,
+    filters: []const Kept,
+    /// Whether the plane of filtered pixels is there.
+    filtered: bool,
+    filter_mask: bool,
 };
 
 fn state() doc.Error!void {
@@ -177,6 +183,9 @@ fn state() doc.Error!void {
         .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
         .style = n.style,
+        .filters = n.filters,
+        .filtered = n.result != null,
+        .filter_mask = n.filter_mask != null,
     };
     const items = o.entries.items;
     try json(.{ .documents = tabs, .active = .{
@@ -335,6 +344,8 @@ fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
         2 => if (d.selection) |*s| s else null,
         3 => if ((try d.node(id)).drawn) |*s| &s.behind else null,
         4 => if ((try d.node(id)).drawn) |*s| (if (s.face) |*f| f else null) else null,
+        6 => if ((try d.node(id)).result) |*r| r.plane() else null,
+        7 => if ((try d.node(id)).filter_mask) |*m| m else null,
         5 => if ((try d.node(id)).table) |*p| p else null,
         else => error.InvalidParams,
     };
@@ -405,8 +416,12 @@ export fn ws_stroke_begin(ptr: ?[*]const u8, len: usize) u32 {
 export fn ws_stroke_point(x: f32, y: f32, pressure: f32) u32 {
     return finish(session.strokePoint(x, y, pressure));
 }
+/// With `keep`, this can leave a change to finish; the results are those of `ws_change_start`.
 export fn ws_stroke_end(keep: u32) u32 {
-    if (keep != 0) return finish(session.endStroke());
+    if (keep != 0) {
+        session.leaveStroke() catch |e| return finish(e);
+        return 2;
+    }
     session.cancelStroke();
     return 0;
 }

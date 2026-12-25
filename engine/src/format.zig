@@ -7,6 +7,7 @@ const Plane = tile.Plane;
 const doc = @import("document.zig");
 const source = @import("source.zig");
 const style = @import("style.zig");
+const Kept = @import("kept.zig").Kept;
 const transform = @import("transform.zig");
 const Document = doc.Document;
 const Mode = @import("blend.zig").Mode;
@@ -43,6 +44,8 @@ const NodeInfo = struct {
     through: bool = false,
     fill: f32 = 1,
     table: ?PlaneInfo = null,
+    filters: []const Kept = &.{},
+    filter_mask: ?PlaneInfo = null,
 };
 const Manifest = struct {
     width: i32,
@@ -112,6 +115,8 @@ pub const Writer = struct {
             .through = n.through,
             .fill = n.fill,
             .table = if (n.table) |*p| try describe(arena, p, &w.tiles) else null,
+            .filters = n.filters,
+            .filter_mask = if (n.filter_mask) |*m| try describe(arena, m, &w.tiles) else null,
         };
         const json = try std.json.Stringify.valueAlloc(arena, Manifest{
             .width = d.w,
@@ -259,6 +264,8 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         o.mask_enabled = n.mask_enabled;
         o.pixels = try restore(gpa, n.pixels, 4, &tiles);
         if (n.mask) |i| o.mask = try restore(gpa, i, 1, &tiles);
+        if (n.filter_mask) |i| o.filter_mask = try restore(gpa, i, 1, &tiles);
+        o.filters = try gpa.dupe(Kept, n.filters);
         if (n.table) |i| o.table = try restore(gpa, i, 4, &tiles);
         if (n.adjustment) |a| o.adjustment = commands.parseSettings(a) catch return error.BadFile;
         o.style = n.style;

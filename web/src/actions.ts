@@ -3,14 +3,14 @@ import type { App, Field, Question, Values } from "./app.svelte.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
-import { baseOf, EngineError, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
+import { baseOf, EngineError, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
 
 export interface Action {
   id: string;
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated" | "below" | "group";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated" | "below" | "group" | "filters" | "filter-mask";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -46,6 +46,8 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
   if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text);
   if (a.needs === "mask") return !!app.layer?.mask;
+  if (a.needs === "filters") return !!app.layer?.filters.length;
+  if (a.needs === "filter-mask") return !!app.layer?.filter_mask;
   if (a.needs === "undo") return !!app.doc.undo;
   if (a.needs === "redo") return !!app.doc.redo;
   return true;
@@ -184,15 +186,48 @@ async function withPreview(app: App, question: Question, command: string, params
   return v;
 }
 
+/** Turns settings back into what a form holds. */
+function formValues(fields: Field[], from: Record<string, unknown>): Field[] {
+  return fields.map((f) => {
+    const v = from[f.key];
+    if (v === undefined) return f;
+    if (f.color) return { ...f, value: toHex(v as Color) };
+    if (f.key === "weights") return { ...f, value: [0, 1, 2, 3, 4].map((y) => (v as number[]).slice(y * 5, y * 5 + 5).join(" ")).join(", ") };
+    return { ...f, value: v as Field["value"] };
+  });
+}
+
+/** How a filter goes on the active layer: into its list, or straight into what is painted on. */
+function filterChange(app: App, id: string): [command: string, params: (settings: object) => object] {
+  const layer = app.layer!;
+  if (app.keepFilters && app.target === "pixels" && layer.kind === "pixel") return ["layer.add_filter", (v) => ({ id: layer.id, filter: { [id]: v } })];
+  const on = { layer: layer.id, target: app.target };
+  return [`filter.${id}`, (v) => ({ ...on, settings: v })];
+}
+
 async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
-  const on = { layer: app.layer!.id, target: app.target };
-  if (!f.fields.length) {
-    app.lastFilter = { command: `filter.${f.id}` };
-    return void (await app.change(`filter.${f.id}`, on));
-  }
+  const [command, params] = filterChange(app, f.id);
   const extra = f.id === "noise" || f.id === "texture" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
-  const v = await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (now) => ({ ...on, settings: { ...settings(now), ...extra } }));
-  if (v) app.lastFilter = { command: `filter.${f.id}`, settings: { ...settings(v), ...extra } };
+  let last = {};
+  if (f.fields.length) {
+    const v = await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, command, (now) => params({ ...settings(now), ...extra }));
+    if (!v) return;
+    last = { ...settings(v), ...extra };
+  } else if (!(await app.change(command, params({})))) return;
+  app.lastFilter = { id: f.id, settings: last };
+  if (command === "layer.add_filter") app.panels.properties = true;
+}
+
+/** The filter of a list, by what the engine calls it. */
+export const filterOf = (k: Kept) => FILTERS.find((f) => f.id === Object.keys(k.filter)[0])!;
+
+/** Opens the form of a filter that a layer keeps. */
+export async function editFilter(app: App, layer: Layer, at: number): Promise<void> {
+  const f = filterOf(layer.filters[at]!);
+  const old = layer.filters[at]!.filter[f.id]!;
+  const seed = "seed" in old ? { seed: old.seed } : {};
+  await withPreview(app, { title: f.title, submit: "Change", fields: formValues(f.fields, old) }, "layer.set_filters",
+    (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "lookup"): void {
@@ -463,9 +498,14 @@ export function actions(app: App): Action[] {
     ...FILTERS.map((f): Action => ({ id: `filter-${f.id}`, title: f.title, needs: "layer", ...(f.fields.length ? { asks: true } : {}), run: () => filter(app, f) })),
     { id: "filter-last", title: "Repeat the last filter", keys: "Mod+Shift+F", needs: "layer", run: () => {
       if (!app.lastFilter) return app.notice("No filter was used yet.");
-      const { command, settings } = app.lastFilter;
-      return app.change(command, { layer: id(), target: app.target, ...(settings && { settings }) });
+      const [command, params] = filterChange(app, app.lastFilter.id);
+      return app.change(command, params(app.lastFilter.settings));
     } },
+    { id: "keep-filters", title: "Keep new filters editable", on: () => app.keepFilters, run: () => app.setKeepFilters(!app.keepFilters) },
+    { id: "filters-apply", title: "Apply filters to the pixels", needs: "filters", run: run("layer.apply_filters", () => ({ id: id() })) },
+    { id: "filter-mask-add", title: "Add filter mask", needs: "filters", run: run("layer.add_filter_mask", () => ({ id: id() })) },
+    { id: "filter-mask-delete", title: "Delete filter mask", needs: "filter-mask", run: run("layer.delete_filter_mask", () => ({ id: id() })) },
+    { id: "filter-mask-edit", title: "Paint on filter mask or on layer", needs: "filter-mask", run: () => app.paintOn(app.editFilterMask ? "pixels" : "filter_mask") },
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
@@ -518,7 +558,7 @@ export function actions(app: App): Action[] {
     { id: "mask-add", title: "Add mask", needs: "layer", run: run("mask.add", () => ({ id: id() })) },
     { id: "mask-delete", title: "Delete mask", needs: "mask", run: run("mask.delete", () => ({ id: id() })) },
     { id: "mask-toggle", title: "Turn mask on or off", needs: "mask", run: run("layer.set", () => ({ id: id(), mask_enabled: !app.layer!.mask_enabled })) },
-    { id: "mask-edit", title: "Paint on mask or on layer", needs: "mask", run: () => (app.editMask = !app.editMask) },
+    { id: "mask-edit", title: "Paint on mask or on layer", needs: "mask", run: () => app.paintOn(app.editMask ? "pixels" : "mask") },
     { id: "select-all", title: "Select all", keys: "Mod+A", needs: "document", run: run("select.all") },
     { id: "select-exact", title: "Select an area by numbers", asks: true, needs: "document", run: () => selectExact(app) },
     { id: "select-none", title: "Clear selection", keys: "Mod+D", needs: "document", run: run("select.none") },

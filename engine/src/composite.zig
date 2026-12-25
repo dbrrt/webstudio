@@ -58,11 +58,10 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     if (mask) |m| m.read(local, &scratch.mask);
     const drawn = if (n.drawn) |*s| s else null;
     if (n.kind == .pixel) {
-        const face = if (drawn) |s| (if (s.face) |*f| f else &n.pixels) else &n.pixels;
-        face.read(local, &scratch.pixels);
+        n.face().read(local, &scratch.pixels);
         if (drawn) |s| {
             s.behind.read(local, &scratch.behind);
-            n.pixels.read(local, &scratch.own);
+            n.shown().read(local, &scratch.own);
         }
     }
     var group: ?*Buf = null;

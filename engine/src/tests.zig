@@ -631,6 +631,235 @@ test "oil and drawn edges leave flat areas alone" {
     }
 }
 
+const Kept = @import("kept.zig").Kept;
+const Filter = @import("filter.zig").Filter;
+
+/// A document with noise in the middle of a transparent layer, away from the edges.
+fn speckled(w: i32, h: i32) !Session {
+    var s = try new(w, h, null);
+    errdefer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 30, .y = 40, .width = w - 90, .height = h - 80 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 90, 140, 40 } });
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 60, .gray = false } });
+    try run(&s, "select.none", .{});
+    return s;
+}
+
+fn keep(s: *Session, filters: []const Kept) !void {
+    try run(s, "layer.set_filters", .{ .id = 1, .filters = filters });
+}
+
+/// The stored pixels of the first layer.
+fn stored(s: *Session) ![]u8 {
+    const d = cur(s);
+    const out = try gpa.alloc(u8, @intCast(d.w * d.h * 4));
+    d.nodes.items[0].pixels.read(d.canvas(), out);
+    return out;
+}
+
+/// What is on screen has to equal what comes out when everything is drawn from the start.
+fn expectFresh(s: *Session) !void {
+    const file = try format.save(gpa, cur(s), .raw);
+    defer gpa.free(file);
+    var d = try format.load(gpa, file);
+    defer d.deinit(gpa);
+    const n: usize = @intCast(d.w * d.h * 4);
+    const a = try gpa.alloc(u8, n);
+    defer gpa.free(a);
+    const b = try gpa.alloc(u8, n);
+    defer gpa.free(b);
+    try composite.render(gpa, cur(s), d.canvas(), a);
+    try composite.render(gpa, &d, d.canvas(), b);
+    try t.expectEqualSlices(u8, b, a);
+}
+
+test "kept filters look like applied ones, and stored pixels never change" {
+    inline for ([_]Filter{
+        .{ .gaussian_blur = .{ .radius = 5 } },
+        .{ .motion_blur = .{ .distance = 14, .angle = 30 } },
+        .{ .median = .{ .radius = 2 } },
+        .{ .smart_sharpen = .{ .radius = 0.3 } },
+        .{ .find_edges = .{} },
+        .{ .twirl = .{ .angle = 70 } },
+        .{ .wave = .{ .height = 9 } },
+        .{ .offset = .{ .x = 33, .y = 12 } },
+        .{ .texture = .{ .size = 40, .from = .{ 9, 0, 0 } } },
+        .{ .oil = .{} },
+    }) |f| {
+        var s = try speckled(300, 280);
+        defer s.deinit();
+        const before = try stored(&s);
+        defer gpa.free(before);
+        try run(&s, "filter." ++ @tagName(f), .{ .layer = 1, .settings = @field(f, @tagName(f)) });
+        const applied = try image(&s);
+        defer gpa.free(applied);
+        try s.undo();
+        try keep(&s, &.{.{ .filter = f }});
+        const kept = try image(&s);
+        defer gpa.free(kept);
+        try t.expectEqualSlices(u8, applied, kept);
+        const after = try stored(&s);
+        defer gpa.free(after);
+        try t.expectEqualSlices(u8, before, after);
+        // Making them permanent keeps the look.
+        try run(&s, "layer.apply_filters", .{ .id = 1 });
+        const baked = try image(&s);
+        defer gpa.free(baked);
+        try t.expectEqualSlices(u8, applied, baked);
+        try t.expectEqual(0, cur(&s).nodes.items[0].filters.len);
+    }
+}
+
+test "the order of kept filters counts, and each can be turned off" {
+    var s = try speckled(200, 200);
+    defer s.deinit();
+    const plain = try image(&s);
+    defer gpa.free(plain);
+    const a: Kept = .{ .filter = .{ .pixelate = .{ .size = 9 } } };
+    const b: Kept = .{ .filter = .{ .gaussian_blur = .{ .radius = 6 } } };
+    try keep(&s, &.{ a, b });
+    const ab = try image(&s);
+    defer gpa.free(ab);
+    try keep(&s, &.{ b, a });
+    const ba = try image(&s);
+    defer gpa.free(ba);
+    try t.expect(furthest(ab, ba) > 5);
+    try expectFresh(&s);
+    var off = a;
+    off.on = false;
+    try keep(&s, &.{ off, b });
+    try expectFresh(&s);
+    const only = try image(&s);
+    defer gpa.free(only);
+    try keep(&s, &.{b});
+    const alone = try image(&s);
+    defer gpa.free(alone);
+    try t.expectEqualSlices(u8, only, alone);
+    try keep(&s, &.{});
+    const none = try image(&s);
+    defer gpa.free(none);
+    try t.expectEqualSlices(u8, plain, none);
+    const many: [17]Kept = @splat(b);
+    try t.expectError(error.TooManyFilters, keep(&s, &many));
+    try keep(&s, many[0..15]);
+    try run(&s, "layer.add_filter", .{ .id = 1, .filter = a.filter });
+    try t.expectEqual(a, cur(&s).nodes.items[0].filters[15]);
+    try t.expectError(error.TooManyFilters, run(&s, "layer.add_filter", .{ .id = 1, .filter = a.filter }));
+    try t.expectError(error.InvalidParams, keep(&s, &.{.{ .filter = .{ .median = .{ .radius = 900 } } }}));
+}
+
+test "a filter mask limits kept filters, and starts from the selection" {
+    var s = try speckled(300, 200);
+    defer s.deinit();
+    const plain = try image(&s);
+    defer gpa.free(plain);
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 100, .height = 200 });
+    const blur: Kept = .{ .filter = .{ .gaussian_blur = .{ .radius = 6 } } };
+    try keep(&s, &.{blur});
+    try run(&s, "select.none", .{});
+    const half = try image(&s);
+    defer gpa.free(half);
+    try t.expectEqualSlices(u8, plain[150 * 4 ..][0 .. 100 * 4], half[150 * 4 ..][0 .. 100 * 4]);
+    try t.expect(furthest(plain, half) > 10);
+    // Painting on the mask.
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .target = "filter_mask", .color = .{ 255, 255, 255 }, .size = 40, .hardness = 1 }, .points = .{ .{ 180, 100, 1 }, .{ 200, 100, 1 } } });
+    try expectFresh(&s);
+    const more = try image(&s);
+    defer gpa.free(more);
+    try t.expect(furthest(half, more) > 10);
+    try run(&s, "layer.delete_filter_mask", .{ .id = 1 });
+    try expectFresh(&s);
+    try t.expectError(error.NoMask, run(&s, "layer.delete_filter_mask", .{ .id = 1 }));
+    try run(&s, "layer.add_filter_mask", .{ .id = 1 });
+    try expectFresh(&s);
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_filter_mask", .{ .id = 1 }));
+}
+
+test "painting on a filtered layer draws only what changed, with the same result" {
+    inline for ([_][]const Kept{
+        &.{.{ .filter = .{ .gaussian_blur = .{ .radius = 4 } } }},
+        &.{ .{ .filter = .{ .median = .{ .radius = 2 } } }, .{ .filter = .{ .motion_blur = .{ .distance = 12 } } }, .{ .filter = .{ .smart_sharpen = .{ .radius = 0.2 } } } },
+        &.{ .{ .filter = .{ .pixelate = .{ .size = 13 } } }, .{ .filter = .{ .lens_blur = .{ .radius = 5 } } } },
+        &.{ .{ .filter = .{ .twirl = .{} } }, .{ .filter = .{ .emboss = .{} } } },
+        &.{ .{ .filter = .{ .wave = .{} } }, .{ .filter = .{ .drawn_edges = .{} } } },
+        &.{.{ .filter = .{ .surface_blur = .{ .radius = 30 } } }},
+    }) |filters| for ([_]bool{ false, true }) |full| {
+        var s = if (full) try new(600, 300, .{ 90, 120, 200 }) else try speckled(600, 300);
+        defer s.deinit();
+        try keep(&s, filters);
+        const drawn = cur(&s).nodes.items[0].result.?.plane().tiles.count();
+        try s.beginStroke(.{ .layer = 1, .size = 14, .hardness = 0.5, .color = .{ 255, 0, 0 } });
+        for ([_]f32{ 60, 75, 90, 110 }) |x| {
+            try s.strokePoint(x, 80, 1);
+            const d = try s.visible();
+            var px: [4]u8 = undefined;
+            try composite.render(gpa, d, .{ .x = @intFromFloat(x), .y = 80, .w = 1, .h = 1 }, &px);
+        }
+        try s.endStroke();
+        try t.expect(drawn > 0);
+        try expectFresh(&s);
+        try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .erase = true, .size = 30 }, .points = .{ .{ 590, 10, 1 }, .{ 540, 290, 1 }, .{ 31, 41, 1 } } });
+        try expectFresh(&s);
+        try s.undo();
+        try expectFresh(&s);
+    };
+    // Tiles that a dab does not reach stay as they are.
+    var s = try new(1200, 600, .{ 90, 120, 200 });
+    defer s.deinit();
+    try keep(&s, &.{.{ .filter = .{ .gaussian_blur = .{ .radius = 4 } } }});
+    const far = cur(&s).nodes.items[0].result.?.plane().tiles.get(.{ .x = 3, .y = 1 }).?.gen;
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1 }, .points = .{.{ 100, 100, 1 }} });
+    try t.expectEqual(far, cur(&s).nodes.items[0].result.?.plane().tiles.get(.{ .x = 3, .y = 1 }).?.gen);
+}
+
+test "kept filters follow the layer, its styles, and copies of it" {
+    var s = try speckled(300, 280);
+    defer s.deinit();
+    try keep(&s, &.{ .{ .filter = .{ .gaussian_blur = .{ .radius = 5 } } }, .{ .filter = .{ .halftone = .{} } } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "layer.move", .{ .id = 1, .dx = 11, .dy = -7 });
+    try expectFresh(&s);
+    for ([_][2]i32{ .{ 100, 100 }, .{ 29, 60 } }) |q| {
+        const i: usize = @intCast((q[1] * 300 + q[0]) * 4);
+        try t.expectEqual(before[i..][0..4].*, try pixel(&s, q[0] + 11, q[1] - 7));
+    }
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{ .shadow = .{ .size = 6 }, .overlay = .{ .opacity = 0.5 } } });
+    try expectFresh(&s);
+    try run(&s, "layer.duplicate", .{ .id = 1 });
+    try run(&s, "document.resize_image", .{ .width = 150, .height = 140 });
+    try expectFresh(&s);
+    try run(&s, "document.resize_canvas", .{ .width = 90, .height = 60 });
+    try expectFresh(&s);
+    const seen = try image(&s);
+    defer gpa.free(seen);
+    try run(&s, "document.flatten", .{});
+    const flat = try image(&s);
+    defer gpa.free(flat);
+    try t.expect(furthest(seen, flat) <= 1);
+}
+
+test "kept filters are saved, and damaged ones are refused" {
+    var s = try speckled(300, 280);
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 50, .y = 50, .width = 80, .height = 90 });
+    try keep(&s, &.{ .{ .filter = .{ .texture = .{ .kind = .grain, .from = .{ 1, 2, 3 }, .to = .{ 65, 66, 67 } } } }, .{ .filter = .{ .kernel = .{ .divisor = 2 } }, .on = false }, .{ .filter = .{ .median = .{} } } });
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    var d = try format.load(gpa, file);
+    defer d.deinit(gpa);
+    const a = &cur(&s).nodes.items[0];
+    const b = &d.nodes.items[0];
+    try t.expectEqual(3, b.filters.len);
+    for (a.filters, b.filters) |x, y| try t.expect(std.meta.eql(x, y));
+    try t.expect(b.filter_mask != null and b.result != null);
+    try expectFresh(&s);
+    d.nodes.items[0].filters[0].filter.texture.size = -4;
+    const bad = try format.save(gpa, &d, .compressed);
+    defer gpa.free(bad);
+    try t.expectError(error.BadFile, format.load(gpa, bad));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

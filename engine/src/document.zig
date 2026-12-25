@@ -8,6 +8,7 @@ const Adjustment = @import("adjust.zig").Adjustment;
 const Source = @import("source.zig").Source;
 const style = @import("style.zig");
 const lookup = @import("lookup.zig");
+const kept = @import("kept.zig");
 
 pub const max_side = 16384;
 pub const max_pixels = 100_000_000;
@@ -37,6 +38,7 @@ pub const Error = error{
     NothingBelow,
     Empty,
     Clipped,
+    TooManyFilters,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -73,6 +75,12 @@ pub const Node = struct {
     table: ?Plane = null,
     /// For shapes and text, what the pixels are drawn from.
     source: ?Source = null,
+    /// Filters that apply in this order and stay editable. Owned.
+    filters: []kept.Kept = &.{},
+    /// Where they apply; everywhere without one.
+    filter_mask: ?Plane = null,
+    /// What they make of the pixels, as up to date as `drawn`. Null when none is on.
+    result: ?kept.Result = null,
     style: ?style.Style = null,
     /// Up to date with `style` and `pixels` after every command, and whenever a stroke is looked at.
     drawn: ?style.Drawn = null,
@@ -83,6 +91,7 @@ pub const Node = struct {
         if (n.mask) |*m| m.deinit(gpa);
         if (n.table) |*p| p.deinit(gpa);
         if (n.source) |*s| s.deinit(gpa);
+        n.clearFilters(gpa);
         if (n.drawn) |*s| s.deinit(gpa);
     }
 
@@ -98,8 +107,34 @@ pub const Node = struct {
         errdefer if (c.table) |*p| p.deinit(gpa);
         c.source = if (n.source) |s| try s.clone(gpa) else null;
         errdefer if (c.source) |*s| s.deinit(gpa);
+        c.filters = try gpa.dupe(kept.Kept, n.filters);
+        errdefer gpa.free(c.filters);
+        c.filter_mask = if (n.filter_mask) |*m| try m.clone(gpa) else null;
+        errdefer if (c.filter_mask) |*m| m.deinit(gpa);
+        c.result = if (n.result) |*r| try r.clone(gpa) else null;
+        errdefer if (c.result) |*r| r.deinit(gpa);
         if (n.drawn) |*s| c.drawn = try s.clone(gpa);
         return c;
+    }
+
+    pub fn clearFilters(n: *Node, gpa: Allocator) void {
+        gpa.free(n.filters);
+        n.filters = &.{};
+        if (n.filter_mask) |*m| m.deinit(gpa);
+        n.filter_mask = null;
+        if (n.result) |*r| r.deinit(gpa);
+        n.result = null;
+    }
+
+    /// The pixels with the kept filters, but without the style.
+    pub fn shown(n: *const Node) *const Plane {
+        return if (n.result) |*r| r.plane() else &n.pixels;
+    }
+
+    /// What is drawn on top of the effects.
+    pub fn face(n: *const Node) *const Plane {
+        if (n.drawn) |*s| if (s.face) |*f| return f;
+        return n.shown();
     }
 
     /// How much of what `drawn` or `pixels` holds shows, before opacity. An overlay has it applied already.
@@ -256,6 +291,9 @@ pub const Document = struct {
             const looks = if (n.adjustment) |a| a == .lookup else false;
             if (looks != (n.table != null) or looks and n.cube() == null) return error.BadFile;
             if (n.kind != .pixel and (n.source != null or n.style != null)) return error.BadFile;
+            if (n.kind != .pixel and n.filters.len > 0 or n.filters.len == 0 and n.filter_mask != null) return error.BadFile;
+            if (n.filters.len > kept.max) return error.BadFile;
+            for (n.filters) |k| if (!k.filter.valid()) return error.BadFile;
             if (n.source) |*s| if (!s.valid()) return error.BadFile;
             if (n.style) |s| if (!s.valid()) return error.BadFile;
             if (n.parent != 0 and (d.node(n.parent) catch return error.BadFile).kind != .group) return error.BadFile;
