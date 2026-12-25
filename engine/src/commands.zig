@@ -133,6 +133,7 @@ const registry = .{
     command("layer.add", "Add layer", addLayer),
     command("layer.add_adjustment", "Add adjustment", addAdjustment),
     command("layer.add_lookup", "Add color lookup table", addLookup),
+    command("layer.match_colors", "Match colors", matchColors),
     command("layer.add_automatic", "Automatic levels", addAutomatic),
     command("layer.set_adjustment", "Change adjustment", setAdjustment),
     command("layer.activate", "Choose layer", activateLayer),
@@ -466,6 +467,66 @@ fn addAutomatic(gpa: Allocator, d: *Document, p: Automatic) doc.Error!void {
     });
     n.adjustment = .{ .levels = l };
     if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+const MatchColors = struct { id: u32, from: u32 };
+
+/// Adds curves to a layer that give its colors the average and the spread of another layer's.
+fn matchColors(gpa: Allocator, d: *Document, p: MatchColors) doc.Error!void {
+    if (p.id == p.from) return error.InvalidParams;
+    try editable(d, p.id);
+    if ((try d.node(p.id)).clip) return error.Clipped;
+    const have = try colorsOf(try d.node(p.id));
+    const want = try colorsOf(try d.node(p.from));
+    var c: adj.Curves = .{};
+    for (&c.channels, have, want) |*o, a, b| {
+        // A steep line stands for a jump where there is no spread to stretch.
+        const slope = std.math.clamp(if (a.spread > 0) b.spread / a.spread else 0, 0, 100);
+        const at = struct {
+            fn f(x: f64, m: @TypeOf(a, b), n: @TypeOf(a, b), k: f64) f32 {
+                return @floatCast(std.math.clamp(n.mean + (x - m.mean) * k, 0, 255));
+            }
+        }.f;
+        // The line ends where it reaches black or white.
+        var lo: f64 = 0;
+        var hi: f64 = 255;
+        if (slope > 0) {
+            lo = std.math.clamp(a.mean - b.mean / slope, 0, 254);
+            hi = std.math.clamp(a.mean + (255 - b.mean) / slope, lo + 1, 255);
+        }
+        o.* = adj.Curve.of(&.{ .{ .x = @floatCast(lo), .y = at(lo, a, b, slope) }, .{ .x = @floatCast(hi), .y = at(hi, a, b, slope) } }).?;
+    }
+    d.active = p.id;
+    const n = try d.add(gpa, .adjustment, "Matched colors");
+    n.adjustment = .{ .curves = c };
+    n.clip = true;
+    if (d.selection != null) try maskFromSelection(gpa, d, n);
+}
+
+const Spread = struct { mean: f64, spread: f64 };
+
+/// The average and the standard deviation of each channel, where transparent pixels count less.
+fn colorsOf(n: *const doc.Node) doc.Error![3]Spread {
+    if (n.kind != .pixel) return error.NotPaintable;
+    var total: u64 = 0;
+    var sum: [3]u64 = @splat(0);
+    var square: [3]u64 = @splat(0);
+    var it = n.pixels.tiles.valueIterator();
+    while (it.next()) |t| for (std.mem.bytesAsSlice([4]u8, t.*.data)) |q| {
+        total += q[3];
+        for (0..3) |i| {
+            sum[i] += @as(u64, q[i]) * q[3];
+            square[i] += @as(u64, q[i]) * q[i] * q[3];
+        }
+    };
+    if (total == 0) return error.Empty;
+    const w: f64 = @floatFromInt(total);
+    var out: [3]Spread = undefined;
+    for (&out, sum, square) |*o, a, b| {
+        const mean = @as(f64, @floatFromInt(a)) / w;
+        o.* = .{ .mean = mean, .spread = @sqrt(@max(0, @as(f64, @floatFromInt(b)) / w - mean * mean)) };
+    }
+    return out;
 }
 
 /// The midtones setting that gives a channel this average, in 0..1.

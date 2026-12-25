@@ -55,6 +55,7 @@ fn message(e: doc.Error) []const u8 {
         error.NoFont => "This text uses a font that is not loaded. Add the font, or turn the text into pixels.",
         error.NothingBelow => "There is no layer below that this works with.",
         error.Empty => "Nothing of this layer is inside the selected area.",
+        error.Clipped => "This layer is clipped to the one below. Release it first.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };

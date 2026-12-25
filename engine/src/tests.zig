@@ -245,6 +245,55 @@ test "damaged lookup tables are refused" {
     try t.expectEqual(1, cur(&s).nodes.items.len);
 }
 
+/// Mean and spread of each channel of a layer as it looks on its own.
+fn meanAndSpread(px: []const u8) [2][3]f64 {
+    var mean: [3]f64 = @splat(0);
+    var square: [3]f64 = @splat(0);
+    const n: f64 = @floatFromInt(px.len / 4);
+    for (px, 0..) |v, i| if (i % 4 != 3) {
+        const x: f64 = @floatFromInt(v);
+        mean[i % 4] += x / n;
+        square[i % 4] += x * x / n;
+    };
+    var out: [3]f64 = undefined;
+    for (&out, mean, square) |*o, m, q| o.* = @sqrt(q - m * m);
+    return .{ mean, out };
+}
+
+test "matching the colors of another layer" {
+    var s = try new(64, 64, .{ 150, 90, 120 });
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 12, .gray = false, .seed = 3 } });
+    const want = try image(&s);
+    defer gpa.free(want);
+    try run(&s, "layer.add", .{});
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 110, 130, 100 } });
+    try run(&s, "filter.noise", .{ .layer = 2, .settings = .{ .amount = 20, .gray = false, .seed = 4 } });
+    const pixels = try image(&s);
+    defer gpa.free(pixels);
+    try run(&s, "layer.match_colors", .{ .id = 2, .from = 1 });
+    const got = try image(&s);
+    defer gpa.free(got);
+    for (meanAndSpread(got), meanAndSpread(want)) |a, b| for (a, b) |x, y| try t.expectApproxEqAbs(y, x, 0.6);
+    // Only an adjustment on that layer, so its pixels and the other layer stay.
+    try t.expectEqual(3, cur(&s).nodes.items.len);
+    try t.expect(cur(&s).nodes.items[2].clip and cur(&s).nodes.items[2].adjustment.? == .curves);
+    try run(&s, "layer.set", .{ .id = 3, .visible = false });
+    const back = try image(&s);
+    defer gpa.free(back);
+    try t.expectEqualSlices(u8, pixels, back);
+    // Colors without any spread take on the average.
+    try run(&s, "paint.fill", .{ .layer = 2, .color = .{ 9, 9, 9 } });
+    try run(&s, "layer.match_colors", .{ .id = 2, .from = 1 });
+    for ((try pixel(&s, 5, 5))[0..3], meanAndSpread(want)[0]) |a, b| try t.expectApproxEqAbs(b, @as(f64, @floatFromInt(a)), 1);
+    try t.expectError(error.InvalidParams, run(&s, "layer.match_colors", .{ .id = 2, .from = 2 }));
+    try t.expectError(error.NotPaintable, run(&s, "layer.match_colors", .{ .id = 2, .from = 3 }));
+    try run(&s, "layer.add", .{});
+    try t.expectError(error.Empty, run(&s, "layer.match_colors", .{ .id = 2, .from = cur(&s).active }));
+    try run(&s, "layer.set", .{ .id = 2, .clip = true });
+    try t.expectError(error.Clipped, run(&s, "layer.match_colors", .{ .id = 2, .from = 1 }));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

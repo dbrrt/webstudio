@@ -38,7 +38,7 @@ export const MENUS: Menu[] = [
     { title: "Transform", items: list("transform", "-", "flip-h", "flip-v") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },
-  { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "-", "image-size", "canvas-size", "crop-selection"),
+  { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),
     { title: "Turn image", items: list("rotate-right", "rotate-left", "rotate-half", "-", "flip-image-h", "flip-image-v") }] },
   { title: "Layer", items: [
     ...list("layer-add"),

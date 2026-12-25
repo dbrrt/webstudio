@@ -43,3 +43,14 @@ test("the action finder runs what it finds", async () => {
   await page.key("Enter");
   expect((await active()).layers.length).toBe(2);
 });
+
+test("colors of another layer can be matched from the menu", async () => {
+  await fresh(60, 40, [200, 120, 40]);
+  await command("layer.add");
+  await command("paint.fill", { layer: 2, color: [10, 20, 30] });
+  await page.run(() => void (globalThis as any).webstudio.actions.find((a: any) => a.id === "match-colors").run());
+  await page.wait("the form", () => document.querySelector("dialog select"));
+  await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
+  await page.wait("the layer", () => (globalThis as any).webstudio.app.doc.layers.length === 3);
+  expect(await pixel(20, 20)).toEqual([200, 120, 40, 255]);
+});

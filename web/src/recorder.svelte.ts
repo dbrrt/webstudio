@@ -25,7 +25,7 @@ interface Entry {
 }
 
 const VERSION = 1;
-const KEYS = ["id", "layer", "parent", "above"];
+const KEYS = ["id", "layer", "parent", "above", "from"];
 /** Commands that do not change a document, or that change which one is open. */
 const session = (name: string) => /^(history\.|document\.(create|activate|close)$)/.test(name);
 const object = (v: unknown): v is Params => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -182,6 +182,15 @@ export function toggleEffect(app: App, kind: keyof Style): void {
   app.run("layer.set_style", { id: l.id, style: Object.values(style).some(Boolean) ? style : null });
 }
 
+async function matchColors(app: App): Promise<void> {
+  const id = app.layer!.id;
+  const others = app.doc!.layers.filter((l) => l.kind === "pixel" && l.id !== id);
+  if (!others.length) return app.notice("There is no other layer to take colors from.");
+  const v = await app.ask({ title: "Match colors", submit: "Match", fields: [
+    { key: "from", label: "Take colors from", value: String(others[0]!.id), options: others.map((l) => [String(l.id), l.name]) }] });
+  if (v) app.run("layer.match_colors", { id, from: Number(v.from) });
+}
+
 /** The pointer is not needed to draw a shape. */
 async function shapeExact(app: App): Promise<void> {
   const d = app.doc!;
@@ -390,6 +399,7 @@ export function actions(app: App): Action[] {
     ...(["levels", "contrast", "color"] as const).map((kind): Action => ({
       id: `auto-${kind}`, title: `Automatic ${kind}`, needs: "document", run: run("layer.add_automatic", () => ({ kind })),
     })),
+    { id: "match-colors", title: "Match colors of another layer", asks: true, needs: "pixels", run: () => matchColors(app) },
     ...FILTERS.map((f): Action => ({ id: `filter-${f.id}`, title: f.title, needs: "layer", ...(f.fields.length ? { asks: true } : {}), run: () => filter(app, f) })),
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },

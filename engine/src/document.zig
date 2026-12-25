@@ -36,6 +36,7 @@ pub const Error = error{
     NoFont,
     NothingBelow,
     Empty,
+    Clipped,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
