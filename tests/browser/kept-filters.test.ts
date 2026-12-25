@@ -56,18 +56,20 @@ test("a filter stays editable: change, turn off, reorder, delete, apply", async 
   expect(await notices()).toBe("");
 });
 
-test("every filter can be kept, and both compositors agree", async () => {
+const everyFilter = async (half: number) => {
   await fresh(90, 60, [200, 120, 60]);
   await command("filter.noise", { layer: 1, settings: { amount: 30, gray: false } });
   const ids = await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.id as string).filter((id: string) => /^filter-(?!last|mask)/.test(id)) as string[]);
-  for (const id of ids) {
+  for (const id of ids.filter((_, i) => i % 2 === half)) {
     await act(id);
     await page.wait(`${id} on the layer`, () => (globalThis as any).webstudio.app.doc.layers[0].filters.length === 1);
     if (await page.run(() => !!document.querySelector("dialog"))) await submit();
     expect([id, await notices(), (await difference()) <= SOFT]).toEqual([id, "", true]);
     await command("history.undo");
   }
-});
+};
+test("the first half of all filters can be kept, and both compositors agree", () => everyFilter(0));
+test("so can the other half", () => everyFilter(1));
 
 test("the graphics card shows filters with masks, styles and blend modes like the engine", async () => {
   await scene();

@@ -5,6 +5,7 @@
   import type { Doc } from "../engine.ts";
   import ActionButton from "./ActionButton.svelte";
   import Adjustment from "./Adjustment.svelte";
+  import BrushSettings from "./BrushSettings.svelte";
   import FilterList from "./FilterList.svelte";
   import Histogram from "./Histogram.svelte";
   import Layers from "./Layers.svelte";
@@ -25,6 +26,7 @@
       {/each}
     </div>
   </Panel>
+  <Panel {app} name="brush"><BrushSettings {app} {action} /></Panel>
   <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
   <Panel {app} name="properties">
     <div class="properties">

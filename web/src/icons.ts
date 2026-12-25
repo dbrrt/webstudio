@@ -4,6 +4,7 @@ export const PATHS = {
   move: "M3 3h8v8H3zM9 9h8v8H9z",
   brush: "M16.5 3.5l-7 7M9.5 10.5c-3-.5-4 1.500-4 3.500 0 1-1 2-2 2 4 1.500 8 0 8-3.500 0-1-.8-1.800-2-2z",
   eraser: "M3.500 12.500l7-8 6 5-6 7h-4zM7 8.500l6 5.500",
+  pencil: "M4 16l1-4 9-9 3 3-9 9zM12 5l3 3",
   fill: "M4 9l6-6 6 6-6 6zM4 9h12M17 13v3",
   picker: "M10 3v5M10 12v5M3 10h5M12 10h5M10 10h.01",
   rectangle: "M3 5h3M9 5h3M15 5h2v2M17 10v3M17 15h-3M11 15H8M5 15H3v-2M3 10V8",

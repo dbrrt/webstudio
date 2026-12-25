@@ -36,6 +36,7 @@ export const MENUS: Menu[] = [
   { title: "Edit", items: [
     ...list("undo", "redo", "-", "fill", "fill-back", "gradient", "clear", "-"),
     { title: "Transform", items: list("transform", "-", "flip-h", "flip-v") },
+    { title: "Brushes", items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "brush-reset") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },
   { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),
@@ -65,6 +66,6 @@ export const MENUS: Menu[] = [
     { title: "Filter mask", items: list("filter-mask-add", "filter-mask-delete", "-", "filter-mask-edit") },
   ] },
   { title: "View", items: list("zoom-in", "zoom-out", "zoom-fit", "zoom-100") },
-  { title: "Window", items: list("panel-color", "panel-histogram", "panel-properties", "panel-layers") },
+  { title: "Window", items: list("panel-color", "panel-brush", "panel-histogram", "panel-properties", "panel-layers") },
   { title: "Help", items: list("find") },
 ];

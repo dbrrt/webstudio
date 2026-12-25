@@ -8,6 +8,8 @@ const doc = @import("document.zig");
 const Document = doc.Document;
 const filter = @import("filter.zig");
 const heal = @import("heal.zig");
+const random = @import("warp.zig").random;
+const tips = @import("tips.zig");
 
 pub const Target = enum { pixels, mask, filter_mask };
 
@@ -27,13 +29,47 @@ pub const Brush = struct {
     effect: Effect = .paint,
     /// Where `clone` and `heal` take pixels from, relative to where they put them.
     offset: [2]i32 = .{ 0, 0 },
+    /// Between dabs, as a part of the size.
+    spacing: f32 = 0.08,
+    /// How the tip is turned, counterclockwise in degrees, and its height as a part of its width.
+    angle: f32 = 0,
+    roundness: f32 = 1,
+    /// How far dabs land beside the path, in sizes, and by how much they can be smaller.
+    scatter: f32 = 0,
+    vary: f32 = 0,
+    seed: u32 = 0,
+    /// How much each dab adds. Below 1 they build up, until the opacity is reached.
+    flow: f32 = 1,
+    /// Whether points in the same place add dabs.
+    airbrush: bool = false,
+    /// How much the brush lags behind, which makes it calmer.
+    smooth: f32 = 0,
+    /// The number of a tip in `tips`, or 0 for a round one.
+    tip: u32 = 0,
+    /// Hard pixels without soft edges.
+    pencil: bool = false,
+    /// Repeats the stroke on other sides of `center`, or `turns` times around it.
+    mirror: enum { none, across, down, both, turn } = .none,
+    turns: u32 = 6,
+    center: [2]f32 = .{ 0, 0 },
+
+    fn in(v: f32, lo: f32, hi: f32) bool {
+        return v >= lo and v <= hi; // false for NaN
+    }
 
     pub fn valid(b: Brush) bool {
         if (b.effect != .paint and (b.erase or b.target != .pixels)) return false;
         for (b.offset) |v| if (@abs(@as(i64, v)) > 1 << 17) return false;
+        if (!in(b.spacing, 0.01, 10) or !in(b.angle, -360, 360) or !in(b.roundness, 0.02, 1) or !in(b.scatter, 0, 10) or !in(b.vary, 0, 1)) return false;
+        if (!in(b.flow, 0.01, 1) or !in(b.smooth, 0, 1) or b.turns < 2 or b.turns > max_copies) return false;
+        for (b.center) |v| if (!in(v, -1e6, 1e6)) return false;
+        if (b.tip != 0 and tips.find(b.tip) == null) return false;
         return b.size >= 1 and b.size <= 2000 and b.hardness >= 0 and b.hardness <= 1 and b.opacity >= 0 and b.opacity <= 1;
     }
 };
+
+/// How often one stroke can repeat at once.
+const max_copies = 16;
 
 /// The plane an edit applies to, or the reason it cannot apply.
 pub fn target(d: *Document, id: u32, which: Target) doc.Error!*Plane {
@@ -90,6 +126,10 @@ pub const Stroke = struct {
     /// one stroke never exceeds its opacity.
     coverage: Plane = .{ .bpp = 1 },
     last: ?[3]f32 = null,
+    /// Where the pointer is, while the brush lags behind.
+    ahead: ?[3]f32 = null,
+    /// Counts dabs, for what is random about them.
+    dabs: i32 = 0,
     /// Distance still to travel before the next dab.
     gap: f32 = 0,
 
@@ -107,7 +147,15 @@ pub const Stroke = struct {
     pub fn point(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, pressure: f32) !void {
         if (!(@abs(x) < 1e6 and @abs(y) < 1e6)) return error.InvalidParams;
         const p = std.math.clamp(pressure, 0, 1);
-        var dirty: ?Rect = null;
+        const l = s.last orelse return s.travel(gpa, d, x, y, p);
+        s.ahead = .{ x, y, p };
+        const k = 1 - 0.9 * s.brush.smooth;
+        if (k == 1) return s.travel(gpa, d, x, y, p);
+        try s.travel(gpa, d, l[0] + (x - l[0]) * k, l[1] + (y - l[1]) * k, l[2] + (p - l[2]) * k);
+    }
+
+    fn travel(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, p: f32) !void {
+        var dirty: [max_copies]?Rect = @splat(null);
         if (s.last) |l| {
             const dx = x - l[0];
             const dy = y - l[1];
@@ -120,12 +168,13 @@ pub const Stroke = struct {
                 at += s.spacing(q);
             }
             s.gap = at - dist;
+            if (dist == 0 and s.brush.airbrush) try s.dab(gpa, d, x, y, p, &dirty);
         } else {
             try s.dab(gpa, d, x, y, p, &dirty);
             s.gap = s.spacing(p);
         }
         s.last = .{ x, y, p };
-        if (dirty) |r| try s.apply(gpa, d, r);
+        for (dirty) |r| try s.apply(gpa, d, r orelse continue);
     }
 
     pub fn label(s: *const Stroke) []const u8 {
@@ -142,6 +191,7 @@ pub const Stroke = struct {
 
     /// What can only be done when the whole stroke is known.
     pub fn finish(s: *Stroke, gpa: Allocator, d: *Document) !void {
+        if (s.brush.smooth > 0) if (s.ahead) |a| try s.travel(gpa, d, a[0], a[1], a[2]);
         if (s.brush.effect == .heal) try heal.apply(gpa, d, s);
     }
 
@@ -150,13 +200,68 @@ pub const Stroke = struct {
     }
 
     fn spacing(s: *const Stroke, pressure: f32) f32 {
-        return @max(0.5, s.diameter(pressure) * 0.08);
+        return @max(0.5, s.diameter(pressure) * s.brush.spacing);
     }
 
-    fn dab(s: *Stroke, gpa: Allocator, d: *Document, x: f32, y: f32, pressure: f32, dirty: *?Rect) !void {
-        const radius = s.diameter(pressure) / 2;
-        const strength: f32 = if (s.brush.pressure_opacity) pressure else 1;
-        const reach = radius + 1;
+    fn dab(s: *Stroke, gpa: Allocator, d: *Document, x0: f32, y0: f32, pressure: f32, dirty: *[max_copies]?Rect) !void {
+        const b = &s.brush;
+        const full = s.diameter(pressure);
+        const size = @max(1, full * (1 - b.vary * random(s.dabs, 0, b.seed)));
+        const stray = b.scatter * full * 2;
+        var x = x0 + stray * (random(s.dabs, 1, b.seed) - 0.5);
+        var y = y0 + stray * (random(s.dabs, 2, b.seed) - 0.5);
+        s.dabs += 1;
+        if (b.mirror == .none) return s.stamp(gpa, d, x, y, .{ 1, 1 }, 0, size, pressure, &dirty[0]);
+        // Steps that a float holds exactly on both sides, so that these are equal.
+        // A pencil snaps to pixels before that, because what lies in between would go the same way on both.
+        x = if (b.pencil) snapped(x, size) else @round(x * 64) / 64;
+        y = if (b.pencil) snapped(y, size) else @round(y * 64) / 64;
+        const c: [2]f32 = .{ @round(b.center[0] * 2) / 2, @round(b.center[1] * 2) / 2 };
+        if (b.mirror == .turn) {
+            for (dirty[0..b.turns], 0..) |*r, i| {
+                const a = std.math.tau * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(b.turns));
+                try s.stamp(gpa, d, c[0] + (x - c[0]) * @cos(a) - (y - c[1]) * @sin(a), c[1] + (x - c[0]) * @sin(a) + (y - c[1]) * @cos(a), .{ 1, 1 }, a, size, pressure, r);
+            }
+            return;
+        }
+        for ([4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }, 0..) |f, i| {
+            if (f[0] < 0 and b.mirror == .down or f[1] < 0 and b.mirror == .across) continue;
+            try s.stamp(gpa, d, if (f[0] < 0) 2 * c[0] - x else x, if (f[1] < 0) 2 * c[1] - y else y, f, 0, size, pressure, &dirty[i]);
+        }
+    }
+
+    /// Where the middle of a tip has to be so that its edges lie between pixels.
+    fn snapped(v: f32, size: f32) f32 {
+        return if (@mod(@round(size), 2) == 1) @floor(v) + 0.5 else @round(v);
+    }
+
+    /// One mark of the tip, flipped where `flip` is -1 and then turned clockwise by `turn`.
+    fn stamp(s: *Stroke, gpa: Allocator, d: *Document, x0: f32, y0: f32, flip: [2]f32, turn: f32, size: f32, pressure: f32, dirty: *?Rect) !void {
+        const b = &s.brush;
+        const tip = if (b.tip == 0) null else tips.find(b.tip) orelse return error.InvalidParams;
+        const strength: f32 = (if (b.pressure_opacity) pressure else 1) * b.flow;
+        var x = x0;
+        var y = y0;
+        var radius = size / 2;
+        if (b.pencil) {
+            radius = @round(size) / 2;
+            x = snapped(x, size);
+            y = snapped(y, size);
+        }
+        // Pixels of the tip for each pixel here.
+        var step: [2]f32 = .{ 1, 1 };
+        if (tip) |q| {
+            const side: f32 = @floatFromInt(@max(q.w, q.h));
+            step = .{ side / (radius * 2), side / (radius * 2) / b.roundness };
+            if (step[0] == 1 and step[1] == 1 and b.angle == 0 and turn == 0) {
+                // At its own size, a tip is copied pixel by pixel.
+                const w: f32 = @floatFromInt(q.w);
+                const h: f32 = @floatFromInt(q.h);
+                x = @round(x - w / 2) + w / 2;
+                y = @round(y - h / 2) + h / 2;
+            }
+        }
+        const reach = (if (tip != null) radius * std.math.sqrt2 else radius) + 1;
         const r = d.canvas().intersect(.{
             .x = @intFromFloat(@floor(x - reach)),
             .y = @intFromFloat(@floor(y - reach)),
@@ -164,8 +269,10 @@ pub const Stroke = struct {
             .h = @intFromFloat(@ceil(reach * 2) + 1),
         });
         if (r.empty()) return;
-        const inner = radius * s.brush.hardness;
-        const fade = @max(1, radius - inner);
+        const inner = radius * b.hardness;
+        const angle = std.math.degreesToRadians(b.angle);
+        const plain = tip == null and b.roundness == 1;
+        const around = .{ .cos = @cos(angle), .sin = @sin(angle), .back_cos = @cos(turn), .back_sin = @sin(turn) };
         var ty = @divFloor(r.y, tile.size);
         while (ty * tile.size < r.y + r.h) : (ty += 1) {
             var tx = @divFloor(r.x, tile.size);
@@ -179,20 +286,47 @@ pub const Stroke = struct {
                     var px = c.x;
                     while (px < c.x + c.w) : (px += 1) {
                         const fx = @as(f32, @floatFromInt(px)) + 0.5 - x;
-                        const q = std.math.clamp((inner + fade - @sqrt(fx * fx + fy * fy)) / fade, 0, 1);
-                        const v: u8 = @intFromFloat(@round(q * q * (3 - 2 * q) * strength * 255));
+                        var u = fx;
+                        var v = fy;
+                        if (!plain) {
+                            if (turn != 0) {
+                                u = fx * around.back_cos + fy * around.back_sin;
+                                v = fy * around.back_cos - fx * around.back_sin;
+                            }
+                            const p = u * flip[0];
+                            const q = v * flip[1];
+                            u = p * around.cos - q * around.sin;
+                            v = p * around.sin + q * around.cos;
+                        }
+                        const k = if (tip) |q| blk: {
+                            const a = q.sample(u * step[0], v * step[1], step) / 255;
+                            break :blk if (b.pencil) @round(a) else a;
+                        } else shape(u, v, radius, inner, b.roundness, b.pencil);
+                        if (k <= 0) continue;
                         const o = &t.data[row + @as(usize, @intCast(px - tx * tile.size))];
-                        o.* = @max(o.*, v);
+                        if (b.flow < 1) {
+                            // At least one step, so that a weak flow gets there too.
+                            const had: f32 = @floatFromInt(o.*);
+                            const most: f32 = if (b.pressure_opacity) @max(had, pressure * 255) else 255;
+                            o.* = @intFromFloat(@min(most, @ceil(had + (255 - had) * k * strength)));
+                        } else o.* = @max(o.*, @as(u8, @intFromFloat(@round(k * strength * 255))));
                     }
                 }
             }
         }
-        dirty.* = if (dirty.*) |a| .{
-            .x = @min(a.x, r.x),
-            .y = @min(a.y, r.y),
-            .w = @max(a.x + a.w, r.x + r.w) - @min(a.x, r.x),
-            .h = @max(a.y + a.h, r.y + r.h) - @min(a.y, r.y),
-        } else r;
+        dirty.* = if (dirty.*) |a| filter.unite(a, r) else r;
+    }
+
+    /// How much an oval tip paints at a point from its middle.
+    fn shape(u: f32, v: f32, radius: f32, inner: f32, roundness: f32, pencil: bool) f32 {
+        const w = v / roundness;
+        const far = @sqrt(u * u + w * w);
+        if (pencil) return if (far <= radius) 1 else 0;
+        // How fast that grows, so that edges are one pixel soft all around.
+        const slope = if (roundness == 1 or far < 1e-3) 1 else @sqrt(u * u + w * w / (roundness * roundness)) / far;
+        const fade = @max(slope, radius - inner);
+        const q = std.math.clamp((inner + fade - far) / fade, 0, 1);
+        return q * q * (3 - 2 * q);
     }
 
     /// Recomputes the target from the untouched base, tile by tile where the stroke has reached.

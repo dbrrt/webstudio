@@ -18,7 +18,7 @@
 
 <div id="options" role="toolbar" aria-label="Tool options">
   <strong>{TOOLS.find((x) => x.name === t)!.label}</strong>
-  {#if t === "brush" || t === "fill" || t === "picker" || t === "text"}
+  {#if t === "brush" || t === "pencil" || t === "fill" || t === "picker" || t === "text"}
     <label class="swatch"><span>Color</span><input type="color" value={toHex(o.color)} aria-label="Color" oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
   {/if}
   {#if t === "gradient" || shape}
@@ -49,10 +49,10 @@
   {#if brush}
     <!-- The scale is exponential, so that small sizes are easy to reach. -->
     <Slider label="Size" value={Math.log2(o.size)} min={0} max={10} step={0.05} show={(v) => `${Math.round(2 ** v)} px`} set={(v) => (app.options.size = Math.round(2 ** v))} />
-    <Slider label="Hardness" value={o.hardness} min={0} max={1} step={0.01} show={percent} set={(v) => (app.options.hardness = v)} />
+    {#if t !== "pencil"}<Slider label="Hardness" value={o.hardness} min={0} max={1} step={0.01} show={percent} set={(v) => (app.options.hardness = v)} />{/if}
   {/if}
   {#if brush || t === "fill" || t === "gradient"}
-    <Slider label={brush && t !== "brush" && t !== "eraser" && !copies ? "Strength" : "Opacity"} value={o.opacity} min={0.01} max={1} step={0.01} show={percent} set={(v) => (app.options.opacity = v)} />
+    <Slider label={brush && t !== "brush" && t !== "pencil" && t !== "eraser" && !copies ? "Strength" : "Opacity"} value={o.opacity} min={0.01} max={1} step={0.01} show={percent} set={(v) => (app.options.opacity = v)} />
   {/if}
   {#if brush}
     <label class="check"><input type="checkbox" bind:checked={app.options.pressureSize} />Pen changes size</label>

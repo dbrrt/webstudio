@@ -138,6 +138,20 @@ export interface Brush {
   effect?: Effect;
   /** Where clone and heal take pixels from, relative to where they put them. */
   offset?: [number, number];
+  spacing?: number;
+  angle?: number;
+  roundness?: number;
+  scatter?: number;
+  vary?: number;
+  seed?: number;
+  flow?: number;
+  airbrush?: boolean;
+  smooth?: number;
+  tip?: number;
+  pencil?: boolean;
+  mirror?: "none" | "across" | "down" | "both" | "turn";
+  turns?: number;
+  center?: [number, number];
 }
 
 /** Told about each change that was made: a command, or null for one that is not a command. */
@@ -200,6 +214,9 @@ interface Exports {
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
+  ws_tip_from_document(): number;
+  ws_tip_add(ptr: number, len: number, w: number, h: number): number;
+  ws_tip(id: number): number;
   ws_stroke_begin(ptr: number, len: number): number;
   ws_stroke_point(x: number, y: number, pressure: number): number;
   ws_stroke_end(keep: number): number;
@@ -416,6 +433,21 @@ export class Engine {
   /** Makes a TrueType font available to text, and returns its name. */
   addFont(file: Uint8Array): string {
     return this.#json<{ name: string }>(this.#with([file], this.#x.ws_add_font)).name;
+  }
+
+  /** Makes a brush tip from what is visible in the selection. */
+  tipFromDocument(): { id: number; width: number; height: number } {
+    return this.#json(this.#x.ws_tip_from_document());
+  }
+
+  addTip(px: Uint8Array, w: number, h: number): { id: number; width: number; height: number } {
+    return this.#json(this.#with([px], (p, n) => this.#x.ws_tip_add(p!, n!, w, h)));
+  }
+
+  /** How much each pixel of a tip paints. */
+  tip(id: number): Uint8Array<ArrayBuffer> {
+    this.#check(this.#x.ws_tip(id >>> 0));
+    return this.#result().slice();
   }
 
   strokeBegin(brush: Brush): void {

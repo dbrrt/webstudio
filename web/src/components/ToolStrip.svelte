@@ -23,7 +23,7 @@
 <div id="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" tabindex="-1" bind:this={strip} onkeydown={key}>
   {#each TOOLS as t (t.name)}
     {#if t.apart}<hr />{/if}
-    <button type="button" title={`${t.label} (${t.key.toUpperCase()})`} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
+    <button type="button" title={t.key ? `${t.label} (${t.key.toUpperCase()})` : t.label} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
       <Icon name={t.icon} />
     </button>
   {/each}

@@ -1,5 +1,6 @@
 /** Everything a person can do, for the action finder, buttons and keyboard shortcuts. */
 import type { App, Field, Question, Values } from "./app.svelte.ts";
+import { START } from "./brushes.svelte.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
@@ -230,8 +231,8 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
     (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "lookup"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
+export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "lookup"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" || place === "brush" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -427,6 +428,18 @@ async function manageRecordings(app: App): Promise<void> {
   else download(new Blob([app.recorder.file(c.recording)], { type: "application/json" }), `${c.recording.name}.json`);
 }
 
+async function manageBrushes(app: App): Promise<void> {
+  const { list } = app.brushes;
+  if (!list.length) return app.notice("There are no saved brushes yet. Choose “Save brush” in the Edit menu under Brushes.");
+  const v = await app.ask({ title: "Manage brushes", submit: "Continue", fields: [
+    { key: "name", label: "Brush", value: "", options: [["", "All of them"], ...list.map((b): [string, string] => [b.name, b.name])] },
+    { key: "what", label: "What to do", value: "save", options: [["save", "Save as a file"], ["delete", "Delete"]] }] });
+  if (!v) return;
+  const chosen = list.filter((b) => !v.name || b.name === v.name);
+  if (v.what === "delete") for (const b of chosen) app.brushes.remove(b.name);
+  else download(new Blob([app.brushes.file(chosen)], { type: "application/json" }), `${v.name || "Brushes"}.json`);
+}
+
 export async function closeDocument(app: App, id: number): Promise<void> {
   if (app.unsaved(id)) {
     const title = app.state.documents.find((d) => d.id === id)!.name;
@@ -551,6 +564,24 @@ export function actions(app: App): Action[] {
       const v = await app.ask({ title: "Where clone and heal copy from", submit: "Set", fields: [{ key: "x", label: "From the left (px)", value: app.source?.x ?? 0 }, { key: "y", label: "From the top (px)", value: app.source?.y ?? 0 }] });
       if (v) app.setSource(Number(v.x), Number(v.y));
     } },
+    { id: "brush-save", title: "Save brush", asks: true, run: async () => {
+      let n = 1;
+      while (app.brushes.list.some((b) => b.name === `Brush ${n}`)) n++;
+      const v = await app.ask({ title: "Save brush", submit: "Save", fields: [{ key: "name", label: "Name", value: `Brush ${n}` }] });
+      if (v) app.brushes.save(String(v.name).slice(0, 255));
+    } },
+    { id: "brush-tip", title: "Make a brush tip from the selection", needs: "document", run: () => {
+      try {
+        app.brushes.makeTip();
+        app.panels.brush = true;
+      } catch (e) {
+        app.fail(e);
+      }
+    } },
+    { id: "brush-tip-delete", title: "Delete the brush tip in use", run: () => app.options.tip ? app.brushes.removeTip(app.options.tip) : app.notice("The brush in use has a round tip, which cannot be deleted.") },
+    { id: "brush-open", title: "Open brushes from a file", asks: true, run: () => openPicker(app, "brush") },
+    { id: "brush-manage", title: "Manage brushes", asks: true, run: () => manageBrushes(app) },
+    { id: "brush-reset", title: "Reset the brush", run: () => void Object.assign(app.options, START) },
     { id: "typed-keys", title: "Shortcuts without Ctrl or Command", on: () => app.typedKeys, run: () => app.setTypedKeys(!app.typedKeys) },
     { id: "colors-swap", title: "Swap colors", keys: "X", run: () => app.setColors(app.options.back, app.options.color) },
     { id: "colors-reset", title: "Reset colors to black and white", keys: "D", run: () => app.setColors([0, 0, 0], [255, 255, 255]) },
@@ -572,10 +603,10 @@ export function actions(app: App): Action[] {
     { id: "select-border", title: "Select a band along the edge", asks: true, needs: "selection", run: () => amount(app, "Select a band along the edge", "Select", "select.border", "Width (px)", "width", 10) },
     { id: "select-layer", title: "Select the shape of the layer", needs: "pixels", run: run("select.from_layer", () => ({ id: id() })) },
     { id: "select-mask", title: "Select what the mask shows", needs: "mask", run: run("select.from_layer", () => ({ id: id(), from: "mask" })) },
-    ...(["color", "histogram", "properties", "layers"] as const).map((p): Action => ({
+    ...(["color", "brush", "histogram", "properties", "layers"] as const).map((p): Action => ({
       id: `panel-${p}`, title: `${p[0]!.toUpperCase()}${p.slice(1)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),
     })),
-    ...TOOLS.map((t): Action => ({ id: `tool-${t.name}`, title: `Tool: ${t.label}`, keys: t.key.toUpperCase(), run: () => (app.tool = t.name) })),
+    ...TOOLS.map((t): Action => ({ id: `tool-${t.name}`, title: `Tool: ${t.label}`, ...(t.key ? { keys: t.key.toUpperCase() } : {}), run: () => (app.tool = t.name) })),
   ];
 }

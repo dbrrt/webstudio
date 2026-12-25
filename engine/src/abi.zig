@@ -6,6 +6,7 @@ const Document = doc.Document;
 const commands = @import("commands.zig");
 const composite = @import("composite.zig");
 const font = @import("font.zig");
+const tips = @import("tips.zig");
 const format = @import("format.zig");
 const jobs = @import("jobs.zig");
 const paint = @import("paint.zig");
@@ -30,6 +31,7 @@ fn setResult(bytes: []u8) void {
 pub fn reset() void {
     for (0..running.len) |i| ws_job_cancel(@intCast(i));
     font.clear(gpa);
+    tips.clear(gpa);
     session.deinit();
     session = .{ .gpa = gpa };
     setResult(&.{});
@@ -401,6 +403,28 @@ fn addFont(bytes: []const u8) doc.Error!void {
 /// Makes a TrueType font available to text, until the engine is unloaded.
 export fn ws_add_font(ptr: ?[*]const u8, len: usize) u32 {
     return finish(addFont(slice(ptr, len)));
+}
+
+fn tipState(id: u32) doc.Error!void {
+    const t = tips.find(id) orelse return error.InvalidParams;
+    try json(.{ .id = t.id, .width = t.w, .height = t.h });
+}
+
+/// Makes a brush tip from the visible part of the selection, until the engine is unloaded.
+export fn ws_tip_from_document() u32 {
+    const d = session.visible() catch |e| return finish(e);
+    return finish(tipState(tips.fromDocument(gpa, d) catch |e| return finish(e)));
+}
+
+/// Adds a tip that was read with `ws_tip` before. Holds one byte for each pixel.
+export fn ws_tip_add(ptr: ?[*]const u8, len: usize, w: i32, h: i32) u32 {
+    return finish(tipState(tips.add(gpa, w, h, slice(ptr, len)) catch |e| return finish(e)));
+}
+
+export fn ws_tip(id: u32) u32 {
+    const t = tips.find(id) orelse return finish(error.InvalidParams);
+    setResult(gpa.dupe(u8, t.data) catch |e| return finish(e));
+    return 0;
 }
 
 fn strokeBegin(bytes: []const u8) doc.Error!void {

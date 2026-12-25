@@ -4,6 +4,7 @@ import { EngineError, type Doc, type Engine, type Layer, type State, type Target
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
+import { Brushes, START } from "./brushes.svelte.ts";
 import { Recorder } from "./recorder.svelte.ts";
 import { MIN_ZOOM, zoomAt } from "./view.ts";
 
@@ -12,17 +13,33 @@ const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
 export type ToolName = "hand" | "move" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "similar" | "crop"
-  | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
+  | "pencil" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
 
-export interface Options {
-  color: Color;
-  /** The second color, which waits to be swapped with the first. */
-  back: Color;
+/** What can be saved as a brush. */
+export interface BrushOptions {
   size: number;
   hardness: number;
   opacity: number;
   pressureSize: boolean;
   pressureOpacity: boolean;
+  spacing: number;
+  angle: number;
+  roundness: number;
+  scatter: number;
+  vary: number;
+  flow: number;
+  airbrush: boolean;
+  smooth: number;
+  /** The number of a tip in the engine, or 0 for a round one. */
+  tip: number;
+}
+
+export interface Options extends BrushOptions {
+  color: Color;
+  /** The second color, which waits to be swapped with the first. */
+  back: Color;
+  mirror: "none" | "across" | "down" | "both" | "turn";
+  turns: number;
   tolerance: number;
   contiguous: boolean;
   combine: "replace" | "add" | "subtract" | "intersect";
@@ -69,7 +86,7 @@ export class App {
   state: State = $state.raw({ documents: [], active: null });
   tool: ToolName = $state("hand");
   options: Options = $state({
-    color: [38, 92, 140], back: [255, 255, 255], size: 40, hardness: 0.8, opacity: 1, pressureSize: true, pressureOpacity: false,
+    color: [38, 92, 140], back: [255, 255, 255], ...START, mirror: "none", turns: 6,
     tolerance: 24, contiguous: true, combine: "replace",
     gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });
@@ -80,7 +97,7 @@ export class App {
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */
-  panels = $state({ color: true, histogram: false, properties: true, layers: true });
+  panels = $state({ color: true, brush: false, histogram: false, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
   editMask = $state(false);
   /** Whether it goes to the mask of that layer's filters. */
@@ -109,6 +126,7 @@ export class App {
   offset: [number, number] | null = null;
 
   readonly recorder: Recorder;
+  readonly brushes: Brushes;
   /** Goes up whenever the person cancels a change. */
   stops = 0;
   /** What each engine command is called. */
@@ -117,6 +135,7 @@ export class App {
   constructor(readonly engine: Engine) {
     this.titles = new Map(engine.commands().map((c) => [c.name, c.title]));
     this.recorder = new Recorder(this);
+    this.brushes = new Brushes(this);
   }
 
   get doc(): Doc | null {
@@ -308,7 +327,12 @@ export class App {
           continue;
         }
         if (/\.json$/i.test(file.name)) {
-          const names = this.recorder.open(new TextDecoder().decode(bytes));
+          const text = new TextDecoder().decode(bytes);
+          if (text.startsWith('{"webstudio_brushes"')) {
+            this.notice(`You can now use ${this.brushes.open(text).map((n) => `“${n}”`).join(", ")}, in the Brush panel.`);
+            continue;
+          }
+          const names = this.recorder.open(text);
           this.notice(`You can now play ${names.map((n) => `“${n}”`).join(", ")}, in the File menu under Recordings.`);
           continue;
         }

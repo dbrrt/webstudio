@@ -4,7 +4,7 @@ import type { Effect, Shape } from "./engine.ts";
 import type { Icon } from "./icons.ts";
 
 /** In the order of the tool strip; a new group starts at each `apart`. */
-export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon; apart?: true }[] = [
+export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; apart?: true }[] = [
   { name: "move", label: "Move", key: "v", icon: "move" },
   { name: "rectangle", label: "Box", key: "m", icon: "rectangle", apart: true },
   { name: "ellipse", label: "Oval", key: "o", icon: "ellipse" },
@@ -13,6 +13,7 @@ export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon; ap
   { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
   { name: "picker", label: "Pick", key: "i", icon: "picker" },
   { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
+  { name: "pencil", label: "Pencil", key: "f", icon: "pencil" },
   { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
   { name: "fill", label: "Fill", key: "g", icon: "fill" },
   { name: "gradient", label: "Gradient", key: "a", icon: "gradient" },
@@ -31,7 +32,7 @@ export const TOOLS: { name: ToolName; label: string; key: string; icon: Icon; ap
 
 /** Tools that work along a stroke, and what each stroke does. */
 export const STROKES: Partial<Record<ToolName, Effect>> = {
-  brush: "paint", eraser: "paint", clone: "clone", heal: "heal", dodge: "dodge", burn: "burn", blur: "blur", sharpen: "sharpen",
+  brush: "paint", pencil: "paint", eraser: "paint", clone: "clone", heal: "heal", dodge: "dodge", burn: "burn", blur: "blur", sharpen: "sharpen",
 };
 const SHAPES = { box: "rectangle", oval: "ellipse", line: "line" } as const;
 
@@ -57,6 +58,8 @@ export class Tools {
   #drag: Drag | null = null;
   #space = false;
   #serial = 0;
+  /** Where the last stroke ended, for a straight line from there. */
+  #ended: { doc: number; x: number; y: number } | null = null;
 
   constructor(readonly app: App, readonly canvas: HTMLCanvasElement, readonly overlay: SVGSVGElement) {
     canvas.addEventListener("pointerdown", (e) => this.#down(e));
@@ -123,18 +126,18 @@ export class Tools {
     const { app } = this;
     if (this.#drag && !STROKES[app.tool]) return;
     if (!app.doc || !STROKES[app.tool]) return this.overlay.replaceChildren();
-    const circle = (x: number, y: number, r: number) => {
-      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      for (const [k, v] of Object.entries({ cx: x, cy: y, r })) c.setAttribute(k, String(v));
+    const oval = (x: number, y: number, r: number, flat = 1) => {
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+      for (const [k, v] of Object.entries({ cx: x, cy: y, rx: r, ry: r * flat, transform: `rotate(${-app.options.angle} ${x} ${y})` })) c.setAttribute(k, String(v));
       return c;
     };
     const k = app.view.scale / app.dpr;
-    const marks = [circle(e.offsetX, e.offsetY, Math.max(1, (app.options.size / 2) * k))];
+    const marks = [oval(e.offsetX, e.offsetY, Math.max(1, (app.options.size / 2) * k), app.options.roundness)];
     if (app.source && (app.tool === "clone" || app.tool === "heal")) {
       // Shows where the pixels come from.
       const p = this.#at(e);
       const from = app.offset ? { x: p.x + app.offset[0], y: p.y + app.offset[1] } : app.source;
-      marks.push(circle((from.x - app.view.x) * k, (from.y - app.view.y) * k, 4));
+      marks.push(oval((from.x - app.view.x) * k, (from.y - app.view.y) * k, 4));
     }
     this.overlay.replaceChildren(...marks);
   }
@@ -311,20 +314,34 @@ export class Tools {
       app.notice("This tool works on pixels. Turn off painting on the mask first.", "error");
       return null;
     }
+    const doc = app.doc!;
+    let last: [x: number, y: number, pressure: number] = [0, 0, 1];
     const point = (m: PointerEvent) => {
       const p = this.#at(m);
-      app.engine.strokePoint(p.x, p.y, m.pointerType === "pen" ? m.pressure : 1);
+      last = [p.x, p.y, m.pointerType === "pen" ? m.pressure : 1];
+      app.engine.strokePoint(...last);
     };
+    let still = 0;
     const stop = (keep: boolean) => {
+      clearInterval(still);
+      if (keep) this.#ended = { doc: doc.id, x: last[0], y: last[1] };
       void app.endStroke(keep);
     };
     try {
       app.engine.strokeBegin({
         layer: app.layer.id, target: app.target, erase: tool === "eraser", effect, offset: app.offset ?? [0, 0], color: o.color, size: o.size, hardness: o.hardness, opacity: o.opacity,
-        pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity,
+        pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity, pencil: tool === "pencil",
+        spacing: o.spacing, angle: o.angle, roundness: o.roundness, scatter: o.scatter, vary: o.vary, seed: Math.floor(Math.random() * 2 ** 32),
+        flow: o.flow, airbrush: o.airbrush, smooth: o.smooth, tip: o.tip, mirror: o.mirror, turns: o.turns, center: [doc.width / 2, doc.height / 2],
       });
+      // With Shift, a straight line joins the last stroke to this one.
+      if (e.shiftKey && this.#ended?.doc === doc.id) app.engine.strokePoint(this.#ended.x, this.#ended.y, e.pointerType === "pen" ? e.pressure : 1);
       point(e);
       app.onFrame();
+      if (o.airbrush) still = window.setInterval(() => {
+        app.engine.strokePoint(...last);
+        app.onFrame();
+      }, 40);
     } catch (err) {
       void app.engine.strokeEnd(false).catch(() => {});
       app.fail(err);

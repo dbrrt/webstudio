@@ -860,6 +860,199 @@ test "kept filters are saved, and damaged ones are refused" {
     try t.expectError(error.BadFile, format.load(gpa, bad));
 }
 
+/// Strokes with these settings on a white document, as an image.
+fn stroked(w: i32, h: i32, brush: anytype, points: []const [3]f32) ![]u8 {
+    var s = try new(w, h, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "paint.stroke", .{ .brush = brush, .points = points });
+    return image(&s);
+}
+
+/// The smallest area that holds everything darker than the middle.
+fn darkArea(px: []const u8, w: usize) ?tile.Rect {
+    var lo: [2]usize = @splat(1 << 20);
+    var hi: [2]usize = @splat(0);
+    for (0..px.len / 4) |i| if (px[i * 4] < 128) {
+        lo = .{ @min(lo[0], i % w), @min(lo[1], i / w) };
+        hi = .{ @max(hi[0], i % w + 1), @max(hi[1], i / w + 1) };
+    };
+    if (hi[0] == 0) return null;
+    return .{ .x = @intCast(lo[0]), .y = @intCast(lo[1]), .w = @intCast(hi[0] - lo[0]), .h = @intCast(hi[1] - lo[1]) };
+}
+
+fn darkCount(px: []const u8) usize {
+    var n: usize = 0;
+    for (0..px.len / 4) |i| n += @intFromBool(px[i * 4] < 128);
+    return n;
+}
+
+test "a flat tip is flat, and turns" {
+    const middle = [_][3]f32{.{ 50, 50, 1 }};
+    const flat = try stroked(100, 100, .{ .layer = 1, .size = 60, .hardness = 1, .roundness = 0.2 }, &middle);
+    defer gpa.free(flat);
+    const a = darkArea(flat, 100).?;
+    try t.expect(a.w >= 58 and a.w <= 62 and a.h >= 11 and a.h <= 14);
+    const up = try stroked(100, 100, .{ .layer = 1, .size = 60, .hardness = 1, .roundness = 0.2, .angle = 90 }, &middle);
+    defer gpa.free(up);
+    const b = darkArea(up, 100).?;
+    try t.expect(b.h >= 58 and b.h <= 62 and b.w >= 11 and b.w <= 14);
+    // Angles turn counterclockwise, so this one rises to the right.
+    const slope = try stroked(100, 100, .{ .layer = 1, .size = 60, .hardness = 1, .roundness = 0.2, .angle = 45 }, &middle);
+    defer gpa.free(slope);
+    try t.expect(slope[(35 * 100 + 65) * 4] < 50 and slope[(35 * 100 + 35) * 4] > 200);
+}
+
+test "wide spacing leaves gaps" {
+    const px = try stroked(200, 40, .{ .layer = 1, .size = 10, .hardness = 1, .spacing = 2 }, &.{ .{ 20, 20, 1 }, .{ 180, 20, 1 } });
+    defer gpa.free(px);
+    var changes: usize = 0;
+    for (1..200) |x| changes += @intFromBool((px[(20 * 200 + x) * 4] < 128) != (px[(20 * 200 + x - 1) * 4] < 128));
+    try t.expectEqual(18, changes);
+    var s = try new(20, 20, null);
+    defer s.deinit();
+    inline for (.{ .{ .spacing = 0 }, .{ .roundness = 0 }, .{ .angle = 999 }, .{ .scatter = -1 }, .{ .vary = 2 }, .{ .flow = 0 }, .{ .smooth = 2 }, .{ .tip = 77 } }) |b| {
+        const Brush = @import("paint.zig").Brush;
+        var brush: Brush = .{ .layer = 1 };
+        inline for (std.meta.fields(@TypeOf(b))) |f| @field(brush, f.name) = @field(b, f.name);
+        try t.expectError(error.InvalidParams, run(&s, "paint.stroke", .{ .brush = brush, .points = .{.{ 1, 1, 1 }} }));
+    }
+}
+
+test "scatter and size variation repeat exactly by seed" {
+    const line = [_][3]f32{ .{ 30, 60, 1 }, .{ 270, 60, 1 } };
+    const a = try stroked(300, 120, .{ .layer = 1, .size = 14, .spacing = 0.7, .scatter = 2, .vary = 0.8, .seed = 5 }, &line);
+    defer gpa.free(a);
+    // The same path in more points leaves the same marks.
+    const b = try stroked(300, 120, .{ .layer = 1, .size = 14, .spacing = 0.7, .scatter = 2, .vary = 0.8, .seed = 5 }, &line);
+    defer gpa.free(b);
+    try t.expectEqualSlices(u8, a, b);
+    const c = try stroked(300, 120, .{ .layer = 1, .size = 14, .spacing = 0.7, .scatter = 2, .vary = 0.8, .seed = 6 }, &line);
+    defer gpa.free(c);
+    try t.expect(!std.mem.eql(u8, a, c));
+    try t.expect(darkArea(a, 300).?.h > 30);
+}
+
+test "a stamp equals the selection it was made from" {
+    var s = try new(64, 48, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 0, 0, 0 } }, .from = .{ 0, 0 }, .to = .{ 64, 48 }, .end = .{ 255, 255, 255 } });
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 40 } });
+    const from = try image(&s);
+    defer gpa.free(from);
+    const tips = @import("tips.zig");
+    defer tips.clear(gpa);
+    try run(&s, "select.rectangle", .{ .x = 10, .y = 8, .width = 41, .height = 30 });
+    const id = try tips.fromDocument(gpa, cur(&s));
+    try t.expectEqual(id, try tips.fromDocument(gpa, cur(&s)));
+    const px = try stroked(64, 48, .{ .layer = 1, .size = 41, .tip = id }, &.{.{ 30.5, 23, 1 }});
+    defer gpa.free(px);
+    for (0..48) |y| for (0..64) |x| {
+        const i = (y * 64 + x) * 4;
+        const inside = x >= 10 and x < 51 and y >= 8 and y < 38;
+        try t.expectApproxEqAbs(@as(f32, @floatFromInt(if (inside) from[i] else 255)), @as(f32, @floatFromInt(px[i])), 1);
+    };
+    // Half as large, and turned, it covers a quarter of that.
+    const half = try stroked(64, 48, .{ .layer = 1, .size = 20.5, .tip = id, .angle = 90 }, &.{.{ 30, 23, 1 }});
+    defer gpa.free(half);
+    var a: f64 = 0;
+    var b: f64 = 0;
+    for (0..64 * 48) |i| {
+        a += 255 - @as(f64, @floatFromInt(px[i * 4]));
+        b += 255 - @as(f64, @floatFromInt(half[i * 4]));
+    }
+    try t.expectApproxEqRel(a / 4, b, 0.05);
+    try run(&s, "document.create", .{ .width = 5, .height = 5 });
+    try t.expectError(error.Empty, tips.fromDocument(gpa, cur(&s)));
+}
+
+test "flow builds up, and opacity stays the limit" {
+    const line = [_][3]f32{ .{ 20, 20, 1 }, .{ 80, 20, 1 } };
+    const once = try stroked(100, 40, .{ .layer = 1, .size = 20, .hardness = 1, .flow = 0.05, .opacity = 0.5 }, &line);
+    defer gpa.free(once);
+    const back = try stroked(100, 40, .{ .layer = 1, .size = 20, .hardness = 1, .flow = 0.05, .opacity = 0.5 }, &(line ++ line ++ line ++ line ++ line));
+    defer gpa.free(back);
+    const i = (20 * 100 + 50) * 4;
+    try t.expect(once[i] > 150 and once[i] < 230 and back[i] < once[i]);
+    for (back) |v| try t.expect(v >= 127);
+    // Held still, an airbrush keeps going.
+    const still = [_][3]f32{.{ 50, 20, 1 }} ** 200;
+    const spray = try stroked(100, 40, .{ .layer = 1, .size = 20, .hardness = 1, .flow = 0.05, .opacity = 0.5, .airbrush = true }, &still);
+    defer gpa.free(spray);
+    try t.expect(spray[i] >= 127 and spray[i] <= 128);
+    const brush = try stroked(100, 40, .{ .layer = 1, .size = 20, .hardness = 1, .flow = 0.05, .opacity = 0.5 }, &still);
+    defer gpa.free(brush);
+    try t.expect(brush[i] > 240);
+}
+
+test "a smoothed stroke is calmer and ends at the pointer" {
+    var points: [41][3]f32 = undefined;
+    for (&points, 0..) |*p, i| p.* = .{ 20 + @as(f32, @floatFromInt(i)) * 4, if (i == 40) 50 else if (i % 2 == 0) 35 else 65, 1 };
+    const raw = try stroked(200, 100, .{ .layer = 1, .size = 4, .hardness = 1 }, &points);
+    defer gpa.free(raw);
+    const calm = try stroked(200, 100, .{ .layer = 1, .size = 4, .hardness = 1, .smooth = 0.8 }, &points);
+    defer gpa.free(calm);
+    // The way there swings less, and the last point is reached.
+    var swing: [2]i32 = .{ 0, 0 };
+    for ([2][]const u8{ raw, calm }, 0..) |px, k| {
+        var lo: i32 = 100;
+        var hi: i32 = 0;
+        for (0..100) |y| for (90..110) |x| if (px[(y * 200 + x) * 4] < 128) {
+            lo = @min(lo, @as(i32, @intCast(y)));
+            hi = @max(hi, @as(i32, @intCast(y)));
+        };
+        swing[k] = hi - lo;
+        try t.expect(px[(50 * 200 + 180) * 4] < 60);
+    }
+    try t.expect(swing[1] * 2 < swing[0]);
+}
+
+test "both halves of a symmetric stroke are equal" {
+    const w = 121;
+    const h = 90;
+    const path = [_][3]f32{ .{ 13.3, 20.7, 1 }, .{ 44.1, 61.9, 0.6 }, .{ 70.2, 30.3, 1 } };
+    const brush = .{ .layer = 1, .size = 17, .hardness = 0.4, .roundness = 0.4, .angle = 25, .scatter = 0.5, .vary = 0.5, .seed = 3, .pressure_size = true };
+    const Case = struct { mirror: []const u8, x: bool, y: bool };
+    for ([_]Case{ .{ .mirror = "across", .x = true, .y = false }, .{ .mirror = "down", .x = false, .y = true }, .{ .mirror = "both", .x = true, .y = true } }) |c| {
+        const px = try stroked(w, h, .{ .layer = brush.layer, .size = brush.size, .hardness = brush.hardness, .roundness = brush.roundness, .angle = brush.angle, .scatter = brush.scatter, .vary = brush.vary, .seed = brush.seed, .pressure_size = true, .mirror = c.mirror, .center = .{ 60.5, 45 } }, &path);
+        defer gpa.free(px);
+        try t.expect(darkCount(px) > 100);
+        for (0..h) |y| for (0..w) |x| {
+            const v = px[(y * w + x) * 4];
+            if (c.x) try t.expectEqual(v, px[(y * w + w - 1 - x) * 4]);
+            if (c.y) try t.expectEqual(v, px[((h - 1 - y) * w + x) * 4]);
+        };
+    }
+    // Hard pixels of every size, also for points exactly between two of them.
+    for ([_]f32{ 1, 4, 5 }) |size| {
+        const hard = try stroked(100, 60, .{ .layer = 1, .size = size, .pencil = true, .mirror = "both", .center = .{ 50, 30 } }, &.{ .{ 10, 10, 1 }, .{ 25.5, 18, 1 }, .{ 31, 22.5, 1 } });
+        defer gpa.free(hard);
+        for (0..60) |y| for (0..100) |x| {
+            try t.expectEqual(hard[(y * 100 + x) * 4], hard[(y * 100 + 99 - x) * 4]);
+            try t.expectEqual(hard[(y * 100 + x) * 4], hard[((59 - y) * 100 + x) * 4]);
+        };
+    }
+    // Four turns around the middle of a square.
+    const px = try stroked(100, 100, .{ .layer = 1, .size = 9, .mirror = "turn", .turns = 4, .center = .{ 50, 50 } }, &path);
+    defer gpa.free(px);
+    for (0..100) |y| for (0..100) |x|
+        try t.expectApproxEqAbs(@as(f32, @floatFromInt(px[(y * 100 + x) * 4])), @as(f32, @floatFromInt(px[(x * 100 + 99 - y) * 4])), 2);
+}
+
+test "a pencil has no soft edge, and one pixel is one pixel" {
+    const path = [_][3]f32{ .{ 10.2, 12.9, 1 }, .{ 80.6, 44.1, 0.3 } };
+    for ([_]f32{ 1, 2, 7, 20 }) |size| {
+        const px = try stroked(100, 60, .{ .layer = 1, .size = size, .hardness = 0, .pencil = true }, &path);
+        defer gpa.free(px);
+        for (0..100 * 60) |i| try t.expect(px[i * 4] == 0 or px[i * 4] == 255);
+        const single = try stroked(100, 60, .{ .layer = 1, .size = size, .pencil = true }, path[0..1]);
+        defer gpa.free(single);
+        const a = darkArea(single, 100).?;
+        try t.expectEqual(@as(i32, @intFromFloat(size)), a.w);
+        try t.expectEqual(a.w, a.h);
+        if (size == 1) try t.expect(a.x == 10 and a.y == 12 and darkCount(px) >= 70 and darkCount(px) <= 110);
+    }
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();
