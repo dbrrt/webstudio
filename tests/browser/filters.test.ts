@@ -67,6 +67,21 @@ test("every filter works with the settings its form starts with", async () => {
   }
 });
 
+test("the last filter can be repeated with the same settings", async () => {
+  await halves();
+  await act("filter-noise");
+  await page.wait("the preview", () => (globalThis as any).webstudio.app.doc.undo === "Add noise");
+  await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
+  await page.wait("the form to close", () => !document.querySelector("dialog"));
+  const all = () => page.run(() => [...(globalThis as any).webstudio.app.engine.composite(0, 0, 200, 20)].join());
+  const once = await all();
+  await command("history.undo");
+  await page.run(() => document.querySelector<HTMLElement>("#canvas")!.focus());
+  await page.run(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true })));
+  await page.wait("the change", () => (globalThis as any).webstudio.app.doc.undo === "Add noise");
+  expect(await all()).toBe(once);
+});
+
 test("filters without settings run at once", async () => {
   await halves();
   await act("filter-find_edges");

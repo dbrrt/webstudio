@@ -73,6 +73,8 @@ export class App {
     tolerance: 24, contiguous: true, combine: "replace",
     gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
   });
+  /** The filter used last, with its settings. */
+  lastFilter: { command: string; settings?: object } | null = null;
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */

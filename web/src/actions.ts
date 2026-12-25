@@ -75,6 +75,20 @@ export const NEW_ADJUSTMENTS: Record<string, Settings> = {
   "Gradient map": { gradient_map: { from: [0, 0, 0], to: [255, 255, 255] } },
 };
 
+/** Settings for sharpening, by what the image is for. */
+const SHARPEN: Record<string, object> = {
+  Screens: { amount: 70, radius: 0.8, threshold: 2 },
+  Print: { amount: 130, radius: 1.8, threshold: 3 },
+  Portraits: { amount: 60, radius: 1.5, threshold: 10 },
+  "Soft photos": { amount: 180, radius: 3, threshold: 4 },
+};
+
+/** Turns what a form holds into settings that the engine knows. */
+function settings({ preset, weights, ...v }: Values): object {
+  if (preset) Object.assign(v, SHARPEN[String(preset)]);
+  return weights === undefined ? v : { ...v, weights: String(weights).split(/[\s,;]+/).filter(Boolean).map(Number) };
+}
+
 export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
   { id: "gaussian_blur", title: "Gaussian blur", fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 0.1, max: 250, step: 0.1 }] },
   { id: "motion_blur", title: "Motion blur", fields: [
@@ -88,8 +102,18 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
   { id: "lens_blur", title: "Lens blur", fields: [
     { key: "radius", label: "Radius (px)", value: 8, min: 1, max: 100 }, { key: "glow", label: "Bright spots (%)", value: 40, min: 0, max: 100 }] },
   { id: "sharpen", title: "Sharpen", fields: [
+    { key: "preset", label: "Made for", value: "", options: [["", "The values below"], ...Object.keys(SHARPEN).map((k): [string, string] => [k, k])] },
     { key: "amount", label: "Amount (%)", value: 80, min: 0, max: 500 }, { key: "radius", label: "Radius (px)", value: 1.5, min: 0.1, max: 250, step: 0.1 },
     { key: "threshold", label: "Ignore differences below", value: 0, min: 0, max: 255 }] },
+  { id: "smart_sharpen", title: "Smart sharpen", fields: [
+    { key: "amount", label: "Amount (%)", value: 150, min: 0, max: 500 }, { key: "radius", label: "Radius (px)", value: 1.5, min: 0.1, max: 250, step: 0.1 },
+    { key: "halo", label: "Largest halo", value: 4, min: 0, max: 255 }] },
+  { id: "high_pass", title: "High pass", fields: [{ key: "radius", label: "Radius (px)", value: 10, min: 0.1, max: 250, step: 0.1 }] },
+  { id: "kernel", title: "Own kernel", fields: [
+    { key: "weights", label: "5 rows of 5 weights", value: "0 0 0 0 0, 0 0 -1 0 0, 0 -1 5 -1 0, 0 0 -1 0 0, 0 0 0 0 0" },
+    { key: "divisor", label: "Divide by", value: 1, min: 0.001, max: 100000, step: 0.001 }, { key: "add", label: "Then add", value: 0, min: -255, max: 255 }] },
+  { id: "reduce_noise", title: "Reduce noise", fields: [
+    { key: "strength", label: "Lightness (%)", value: 40, min: 0, max: 100 }, { key: "color", label: "Color (%)", value: 60, min: 0, max: 100 }] },
   { id: "noise", title: "Add noise", fields: [{ key: "amount", label: "Amount (%)", value: 10, min: 0, max: 100 }, { key: "gray", label: "Same for all colors", value: true }] },
   { id: "median", title: "Reduce specks", fields: [{ key: "radius", label: "Radius (px)", value: 2, min: 1, max: 20 }] },
   { id: "pixelate", title: "Pixelate", fields: [{ key: "size", label: "Block size (px)", value: 12, min: 2, max: 1000 }] },
@@ -103,7 +127,7 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
 ];
 
 /** Shows a form whose values take effect on the image while it is open. */
-async function withPreview(app: App, question: Question, command: string, params: (v: Values) => object): Promise<void> {
+async function withPreview(app: App, question: Question, command: string, params: (v: Values) => object): Promise<Values | null> {
   // The values on screen, and those being worked on.
   let shown = "";
   let next = "";
@@ -134,13 +158,18 @@ async function withPreview(app: App, question: Question, command: string, params
     next = "";
     if (shown) app.run("history.undo");
   }
+  return v;
 }
 
 async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
   const on = { layer: app.layer!.id, target: app.target };
-  if (!f.fields.length) return void (await app.change(`filter.${f.id}`, on));
+  if (!f.fields.length) {
+    app.lastFilter = { command: `filter.${f.id}` };
+    return void (await app.change(`filter.${f.id}`, on));
+  }
   const extra = f.id === "noise" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
-  await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (v) => ({ ...on, settings: { ...v, ...extra } }));
+  const v = await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (now) => ({ ...on, settings: { ...settings(now), ...extra } }));
+  if (v) app.lastFilter = { command: `filter.${f.id}`, settings: { ...settings(v), ...extra } };
 }
 
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "lookup"): void {
@@ -409,6 +438,11 @@ export function actions(app: App): Action[] {
     })),
     { id: "match-colors", title: "Match colors of another layer", asks: true, needs: "pixels", run: () => matchColors(app) },
     ...FILTERS.map((f): Action => ({ id: `filter-${f.id}`, title: f.title, needs: "layer", ...(f.fields.length ? { asks: true } : {}), run: () => filter(app, f) })),
+    { id: "filter-last", title: "Repeat the last filter", keys: "Mod+Shift+F", needs: "layer", run: () => {
+      if (!app.lastFilter) return app.notice("No filter was used yet.");
+      const { command, settings } = app.lastFilter;
+      return app.change(command, { layer: id(), target: app.target, ...(settings && { settings }) });
+    } },
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },

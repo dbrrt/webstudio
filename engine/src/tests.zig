@@ -378,6 +378,81 @@ test "lens blur turns a dot into a disc" {
     for ([_][2]i32{ .{ 0, 0 }, .{ 60, 60 }, .{ 20, 41 } }) |q| try t.expectEqual([4]u8{ 250, 130, 201, 255 }, try pixel(&s, q[0], q[1]));
 }
 
+test "high pass keeps only edges" {
+    var s = try halves(60, 20);
+    defer s.deinit();
+    try run(&s, "filter.high_pass", .{ .layer = 1, .settings = .{ .radius = 3 } });
+    for ([_]i32{ 2, 57 }) |x| try t.expectEqual([4]u8{ 128, 128, 128, 255 }, try pixel(&s, x, 10));
+    try t.expect((try pixel(&s, 29, 10))[0] < 60 and (try pixel(&s, 30, 10))[0] > 196);
+}
+
+test "reducing noise keeps edges, and color noise goes on its own" {
+    var s = try halves(40, 20);
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 8, .gray = false, .seed = 2 } });
+    const noisy = try image(&s);
+    defer gpa.free(noisy);
+    try run(&s, "filter.reduce_noise", .{ .layer = 1, .settings = .{ .strength = 0, .color = 0 } });
+    const same = try image(&s);
+    defer gpa.free(same);
+    for (noisy, same) |a, b| try t.expect(@abs(@as(i32, a) - b) <= 1);
+    try run(&s, "filter.reduce_noise", .{ .layer = 1, .settings = .{ .strength = 60, .color = 100 } });
+    const calm = try image(&s);
+    defer gpa.free(calm);
+    try t.expect(roughness(calm, 40, 0, 19) < roughness(noisy, 40, 0, 19) / 2);
+    try t.expect(roughness(calm, 40, 20, 39) < roughness(noisy, 40, 20, 39) / 2);
+    try t.expect(calm[(10 * 40 + 19) * 4] < 25 and calm[(10 * 40 + 20) * 4] > 230);
+    var before: u32 = 0;
+    var after: u32 = 0;
+    for (0..800) |i| {
+        before += @abs(@as(i32, noisy[i * 4]) - noisy[i * 4 + 1]);
+        after += @abs(@as(i32, calm[i * 4]) - calm[i * 4 + 1]);
+    }
+    try t.expect(after < before / 2);
+}
+
+test "smart sharpening has no halo above its limit" {
+    var s = try new(60, 20, .{ 180, 180, 180 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 30, .height = 20 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 80, 80, 80 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "filter.gaussian_blur", .{ .layer = 1, .settings = .{ .radius = 1.5 } });
+    const soft = try image(&s);
+    defer gpa.free(soft);
+    for ([_]u8{ 0, 10 }) |halo| {
+        try run(&s, "filter.smart_sharpen", .{ .layer = 1, .settings = .{ .radius = 2, .amount = 300, .halo = halo } });
+        const sharp = try image(&s);
+        defer gpa.free(sharp);
+        for (0..1200) |i| try t.expect(sharp[i * 4] >= 80 - halo and sharp[i * 4] <= 180 + halo);
+        const at = (10 * 60 + 29) * 4;
+        try t.expect(sharp[at + 4] - sharp[at] > (soft[at + 4] - soft[at]) + 10);
+        try s.undo();
+    }
+}
+
+test "a kernel of one's own" {
+    var s = try new(20, 20, .{ 90, 120, 30 });
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 50, .gray = false } });
+    try run(&s, "layer.set", .{ .id = 1, .opacity = 0.99 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    var w: [25]f32 = @splat(0);
+    w[12] = 1;
+    try run(&s, "filter.kernel", .{ .layer = 1, .settings = .{ .weights = w } });
+    const same = try image(&s);
+    defer gpa.free(same);
+    try t.expectEqualSlices(u8, before, same);
+    // Shifts by two, and then adds and divides.
+    w[12] = 0;
+    w[14] = 3;
+    const from = cur(&s).nodes.items[0].pixels.rgba(12, 9);
+    try run(&s, "filter.kernel", .{ .layer = 1, .settings = .{ .weights = w, .divisor = 6, .add = 10 } });
+    for (cur(&s).nodes.items[0].pixels.rgba(10, 9)[0..3], from[0..3]) |a, b| try t.expect(@abs(@as(f32, @floatFromInt(a)) - 10 - @as(f32, @floatFromInt(b)) / 2) <= 0.51);
+    try t.expectError(error.InvalidParams, run(&s, "filter.kernel", .{ .layer = 1, .settings = .{ .weights = w, .divisor = 0 } }));
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

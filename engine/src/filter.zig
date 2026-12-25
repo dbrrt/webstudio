@@ -32,6 +32,14 @@ pub const Filter = union(enum) {
     radial_blur: struct { way: enum { spin, zoom } = .spin, amount: f32 = 20, x: f32 = 50, y: f32 = 50 },
     /// Spreads every pixel over a disc, as a lens does. With `glow`, in percent, bright spots outshine the rest.
     lens_blur: struct { radius: i32 = 8, glow: f32 = 40 },
+    /// What a blur would take away, around middle gray.
+    high_pass: struct { radius: f32 = 10 },
+    /// Both in percent: `strength` for lightness, `color` for specks of other colors.
+    reduce_noise: struct { strength: f32 = 40, color: f32 = 60 },
+    /// Like `sharpen`, but colors go at most `halo`, in 0..255, beyond those right around them.
+    smart_sharpen: struct { radius: f32 = 1.5, amount: f32 = 150, halo: f32 = 4 },
+    /// Five rows of five weights around each pixel. The sum is divided by `divisor`, and then `add` is added.
+    kernel: struct { weights: [25]f32 = @as([12]f32, @splat(0)) ++ [1]f32{1} ++ @as([12]f32, @splat(0)), divisor: f32 = 1, add: f32 = 0 },
     /// Light comes from `angle`. `amount` in percent.
     emboss: struct { angle: f32 = 135, height: f32 = 2, amount: f32 = 100 },
 
@@ -53,6 +61,13 @@ pub const Filter = union(enum) {
             .box_blur => |v| v.radius >= 1 and v.radius <= 250,
             .radial_blur => |v| in(v.amount, 0, 100) and in(v.x, 0, 100) and in(v.y, 0, 100),
             .lens_blur => |v| v.radius >= 1 and v.radius <= 100 and in(v.glow, 0, 100),
+            .high_pass => |v| in(v.radius, 0.1, 250),
+            .reduce_noise => |v| in(v.strength, 0, 100) and in(v.color, 0, 100),
+            .smart_sharpen => |v| in(v.radius, 0.1, 250) and in(v.amount, 0, 500) and in(v.halo, 0, 255),
+            .kernel => |v| {
+                for (v.weights) |w| if (!in(w, -1000, 1000)) return false;
+                return in(@abs(v.divisor), 0.001, 100_000) and in(v.add, -255, 255);
+            },
             .surface_blur => |v| v.radius >= 1 and v.radius <= 50 and in(v.threshold, 1, 255),
             .emboss => |v| in(v.angle, -360, 360) and in(v.height, 1, 20) and in(v.amount, 0, 500),
         };
@@ -77,7 +92,7 @@ pub const Filter = union(enum) {
     /// Whether neighbours are compared by their straight colors, so that those are stored.
     fn compares(f: Filter) bool {
         return switch (f) {
-            .median, .surface_blur => true,
+            .median, .surface_blur, .reduce_noise, .kernel => true,
             else => false,
         };
     }
@@ -95,6 +110,10 @@ pub const Filter = union(enum) {
             .find_edges => 1,
             .box_blur => |v| v.radius,
             .radial_blur => 0,
+            .high_pass => |v| Box.of(v.radius).reach(),
+            .smart_sharpen => |v| Box.of(v.radius).reach(),
+            .reduce_noise => 3,
+            .kernel => 2,
             .lens_blur => |v| v.radius,
             .surface_blur => |v| v.radius,
             .emboss => |v| @intFromFloat(@ceil(v.height)),
@@ -254,6 +273,8 @@ pub fn ratio(at: usize, of: usize) f64 {
 const Source = struct {
     r: Rect,
     px: []Px,
+    /// The same before a blur, for filters that need both.
+    before: []Px = &.{},
     /// Whether the edge repeats outward. Otherwise everything outside is transparent.
     clamp: bool,
 
@@ -365,6 +386,7 @@ pub const Run = struct {
 
     pub fn deinit(r: *Run, gpa: Allocator) void {
         gpa.free(r.src.px);
+        gpa.free(r.src.before);
         if (r.blur) |*b| b.deinit(gpa);
         r.taps.deinit(gpa);
     }
@@ -432,9 +454,10 @@ pub const Run = struct {
     fn prepare(r: *Run, gpa: Allocator, n: *const doc.Node) !bool {
         const src = &r.src;
         switch (r.f) {
-            .gaussian_blur, .sharpen, .shadows_highlights, .box_blur => {
+            .gaussian_blur, .sharpen, .shadows_highlights, .box_blur, .high_pass, .smart_sharpen => {
+                if (r.f == .smart_sharpen and src.before.len == 0) src.before = try gpa.dupe(Px, src.px);
                 const box: Box = switch (r.f) {
-                    inline .gaussian_blur, .sharpen, .shadows_highlights => |v| .of(v.radius),
+                    inline .gaussian_blur, .sharpen, .shadows_highlights, .high_pass, .smart_sharpen => |v| .of(v.radius),
                     .box_blur => |v| .{ .half = @intCast(v.radius), .edge = 0, .passes = 1 },
                     else => unreachable,
                 };
@@ -471,7 +494,7 @@ pub const Run = struct {
         const rows: i32 = switch (r.f) {
             .motion_blur => |v| if (v.distance > 40) 16 else 64,
             .median => |v| if (v.radius > 4) 8 else 32,
-            .surface_blur, .radial_blur, .lens_blur => 16,
+            .surface_blur, .radial_blur, .lens_blur, .reduce_noise => 16,
             else => 128,
         };
         return r.area.intersect(.{
@@ -560,6 +583,72 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
                 o.* = if (@abs(b - s) < v.threshold) b else b + (b - s) * v.amount / 100;
             }
             return colored(c, old);
+        },
+        .smart_sharpen => {
+            const soft = straight(src.at(x, y));
+            const was: Source = .{ .r = src.r, .px = src.before, .clamp = src.clamp };
+            var lo: F = @splat(255);
+            var hi: F = @splat(0);
+            for (0..9) |i| {
+                const q = was.at(x + @as(i32, @intCast(i % 3)) - 1, y + @as(i32, @intCast(i / 3)) - 1);
+                if (q[3] == 0) continue;
+                const c: F = straight(q);
+                lo = @min(lo, c);
+                hi = @max(hi, c);
+            }
+            const least: [4]f32 = lo;
+            const most: [4]f32 = hi;
+            var c: [3]f32 = undefined;
+            for (&c, old[0..3], soft[0..3], 0..) |*o, q, s, i| {
+                const b: f32 = @floatFromInt(q);
+                o.* = std.math.clamp(b + (b - s) * v.amount / 100, @min(b, least[i] - v.halo), @max(b, most[i] + v.halo));
+            }
+            return colored(c, old);
+        },
+        .high_pass => {
+            const soft = straight(src.at(x, y));
+            var c: [3]f32 = undefined;
+            for (&c, old[0..3], soft[0..3]) |*o, q, s| o.* = 128 + @as(f32, @floatFromInt(q)) - s;
+            return colored(c, old);
+        },
+        .kernel => {
+            var sum: @Vector(3, f32) = @splat(0);
+            for (v.weights, 0..) |w, i| {
+                if (w == 0) continue;
+                const q = src.at(x + @as(i32, @intCast(i % 5)) - 2, y + @as(i32, @intCast(i / 5)) - 2);
+                // Nothing has no color, so the pixel's own takes its place.
+                const c: @Vector(3, u16) = if (q[3] == 0) @as(@Vector(3, u8), old[0..3].*) else q[0..3].*;
+                sum += @as(@Vector(3, f32), @floatFromInt(c)) * @as(@Vector(3, f32), @splat(w));
+            }
+            return colored(sum / @as(@Vector(3, f32), @splat(v.divisor)) + @as(@Vector(3, f32), @splat(v.add)), old);
+        },
+        .reduce_noise => {
+            // Lightness is averaged where it is similar, and color over a wider range of lightness.
+            const shares: @Vector(3, f32) = .{ 0.3, 0.59, 0.11 };
+            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            const light = @reduce(.Add, own * shares);
+            const near = @max(0.01, v.strength);
+            var sum: f32 = 0;
+            var total: f32 = 0;
+            var tint: @Vector(3, f32) = @splat(0);
+            var tints: f32 = 0;
+            for (0..49) |i| {
+                const q = src.at(x + @as(i32, @intCast(i % 7)) - 3, y + @as(i32, @intCast(i / 7)) - 3);
+                if (q[3] == 0) continue;
+                const c: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u16), q[0..3].*));
+                const l = @reduce(.Add, c * shares);
+                const far = @abs(l - light);
+                const k = @max(0, 1 - far / near);
+                sum += k * l;
+                total += k;
+                const m = @max(0, 1 - far / 80);
+                tint += (c - @as(@Vector(3, f32), @splat(l))) * @as(@Vector(3, f32), @splat(m));
+                tints += m;
+            }
+            if (total == 0) return load(old);
+            const mine = own - @as(@Vector(3, f32), @splat(light));
+            const calm = tint / @as(@Vector(3, f32), @splat(tints));
+            return colored(@as(@Vector(3, f32), @splat(sum / total)) + mine + (calm - mine) * @as(@Vector(3, f32), @splat(v.color / 100)), old);
         },
         .shadows_highlights => {
             const around = straight(src.at(x, y));
