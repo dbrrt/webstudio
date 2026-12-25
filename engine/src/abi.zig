@@ -73,7 +73,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 3;
+    return 4;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -308,6 +308,22 @@ fn compositeArea(r: tile.Rect) doc.Error!void {
 export fn ws_composite(x: i32, y: i32, w: i32, h: i32) u32 {
     if (@abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return finish(error.InvalidParams);
     return finish(compositeArea(.{ .x = x, .y = y, .w = w, .h = h }));
+}
+
+fn histogram(r: tile.Rect) doc.Error!void {
+    try doc.checkSize(r.w, r.h);
+    const out = try gpa.alloc(u8, @sizeOf(composite.Counts));
+    errdefer gpa.free(out);
+    var c: composite.Counts = @splat(@splat(0));
+    try composite.countIn(gpa, try session.visible(), r, &c);
+    @memcpy(out, std.mem.asBytes(&c));
+    setResult(out);
+}
+
+/// Counts the values in an area: 256 numbers each for red, green, blue and lightness.
+export fn ws_histogram(x: i32, y: i32, w: i32, h: i32) u32 {
+    if (@abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return finish(error.InvalidParams);
+    return finish(histogram(.{ .x = x, .y = y, .w = w, .h = h }));
 }
 
 fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {

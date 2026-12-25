@@ -104,6 +104,25 @@ test "blend modes" {
     try t.expectApproxEqAbs(bl.lum(s), bl.lum(bl.blend(.luminosity, b, s)), 1e-4);
 }
 
+test "a histogram counts every visible pixel once" {
+    var s = try new(300, 20, null);
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 290, .height = 10 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 10, 20, 200 } });
+    try run(&s, "select.none", .{});
+    var c: composite.Counts = @splat(@splat(0));
+    try composite.countIn(gpa, cur(&s), .{ .x = 0, .y = 0, .w = 256, .h = 20 }, &c);
+    try composite.countIn(gpa, cur(&s), .{ .x = 256, .y = 0, .w = 44, .h = 20 }, &c);
+    try t.expectEqual([3]u32{ 2900, 2900, 2900 }, .{ c[0][10], c[1][20], c[2][200] });
+    // The lightness of the color: 0.3 * 10 + 0.59 * 20 + 0.11 * 200 = 36.8.
+    try t.expectEqual(2900, c[3][37]);
+    for (c) |channel| {
+        var sum: u32 = 0;
+        for (channel) |v| sum += v;
+        try t.expectEqual(2900, sum);
+    }
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

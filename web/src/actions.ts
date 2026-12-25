@@ -453,7 +453,7 @@ export function actions(app: App): Action[] {
     { id: "select-border", title: "Select a band along the edge", asks: true, needs: "selection", run: () => amount(app, "Select a band along the edge", "Select", "select.border", "Width (px)", "width", 10) },
     { id: "select-layer", title: "Select the shape of the layer", needs: "pixels", run: run("select.from_layer", () => ({ id: id() })) },
     { id: "select-mask", title: "Select what the mask shows", needs: "mask", run: run("select.from_layer", () => ({ id: id(), from: "mask" })) },
-    ...(["color", "properties", "layers"] as const).map((p): Action => ({
+    ...(["color", "histogram", "properties", "layers"] as const).map((p): Action => ({
       id: `panel-${p}`, title: `${p[0]!.toUpperCase()}${p.slice(1)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),
     })),

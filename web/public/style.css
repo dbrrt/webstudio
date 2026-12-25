@@ -138,3 +138,6 @@ kbd { font: inherit; color: var(--quiet); }
   #panels { width: auto; border-inline-start: 0; border-top: 1px solid var(--line); }
 }
 .gradient { height: 16px; border: 1px solid var(--line, currentColor); border-radius: 3px; }
+.histogram { width: 100%; height: 90px; background: var(--workspace); }
+.histogram path { mix-blend-mode: screen; opacity: 0.8; }
+.histogram .red { fill: #c0392b; } .histogram .green { fill: #27803f; } .histogram .blue { fill: #2f5fc4; } .histogram .light { fill: none; stroke: var(--ink); vector-effect: non-scaling-stroke; }

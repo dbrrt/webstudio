@@ -76,7 +76,7 @@ export class App {
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */
-  panels = $state({ color: true, properties: true, layers: true });
+  panels = $state({ color: true, histogram: false, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
   editMask = $state(false);
   dialog: Dialog | null = $state.raw(null);

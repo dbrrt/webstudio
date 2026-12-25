@@ -187,6 +187,23 @@ pub fn render(gpa: Allocator, d: *const Document, r: Rect, out: []u8) error{OutO
     }
 }
 
+/// How often each value of red, green, blue and lightness occurs.
+pub const Counts = [4][256]u32;
+
+/// Adds the pixels of an area that are not fully transparent.
+pub fn countIn(gpa: Allocator, d: *const Document, r: Rect, out: *Counts) error{OutOfMemory}!void {
+    const px = try gpa.alloc(u8, @intCast(r.w * r.h * 4));
+    defer gpa.free(px);
+    try render(gpa, d, r, px);
+    for (std.mem.bytesAsSlice([4]u8, px)) |p| tally(out, p);
+}
+
+pub fn tally(out: *Counts, p: [4]u8) void {
+    if (p[3] == 0) return;
+    for (out[0..3], p[0..3]) |*c, v| c[v] += 1;
+    out[3][(@as(u32, p[0]) * 30 + @as(u32, p[1]) * 59 + @as(u32, p[2]) * 11 + 50) / 100] += 1;
+}
+
 fn quantize(p: [4]f32) [4]u8 {
     if (p[3] <= 0) return .{ 0, 0, 0, 0 };
     var r: [4]u8 = undefined;

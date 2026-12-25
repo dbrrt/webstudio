@@ -5,6 +5,7 @@
   import type { Doc } from "../engine.ts";
   import ActionButton from "./ActionButton.svelte";
   import Adjustment from "./Adjustment.svelte";
+  import Histogram from "./Histogram.svelte";
   import Layers from "./Layers.svelte";
   import Panel from "./Panel.svelte";
   import ShapeSettings from "./ShapeSettings.svelte";
@@ -23,6 +24,7 @@
       {/each}
     </div>
   </Panel>
+  <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
   <Panel {app} name="properties">
     <div class="properties">
       {#if layer?.mask || layer?.adjustment || layer?.kind === "pixel"}

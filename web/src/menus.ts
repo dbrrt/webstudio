@@ -60,6 +60,6 @@ export const MENUS: Menu[] = [
     ...list("filter-shadows_highlights", "filter-sharpen"),
   ] },
   { title: "View", items: list("zoom-in", "zoom-out", "zoom-fit", "zoom-100") },
-  { title: "Window", items: list("panel-color", "panel-properties", "panel-layers") },
+  { title: "Window", items: list("panel-color", "panel-histogram", "panel-properties", "panel-layers") },
   { title: "Help", items: list("find") },
 ];

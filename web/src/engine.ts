@@ -180,6 +180,7 @@ interface Exports {
   ws_job_cancel(slot: number): void;
   ws_export_png(scale: number): number;
   ws_composite(x: number, y: number, w: number, h: number): number;
+  ws_histogram(x: number, y: number, w: number, h: number): number;
   ws_tiles(id: number, plane: number): number;
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
@@ -210,7 +211,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 3) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 4) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -362,6 +363,12 @@ export class Engine {
   composite(x: number, y: number, w: number, h: number): Uint8Array<ArrayBuffer> {
     this.#check(this.#x.ws_composite(x, y, w, h));
     return this.#result().slice();
+  }
+
+  /** 256 numbers each for red, green, blue and lightness. */
+  histogram(x: number, y: number, w: number, h: number): Uint32Array {
+    this.#check(this.#x.ws_histogram(x, y, w, h));
+    return new Uint32Array(this.#result().slice().buffer);
   }
 
   tiles(id: number, plane: number): Tile[] {
