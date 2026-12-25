@@ -97,6 +97,8 @@ test("effects match the engine on the graphics card, also with a mask and a blen
     ["", {}], ["layer.set_style", { id: 2, style }], ["layer.set_style", { id: 2, style: { overlay: style.overlay } }],
   ]);
   await command("layer.set_style", { id: 2, style });
+  const faded = await differences([0, 0.4].map((fill): [string, object] => ["layer.set", { id: 2, fill }]));
+  for (const v of faded) expect(v).toBeLessThanOrEqual(SOFT);
   await command("select.rectangle", { x: 150, y: 50, width: 150, height: 200 });
   await command("select.feather", { radius: 12 });
   found.push(...(await differences([["mask.add", { id: 2 }], ["layer.set", { id: 2, mode: "multiply", opacity: 0.7 }]])));

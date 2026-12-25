@@ -53,6 +53,8 @@ pub const Drawn = struct {
     /// What this was drawn from.
     pixels: Plane = .{ .bpp = 4 },
     style: Style,
+    /// The fill opacity that `face` was drawn with.
+    fill: f32,
 
     pub fn deinit(d: *Drawn, gpa: Allocator) void {
         d.behind.deinit(gpa);
@@ -61,7 +63,7 @@ pub const Drawn = struct {
     }
 
     pub fn clone(d: *const Drawn, gpa: Allocator) !Drawn {
-        var c: Drawn = .{ .style = d.style };
+        var c: Drawn = .{ .style = d.style, .fill = d.fill };
         errdefer c.deinit(gpa);
         c.behind = try d.behind.clone(gpa);
         c.pixels = try d.pixels.clone(gpa);
@@ -71,6 +73,12 @@ pub const Drawn = struct {
 };
 
 const Keys = std.AutoArrayHashMapUnmanaged(tile.Key, void);
+
+/// How much of the effects shows behind a pixel of alpha `a`, of which `left` is drawn. Together with what the
+/// pixel then covers, this hides as much of them as a pixel that has not faded.
+pub fn behindShare(a: f32, left: f32) f32 {
+    return if (left >= a or a <= 0) 1 else (1 - a) / (1 - left);
+}
 
 /// Brings the planes of every styled layer up to date, redrawing only what changed.
 pub fn refresh(gpa: Allocator, d: *doc.Document) error{OutOfMemory}!void {
@@ -139,11 +147,11 @@ pub const Update = struct {
         const pad = s.reach();
         switch (u.stage) {
             .start => {
-                if (n.drawn) |*old| if (!std.meta.eql(old.style, s)) {
+                if (n.drawn) |*old| if (old.fill != faded(n) or !std.meta.eql(old.style, s)) {
                     old.deinit(gpa);
                     n.drawn = null;
                 };
-                if (n.drawn == null) n.drawn = .{ .style = s, .face = if (s.overlay != null) .{ .bpp = 4 } else null };
+                if (n.drawn == null) n.drawn = .{ .style = s, .fill = faded(n), .face = if (s.overlay != null) .{ .bpp = 4 } else null };
                 const drawn = &n.drawn.?;
                 for ([2][2]*const Plane{ .{ &n.pixels, &drawn.pixels }, .{ &drawn.pixels, &n.pixels } }) |p| {
                     var it = p[0].tiles.iterator();
@@ -210,15 +218,31 @@ fn drop(gpa: Allocator, p: *Plane, key: tile.Key) void {
     if (p.tiles.fetchRemove(key)) |e| tile.release(gpa, e.value);
 }
 
+fn faded(n: *const doc.Node) f32 {
+    return if (n.style.?.overlay != null) n.fill else 1;
+}
+
+/// The share of a pixel's alpha that is left with this fill opacity. The overlay does not fade.
+pub fn kept(s: Style, fill: f32) f32 {
+    if (fill == 1) return 1;
+    const o = if (s.overlay) |v| v.opacity else 0;
+    return o + (1 - o) * fill;
+}
+
 fn overlay(gpa: Allocator, n: *const doc.Node, face: *Plane, key: tile.Key, s: Style) !void {
     const from = n.pixels.tiles.get(key) orelse return drop(gpa, face, key);
     const to = try face.writable(gpa, key);
     const v = s.overlay.?;
     for (std.mem.bytesAsSlice([4]u8, to.data), std.mem.bytesAsSlice([4]u8, from.data)) |*o, p| {
-        o[3] = p[3];
+        const all = kept(s, n.fill);
+        o[3] = if (all == 1) p[3] else @intFromFloat(@round(@as(f32, @floatFromInt(p[3])) * all));
+        if (o[3] == 0) {
+            o.* = @splat(0);
+            continue;
+        }
         for (0..3) |i| {
             const a: f32 = @floatFromInt(p[i]);
-            o[i] = @intFromFloat(@round(a + (@as(f32, @floatFromInt(v.color[i])) - a) * v.opacity));
+            o[i] = @intFromFloat(@round(a + (@as(f32, @floatFromInt(v.color[i])) - a) * v.opacity / all));
         }
     }
 }

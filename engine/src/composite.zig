@@ -4,6 +4,7 @@ const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
 const Rect = tile.Rect;
 const bl = @import("blend.zig");
+const style = @import("style.zig");
 const Document = @import("document.zig").Document;
 const Node = @import("document.zig").Node;
 
@@ -36,7 +37,7 @@ fn atop(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
     return r;
 }
 
-const Scratch = struct { pixels: [area * 4]u8, behind: [area * 4]u8, mask: [area]u8 };
+const Scratch = struct { pixels: [area * 4]u8, behind: [area * 4]u8, own: [area * 4]u8, mask: [area]u8 };
 
 const How = enum {
     /// On top of what is there.
@@ -58,7 +59,10 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     if (n.kind == .pixel) {
         const face = if (drawn) |s| (if (s.face) |*f| f else &n.pixels) else &n.pixels;
         face.read(local, &scratch.pixels);
-        if (drawn) |s| s.behind.read(local, &scratch.behind);
+        if (drawn) |s| {
+            s.behind.read(local, &scratch.behind);
+            n.pixels.read(local, &scratch.own);
+        }
     }
     var group: ?*Buf = null;
     defer if (group) |g| gpa.destroy(g);
@@ -68,6 +72,8 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     }
     const put = if (how == .clipped) &atop else &over;
     const mode: bl.Mode = if (how == .base) .normal else n.mode;
+    const fill = n.faceFill();
+    const left = if (n.style) |s| style.kept(s, n.fill) else 1;
     for (0..count) |i| {
         var cover: f32 = if (mask != null) unit(scratch.mask[i]) else 1;
         if (cover <= 0) continue;
@@ -77,9 +83,10 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
             .pixel => {
                 if (drawn != null) {
                     const to = if (how == .base) under else out;
-                    to[i] = put(.normal, to[i], premultiplied(scratch.behind[i * 4 ..][0..4].*, k));
+                    const a = unit(scratch.own[i * 4 + 3]);
+                    to[i] = put(.normal, to[i], premultiplied(scratch.behind[i * 4 ..][0..4].*, k * style.behindShare(a, a * left * k)));
                 }
-                out[i] = put(mode, out[i], premultiplied(scratch.pixels[i * 4 ..][0..4].*, cover));
+                out[i] = put(mode, out[i], premultiplied(scratch.pixels[i * 4 ..][0..4].*, cover * fill));
             },
             .group => {
                 const g = group.?[i];

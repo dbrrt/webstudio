@@ -85,8 +85,8 @@ vec4 atop(int mode, vec4 b, vec4 s) {
 
 /** Writes a tile as it is, or blended with a copy of the image below it. */
 export const TILE_FRAGMENT = `${HEAD}
-uniform sampler2D u_tile, u_mask, u_back;
-uniform float u_opacity;
+uniform sampler2D u_tile, u_mask, u_back, u_own;
+uniform float u_opacity, u_left; // u_left: how much of the layer's own pixels is drawn, or below 0 for no effects
 uniform bool u_straight, u_masked, u_clip;
 uniform int u_mode;
 in vec2 v_uv;
@@ -95,7 +95,12 @@ ${BLEND}
 void main() {
   vec4 s = texture(u_tile, v_uv);
   if (u_straight) s.rgb *= s.a;
-  s *= u_opacity * (u_masked ? texture(u_mask, v_uv).r : 1.0);
+  float k = u_opacity * (u_masked ? texture(u_mask, v_uv).r : 1.0);
+  s *= k;
+  if (u_left >= 0.0) { // see behindShare in style.zig
+    float a = texture(u_own, v_uv).a, left = a * u_left * k;
+    if (left < a) s *= (1.0 - a) / (1.0 - left);
+  }
   if (u_mode == 0) { o = s; return; }
   vec4 b = texelFetch(u_back, ivec2(gl_FragCoord.xy), 0);
   o = u_clip ? atop(u_mode, b, s) : over(u_mode, b, s);

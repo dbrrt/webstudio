@@ -85,3 +85,28 @@ export const difference = async () => (await differences([["", {}]]))[0]!;
 /** Limits from research.md, under "GPU tolerance". */
 export const SOLID = 1;
 export const SOFT = 2;
+
+const soft = (size: number, layer: number, color: number[], points: number[][], opacity = 1) =>
+  command("paint.stroke", { brush: { layer, color, size, hardness: 0, opacity }, points });
+
+/** Two soft, colorful, partly transparent layers over a gradient of strokes. */
+export async function scene(): Promise<void> {
+  await fresh(320, 300, null);
+  await soft(90, 1, [230, 60, 20], [[20, 40, 1], [300, 60, 1]]);
+  await soft(90, 1, [20, 90, 220], [[20, 150, 1], [300, 160, 1]]);
+  await soft(90, 1, [128, 128, 128], [[20, 250, 1], [300, 250, 1]], 0.6);
+  await command("layer.add");
+  await soft(90, 2, [250, 220, 40], [[60, 10, 1], [70, 290, 1]]);
+  await soft(90, 2, [40, 180, 120], [[170, 10, 1], [160, 290, 1]], 0.7);
+  await soft(90, 2, [10, 10, 30], [[270, 10, 1], [260, 290, 1]]);
+}
+
+/** A soft shape (2) with a colorful layer (3) that can be clipped to it, over a plain background. */
+export async function clipScene(): Promise<void> {
+  await fresh(320, 300, [90, 140, 200]);
+  await command("layer.add");
+  await soft(110, 2, [240, 200, 40], [[40, 60, 1], [280, 240, 1]]);
+  await command("layer.add");
+  await soft(110, 3, [200, 30, 90], [[60, 20, 1], [60, 280, 1]]);
+  await soft(110, 3, [30, 160, 90], [[200, 20, 1], [210, 280, 1]], 0.7);
+}

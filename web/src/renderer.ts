@@ -299,6 +299,10 @@ export class Renderer {
     gl.uniform1i(p.at("u_clip"), clip ? 1 : 0);
     if (layer && mode === 0) gl.enable(gl.BLEND);
     if (clip) gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // Effects need to know what the layer's own pixels hide.
+    const overlay = layer?.style?.overlay?.opacity ?? 0;
+    const own = layer && plane === PLANE.behind ? new Map(this.#split(id, PLANE.pixels, lod).map((t) => [`${t.x},${t.y}`, t])) : null;
+    gl.uniform1i(p.at("u_own"), 3);
     const span = SIZE << Math.max(0, lod); // document pixels per piece
     const size = span * view.scale;
     for (const t of this.#split(id, plane, lod, fill)) {
@@ -310,6 +314,12 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE1);
         this.#upload(mask, id, PLANE.mask, lod);
       }
+      const hides = own?.get(`${t.x},${t.y}`);
+      if (hides) {
+        gl.activeTexture(gl.TEXTURE3);
+        this.#upload(hides, id, PLANE.pixels, lod);
+      }
+      gl.uniform1f(p.at("u_left"), hides ? overlay + (1 - overlay) * layer!.fill : -1);
       gl.uniform1i(p.at("u_masked"), mask ? 1 : 0);
       gl.uniform1f(p.at("u_opacity"), (layer?.opacity ?? 1) * (masked && !mask ? layer!.mask_fill / 255 : 1));
       gl.activeTexture(gl.TEXTURE0);
@@ -400,7 +410,9 @@ export class Renderer {
         back = this.#copy(below);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
-      this.#tiles(layer.id, planes(layer).at(-1)!, layer.x, layer.y, view, layer, below, 0, clip);
+      // An overlay has the fill opacity applied already.
+      const fill = layer.style?.overlay ? 1 : layer.fill;
+      this.#tiles(layer.id, planes(layer).at(-1)!, layer.x, layer.y, view, { ...layer, opacity: layer.opacity * fill }, below, 0, clip);
       if (below) this.#free.push(below);
       return back;
     }

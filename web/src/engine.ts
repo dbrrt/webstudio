@@ -60,6 +60,8 @@ export interface Layer {
   visible: boolean;
   locked: boolean;
   opacity: number;
+  /** Opacity of a pixel layer without its effects. */
+  fill: number;
   mode: Mode;
   /** Shows only where the layer below does; see `baseOf`. */
   clip: boolean;

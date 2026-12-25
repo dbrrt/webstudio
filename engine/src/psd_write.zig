@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
 const Rect = tile.Rect;
 const doc = @import("document.zig");
+const style = @import("style.zig");
 const Document = doc.Document;
 const psd = @import("psd.zig");
 const transform = @import("transform.zig");
@@ -136,6 +137,7 @@ pub const Writer = struct {
                     plane.read(line, w.row[0 .. wide * 4]);
                     const c = if (w.channel == 0) 3 else w.channel - 1;
                     for (bytes, 0..) |*o, x| o.* = w.row[x * 4 + c];
+                    if (it.kind == .effects and w.channel == 0) try w.behind(n, line, bytes);
                 }
                 try pack(w.gpa, &w.data, w.table + w.y * 2, bytes);
             }
@@ -144,6 +146,21 @@ pub const Writer = struct {
         it.sizes[w.channel] = std.math.cast(u32, w.data.items.len - w.start) orelse return error.TooLarge;
         w.next();
         return true;
+    }
+
+    /// Leaves out what the layer's own pixels hide. In the file, effects are a layer that knows nothing of them.
+    fn behind(w: *Writer, n: *const doc.Node, line: Rect, alpha: []u8) !void {
+        n.pixels.read(line, w.row[0 .. alpha.len * 4]);
+        const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
+        const cover = try w.gpa.alloc(u8, alpha.len);
+        defer w.gpa.free(cover);
+        if (mask) |m| m.read(line, cover) else @memset(cover, 255);
+        const left = style.kept(n.style.?, n.fill) * n.opacity;
+        for (alpha, cover, 0..) |*o, m, x| {
+            const a = @as(f32, @floatFromInt(w.row[x * 4 + 3])) / 255;
+            const share = style.behindShare(a, a * left * @as(f32, @floatFromInt(m)) / 255);
+            o.* = @intFromFloat(@round(@as(f32, @floatFromInt(o.*)) * share));
+        }
     }
 
     fn next(w: *Writer) void {
@@ -256,6 +273,11 @@ pub const Writer = struct {
         for (units[0..chars]) |u| try w.put(u16, std.mem.littleToNative(u16, u));
         if (chars % 2 == 1) try w.put(u16, 0);
         try patch(out, block);
+        if (it.kind == .pixels and n.?.faceFill() != 1) {
+            try out.appendSlice(w.gpa, "8BIMiOpa");
+            try w.put(u32, 4);
+            try out.appendSlice(w.gpa, &.{ @intFromFloat(@round(n.?.fill * 255)), 0, 0, 0 });
+        }
         if (it.kind == .folder or it.kind == .end) {
             try out.appendSlice(w.gpa, "8BIMlsct");
             try w.put(u32, 12);

@@ -60,6 +60,7 @@ const SetLayer = struct {
     visible: ?bool = null,
     locked: ?bool = null,
     opacity: ?f32 = null,
+    fill: ?f32 = null,
     mode: ?Mode = null,
     clip: ?bool = null,
     through: ?bool = null,
@@ -381,6 +382,10 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
         if (!(v >= 0 and v <= 1)) return error.InvalidParams;
         n.opacity = v;
     }
+    if (p.fill) |v| {
+        if (!(v >= 0 and v <= 1) or n.kind != .pixel) return error.InvalidParams;
+        n.fill = v;
+    }
     if (p.mode) |v| {
         n.mode = v;
         n.through = false;
@@ -552,6 +557,7 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
     c.x = from.x;
     c.y = from.y;
     c.opacity = from.opacity;
+    c.fill = from.fill;
     c.mode = from.mode;
     c.clip = c.clip or from.clip;
 }

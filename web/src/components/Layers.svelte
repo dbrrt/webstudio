@@ -58,6 +58,9 @@
       </label>
       {#key layer.id}
         <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.run("layer.set", { id: layer.id, opacity }, key)} />
+        {#if layer.kind === "pixel" && (layer.style || layer.fill < 1)}
+          <Slider label="Opacity without effects" value={layer.fill} min={0} max={1} step={0.01} show={percent} set={(fill, key) => app.run("layer.set", { id: layer.id, fill }, key)} />
+        {/if}
       {/key}
       <label class="check"><input type="checkbox" checked={layer.clip} disabled={!layer.clip && !available(app, action("layer-clip"))}
         onchange={(e) => {

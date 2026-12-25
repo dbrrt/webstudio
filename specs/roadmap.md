@@ -19,7 +19,7 @@ in other editors, a review with a screen reader, and the usability trial.
 | 012 | Vivid, linear, pin light and hard mix modes | as above | done |
 | 013 | Subtract, divide, darker and lighter color modes | as above; all modes survive PSD | done |
 | 014 | Pass-through groups | an adjustment in such a group reaches the layers below it | done |
-| 015 | Fill opacity apart from layer opacity | effects stay while the pixels fade | |
+| 015 | Fill opacity apart from layer opacity | effects stay while the pixels fade | done |
 
 ## Color
 

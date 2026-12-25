@@ -71,6 +71,7 @@ const Record = struct {
     channels: []Channel,
     mode: Mode,
     opacity: u8,
+    fill: u8 = 255,
     hidden: bool,
     clip: bool,
     through: bool,
@@ -186,6 +187,8 @@ fn record(arena: Allocator, r: *Reader, w: *Warnings) !Record {
                 3 => .end,
                 else => .none,
             };
+        } else if (std.mem.eql(u8, k, "iOpa")) {
+            out.fill = (try body.take(1))[0];
         } else if (lost.get(k)) |message| {
             w.add(message);
             if (std.mem.startsWith(u8, message, "Adjustment")) out.adjusts = true;
@@ -296,6 +299,9 @@ fn readLayers(gpa: Allocator, arena: Allocator, d: *Document, r: *Reader, w: *Wa
         n.setName(gpa, rec.name) catch |e| if (e == error.OutOfMemory) return e;
         n.visible = !rec.hidden;
         n.opacity = @as(f32, @floatFromInt(rec.opacity)) / 255;
+        // Without effects, groups need only one opacity.
+        const fill = @as(f32, @floatFromInt(rec.fill)) / 255;
+        if (n.kind == .pixel) n.fill = fill else n.opacity *= fill;
         n.mode = rec.mode;
         n.through = rec.through and n.kind == .group;
         // What was clipped to an adjustment would disappear with it.

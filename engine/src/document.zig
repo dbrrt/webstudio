@@ -53,6 +53,8 @@ pub const Node = struct {
     visible: bool = true,
     locked: bool = false,
     opacity: f32 = 1,
+    /// Opacity of a pixel layer without its effects.
+    fill: f32 = 1,
     mode: Mode = .normal,
     /// Shows only where the layer below does; see `Document.base`.
     clip: bool = false,
@@ -91,6 +93,11 @@ pub const Node = struct {
         errdefer if (c.source) |*s| s.deinit(gpa);
         if (n.drawn) |*s| c.drawn = try s.clone(gpa);
         return c;
+    }
+
+    /// How much of what `drawn` or `pixels` holds shows, before opacity. An overlay has it applied already.
+    pub fn faceFill(n: *const Node) f32 {
+        return if (n.drawn) |*s| (if (s.face != null) 1 else n.fill) else n.fill;
     }
 
     pub fn setName(n: *Node, gpa: Allocator, name: []const u8) !void {
@@ -229,7 +236,8 @@ pub const Document = struct {
         for (d.nodes.items, 0..) |n, i| {
             if (n.id == 0 or n.id >= d.next_id) return error.BadFile;
             for (d.nodes.items[0..i]) |m| if (m.id == n.id) return error.BadFile;
-            if (!(n.opacity >= 0 and n.opacity <= 1)) return error.BadFile;
+            if (!(n.opacity >= 0 and n.opacity <= 1) or !(n.fill >= 0 and n.fill <= 1)) return error.BadFile;
+            if (n.kind != .pixel and n.fill != 1) return error.BadFile;
             if (@abs(@as(i64, n.x)) > 1 << 20 or @abs(@as(i64, n.y)) > 1 << 20) return error.BadFile;
             if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
             if (n.adjustment) |a| if (!a.valid()) return error.BadFile;

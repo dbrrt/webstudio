@@ -873,6 +873,69 @@ test "retouching" {
     try t.expectError(error.InvalidParams, run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .target = "mask", .effect = "blur" }, .points = .{.{ 1, 1, 1 }} }));
 }
 
+test "effects stay while the pixels fade" {
+    var s = try new(600, 100, null);
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 200, .y = 40, .width = 50, .height = 20 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 0, 0 } });
+    try run(&s, "select.none", .{});
+    try run(&s, "layer.set", .{ .id = 1, .fill = 0.5 });
+    try t.expectEqual([4]u8{ 255, 0, 0, 128 }, try pixel(&s, 210, 50));
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{
+        .shadow = .{ .color = .{ 0, 0, 0 }, .opacity = 0.5, .angle = 180, .distance = 20, .size = 0 },
+        .stroke = .{ .color = .{ 0, 255, 0 }, .width = 3 },
+    } });
+    try run(&s, "layer.set", .{ .id = 1, .fill = 0 });
+    // Nothing shows through where the pixels were, and the rest is as before.
+    try t.expectEqual([4]u8{ 0, 0, 0, 0 }, try pixel(&s, 230, 50));
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 197, 50));
+    try t.expectEqual([4]u8{ 0, 0, 0, 128 }, try pixel(&s, 260, 50));
+    // The overlay is an effect too.
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{ .overlay = .{ .color = .{ 0, 0, 255 }, .opacity = 0.5 } } });
+    try t.expectEqual([4]u8{ 0, 0, 255, 128 }, try pixel(&s, 210, 50));
+    try t.expectEqual(255, cur(&s).nodes.items[0].pixels.rgba(210, 50)[3]);
+    try t.expectError(error.InvalidParams, run(&s, "layer.set", .{ .id = 1, .fill = 1.5 }));
+    try run(&s, "layer.group", .{ .id = 1 });
+    try t.expectError(error.InvalidParams, run(&s, "layer.set", .{ .id = 2, .fill = 0.5 }));
+}
+
+test "fading the pixels leaves no seam along soft edges, and is kept in files" {
+    var s = try new(300, 100, .{ 240, 240, 240 });
+    defer s.deinit();
+    try run(&s, "layer.add", .{});
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 2, .color = .{ 200, 40, 40 }, .size = 60, .hardness = 0 }, .points = .{ .{ 60, 50, 1 }, .{ 240, 50, 1 } } });
+    for ([_]bool{ false, true }) |over| {
+        const blue: ?struct { color: [3]u16, opacity: f32 } = if (over) .{ .color = .{ 0, 0, 255 }, .opacity = 0.3 } else null;
+        try run(&s, "layer.set_style", .{ .id = 2, .style = .{ .shadow = .{ .size = 10 }, .stroke = .{ .color = .{ 0, 90, 0 }, .width = 4 }, .overlay = blue } });
+        try run(&s, "layer.set", .{ .id = 2, .fill = 1 });
+        const full = try image(&s);
+        defer gpa.free(full);
+        try run(&s, "layer.set", .{ .id = 2, .fill = 0.9999 });
+        const almost = try image(&s);
+        defer gpa.free(almost);
+        try expectNear(full, almost);
+        try run(&s, "layer.set", .{ .id = 2, .fill = 0.4, .opacity = 0.8 });
+        const before = try image(&s);
+        defer gpa.free(before);
+        const file = try format.save(gpa, cur(&s), .compressed);
+        defer gpa.free(file);
+        var native = try format.load(gpa, file);
+        defer native.deinit(gpa);
+        try t.expectEqual(0.4, native.nodes.items[1].fill);
+        var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+        defer j.destroy();
+        const other = while (true) if (try j.step()) |f| break f;
+        defer gpa.free(other);
+        var w: psd.Warnings = .{};
+        const here = s.active;
+        try s.addDocument(try psd.load(gpa, other, &w), "psd");
+        const after = try image(&s);
+        defer gpa.free(after);
+        try expectNear(before, after);
+        s.active = here;
+    }
+}
+
 test "layer styles follow the pixels" {
     var s = try new(600, 100, null);
     defer s.deinit();

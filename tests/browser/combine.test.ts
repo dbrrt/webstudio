@@ -1,37 +1,10 @@
 import { expect, test } from "bun:test";
-import { MODES } from "../../web/src/engine.ts";
-import { active, command, difference, differences, finished, fresh, page, pixel, SOFT, SOLID, useBrowser } from "./helpers.ts";
+import { active, clipScene as scene, command, difference, finished, fresh, page, pixel, SOFT, SOLID, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
 const act = (id: string) => page.run((i) => void (globalThis as any).webstudio.actions.find((a: any) => a.id === i).run(), id);
-const stroke = (layer: number, color: number[], points: number[][], opacity = 1) =>
-  command("paint.stroke", { brush: { layer, color, size: 110, hardness: 0, opacity }, points });
-
-/** A soft shape (2) with a colorful layer (3) that can be clipped to it, over a plain background. */
-async function scene(): Promise<void> {
-  await fresh(320, 300, [90, 140, 200]);
-  await command("layer.add");
-  await stroke(2, [240, 200, 40], [[40, 60, 1], [280, 240, 1]]);
-  await command("layer.add");
-  await stroke(3, [200, 30, 90], [[60, 20, 1], [60, 280, 1]]);
-  await stroke(3, [30, 160, 90], [[200, 20, 1], [210, 280, 1]], 0.7);
-}
-
-test("GPU and engine agree for clipped layers in every blend mode", async () => {
-  await scene();
-  await command("layer.set", { id: 3, clip: true });
-  const top = await differences(MODES.map((mode): [string, object] => ["layer.set", { id: 3, mode, opacity: 0.8 }]));
-  await command("layer.set", { id: 3, mode: "soft_light" });
-  const below = await differences(MODES.map((mode): [string, object] => ["layer.set", { id: 2, mode, opacity: 0.7 }]));
-  // Where layers are not see-through, less is allowed.
-  await command("paint.fill", { layer: 2, color: [70, 130, 90] });
-  await command("paint.fill", { layer: 3, color: [30, 200, 120] });
-  const solid = await differences(MODES.map((mode): [string, object] => ["layer.set", { id: 3, mode, opacity: 0.8 }]));
-  console.log("largest difference for clipped layers, in 8-bit steps:", { top, below, solid });
-  for (const v of [...top, ...below]) expect(v).toBeLessThanOrEqual(SOFT);
-  for (const v of solid) expect(v).toBeLessThanOrEqual(SOLID);
-});
+const stroke = (layer: number, color: number[], points: number[][]) => command("paint.stroke", { brush: { layer, color, size: 110, hardness: 0 }, points });
 
 test("GPU and engine agree for clipped groups, adjustments, masks and effects", async () => {
   await scene();
