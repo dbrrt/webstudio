@@ -21,6 +21,7 @@ export type Settings =
   | { exposure: { stops: number; offset: number; gamma: number } }
   | { vibrance: { vibrance: number; saturation: number } }
   | { temperature: { warmth: number; tint: number } }
+  | { photo_filter: { color: number[]; density: number; keep: boolean } }
   | { color_balance: Record<`${"low" | "mid" | "high"}_${"red" | "green" | "blue"}`, number> }
   | { black_white: { red: number; green: number; blue: number } }
   | { channel_mixer: Record<string, number> }

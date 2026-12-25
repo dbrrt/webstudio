@@ -71,7 +71,7 @@ fn sat(c: Rgb) f32 {
     return @max(c[0], c[1], c[2]) - @min(c[0], c[1], c[2]);
 }
 
-fn setLum(c: Rgb, l: f32) Rgb {
+pub fn setLum(c: Rgb, l: f32) Rgb {
     const d = l - lum(c);
     var r: Rgb = .{ c[0] + d, c[1] + d, c[2] + d };
     const n = @min(r[0], r[1], r[2]);

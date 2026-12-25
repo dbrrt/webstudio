@@ -62,6 +62,8 @@ pub fn validColor(c: Color) bool {
 }
 /// Colors for black and for white.
 pub const GradientMap = struct { from: Color = .{ 0, 0, 0 }, to: Color = .{ 255, 255, 255 } };
+/// Light through colored glass. `density` in percent; `keep` restores the lightness.
+pub const PhotoFilter = struct { color: Color = .{ 236, 138, 0 }, density: f32 = 25, keep: bool = true };
 
 /// Red, green and blue tables.
 pub const Table = [3][256]u8;
@@ -81,6 +83,7 @@ pub const Kind = enum {
     gradient_map,
     channel_mixer,
     temperature,
+    photo_filter,
 };
 pub const Adjustment = union(Kind) {
     levels: Levels,
@@ -97,6 +100,7 @@ pub const Adjustment = union(Kind) {
     gradient_map: GradientMap,
     channel_mixer: ChannelMixer,
     temperature: Temperature,
+    photo_filter: PhotoFilter,
 
     pub fn valid(a: Adjustment) bool {
         const in = struct {
@@ -124,6 +128,7 @@ pub const Adjustment = union(Kind) {
             .exposure => |v| return in(v.stops, -10, 10) and in(v.offset, -0.5, 0.5) and in(v.gamma, 0.1, 10),
             .vibrance => |v| return in(v.vibrance, -100, 100) and in(v.saturation, -100, 100),
             .temperature => |v| return in(v.warmth, -100, 100) and in(v.tint, -100, 100),
+            .photo_filter => |v| return validColor(v.color) and in(v.density, 0, 100),
             .color_balance => |v| {
                 inline for (std.meta.fields(ColorBalance)) |f| if (!in(@field(v, f.name), -100, 100)) return false;
                 return true;
@@ -185,7 +190,7 @@ pub const Adjustment = union(Kind) {
                     for (&c, v.from, v.to) |*o, p, q| o.* = @as(f32, @floatFromInt(p)) + (@as(f32, @floatFromInt(q)) - @as(f32, @floatFromInt(p))) * x / 255;
                     break :blk c;
                 },
-                .hue_saturation, .vibrance, .black_white, .channel_mixer => @splat(x),
+                .hue_saturation, .vibrance, .black_white, .channel_mixer, .photo_filter => @splat(x),
             };
             for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
         }
@@ -198,6 +203,13 @@ pub const Adjustment = union(Kind) {
         const gray: f32 = switch (a) {
             .hue_saturation => |h| return hueSat(h, c),
             .vibrance => |v| return vibrance(v, c),
+            .photo_filter => |v| {
+                const k = v.density;
+                var m: [3][4]f32 = @splat(@splat(0));
+                for (0..3) |i| m[i][i] = 100 - k + k * @as(f32, @floatFromInt(v.color[i])) / 255;
+                const r = matrix(&m, c);
+                return if (v.keep) bl.setLum(r, bl.lum(c)) else r;
+            },
             .channel_mixer => |v| return matrix(&.{
                 .{ v.red_red, v.red_green, v.red_blue, v.red_add },
                 .{ v.green_red, v.green_green, v.green_blue, v.green_add },

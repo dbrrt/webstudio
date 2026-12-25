@@ -67,6 +67,7 @@ export const NEW_ADJUSTMENTS: Record<string, Settings> = {
   "Warmth and tint": { temperature: { warmth: 0, tint: 0 } },
   "Color balance": { color_balance: { low_red: 0, low_green: 0, low_blue: 0, mid_red: 0, mid_green: 0, mid_blue: 0, high_red: 0, high_green: 0, high_blue: 0 } },
   "Black and white": { black_white: { red: 30, green: 59, blue: 11 } },
+  "Photo filter": { photo_filter: { color: [236, 138, 0], density: 25, keep: true } },
   "Channel mixer": { channel_mixer: { red_red: 100, red_green: 0, red_blue: 0, green_red: 0, green_green: 100, green_blue: 0, blue_red: 0, blue_green: 0, blue_blue: 100, red_add: 0, green_add: 0, blue_add: 0 } },
   Invert: { invert: {} },
   Posterize: { posterize: { levels: 4 } },

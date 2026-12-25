@@ -354,6 +354,7 @@ fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void 
         .exposure => "Exposure",
         .vibrance => "Vibrance",
         .temperature => "Warmth and tint",
+        .photo_filter => "Photo filter",
         .color_balance => "Color balance",
         .black_white => "Black and white",
         .channel_mixer => "Channel mixer",

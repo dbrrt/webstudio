@@ -89,6 +89,8 @@ test("adjustments change the view, stay editable and keep pixels", async () => {
     { color_balance: { low_red: 40, mid_green: -60, high_blue: 80 } },
     { black_white: { red: 60, green: 20, blue: 30 } },
     { temperature: { warmth: 45, tint: -30 } },
+    { photo_filter: { color: [236, 138, 0], density: 60, keep: true } },
+    { photo_filter: { color: [0, 90, 236], density: 80, keep: false } },
     { channel_mixer: { red_red: 40, red_green: 80, red_blue: -20, green_red: 10, green_green: 90, green_blue: 0, blue_red: 0, blue_green: 60, blue_blue: 70, red_add: 5, green_add: -8, blue_add: 0 } },
     { gradient_map: { from: [40, 0, 90], to: [255, 230, 120] } },
   ];

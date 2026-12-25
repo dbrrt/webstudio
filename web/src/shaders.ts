@@ -109,7 +109,7 @@ void main() {
 /** Combines a backdrop with a source image, or with an adjusted copy of itself. */
 export const COMBINE_FRAGMENT = `${HEAD}
 uniform sampler2D u_back, u_source, u_mask, u_lut;
-uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance, 5 matrix
+uniform int u_mode, u_kind; // kind 0 image, 1 tone tables, 2 hue and saturation, 3 tables of a gray, 4 vibrance, 5 matrix, 6 matrix that keeps lightness
 uniform float u_opacity;
 uniform bool u_masked, u_stepped, u_clip, u_through;
 uniform vec3 u_params, u_add;
@@ -148,6 +148,7 @@ void main() {
     if (b.a <= 0.0) { o = b; return; }
     vec3 c = b.rgb / b.a;
     vec3 a = u_kind == 1 ? tones(c) : u_kind == 2 ? hueSat(c) : u_kind == 3 ? tones(vec3(dot(c, u_params))) : u_kind == 4 ? vibrance(c) : clamp(u_matrix * c + u_add, 0.0, 1.0);
+    if (u_kind == 6) a = setLum(a, lum(c));
     o = vec4(mix(b.rgb, blend(u_mode, c, a) * b.a, k), b.a);
     return;
   }

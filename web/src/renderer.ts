@@ -54,11 +54,16 @@ function adjusting(a: Settings): [kind: number, params: number[]] {
   if ("threshold" in a || "gradient_map" in a) return [3, [0.3, 0.59, 0.11]];
   if ("vibrance" in a) return [4, [a.vibrance.vibrance / 100, a.vibrance.saturation / 100, 0]];
   if ("channel_mixer" in a) return [5, [0, 0, 0]];
+  if ("photo_filter" in a) return [a.photo_filter.keep ? 6 : 5, [0, 0, 0]];
   return [1, [0, 0, 0]];
 }
 
 /** The matrix of adjustments that have one, column by column, and what is added. */
 function mixing(a: Settings): [matrix: number[], add: number[]] | null {
+  if ("photo_filter" in a) {
+    const { color, density } = a.photo_filter;
+    return [[0, 1, 2].flatMap((from) => color.map((c, to) => (from === to ? 1 - density / 100 + (density * c) / 25500 : 0))), [0, 0, 0]];
+  }
   if (!("channel_mixer" in a)) return null;
   const m = a.channel_mixer;
   const to = ["red", "green", "blue"];

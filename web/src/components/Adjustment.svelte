@@ -32,6 +32,8 @@
     if (field === "in_white") next.in_black = Math.min(next.in_black!, v - 1);
     app.run("layer.set_adjustment", { id, settings: { [kind]: next } }, key);
   }
+
+  const photo = (next: object, key = "") => app.run("layer.set_adjustment", { id, settings: { photo_filter: { ...values, ...next } } as unknown as Settings }, key);
 </script>
 
 {#if "curves" in settings}
@@ -41,6 +43,10 @@
     <label class="row"><span>{label}</span><input type="color" value={toHex(settings.gradient_map[end] as Color)}
       oninput={(e) => app.run("layer.set_adjustment", { id, settings: { gradient_map: { ...settings.gradient_map, [end]: fromHex(e.currentTarget.value) } } }, `map-${id}-${end}`)} /></label>
   {/each}
+{:else if "photo_filter" in settings}
+  <label class="row"><span>Color</span><input type="color" value={toHex(settings.photo_filter.color as Color)} oninput={(e) => photo({ color: fromHex(e.currentTarget.value) }, `photo-${id}`)} /></label>
+  <Slider label="Density" value={settings.photo_filter.density} min={0} max={100} step={1} set={(density, key) => photo({ density }, key)} />
+  <label class="check"><input type="checkbox" checked={settings.photo_filter.keep} onchange={(e) => photo({ keep: e.currentTarget.checked })} />Keep lightness</label>
 {:else if "invert" in settings}
   <p class="note">This adjustment has no settings.</p>
 {:else}

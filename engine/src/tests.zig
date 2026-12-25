@@ -583,6 +583,12 @@ test "adjustments that map tones" {
 }
 
 test "warmth and tint change the light" {
+    const f: adj.Adjustment = .{ .photo_filter = .{ .color = .{ 236, 138, 0 }, .density = 60 } };
+    const c: bl.Rgb = .{ 0.3, 0.5, 0.6 };
+    const colored = f.apply(&tones(f), c);
+    try t.expectApproxEqAbs(bl.lum(c), bl.lum(colored), 1e-4);
+    try t.expect(colored[0] > c[0] and colored[2] < c[2]);
+    try t.expect(!(adj.Adjustment{ .photo_filter = .{ .color = .{ 256, 0, 0 } } }).valid());
     // Warmth changes the color of light: red rises, blue falls, and black stays.
     for (tones(.{ .temperature = .{} })) |table| for (table, 0..) |v, x| try t.expectEqual(x, v);
     const warm = tones(.{ .temperature = .{ .warmth = 60 } });
@@ -612,6 +618,8 @@ test "adjustments that mix channels" {
         .{ .{ .vibrance = .{ .saturation = -100 } }, .{ 1, 0, 0 }, .{ 0.3, 0.3, 0.3 } },
         .{ .{ .vibrance = .{ .vibrance = 100 } }, .{ 1, 0, 0 }, .{ 1, 0, 0 } },
         .{ .{ .channel_mixer = .{} }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 0.9 } },
+        .{ .{ .photo_filter = .{ .color = .{ 255, 0, 0 }, .density = 0 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 0.9 } },
+        .{ .{ .photo_filter = .{ .color = .{ 255, 0, 0 }, .density = 50, .keep = false } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.25, 0.45 } },
         // Red and blue change places.
         .{ .{ .channel_mixer = .{ .red_red = 0, .red_blue = 100, .blue_blue = 0, .blue_red = 100 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.9, 0.5, 0.2 } },
         .{ .{ .channel_mixer = .{ .green_red = 50, .green_add = -10, .blue_blue = 200 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 1 } },
