@@ -48,6 +48,8 @@ float channel(int m, float b, float s) {
       : b + (2.0 * s - 1.0) * ((b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b)) - b);
     case 10: return abs(b - s);
     case 11: return b + s - 2.0 * b * s;
+    case 16: return min(1.0, b + s);
+    case 17: return max(0.0, b + s - 1.0);
   }
   return s;
 }

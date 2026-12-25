@@ -87,6 +87,7 @@ const modes = std.StaticStringMap(Mode).initComptime(.{
     .{ "dark", .darken },     .{ "lite", .lighten },    .{ "div ", .color_dodge }, .{ "idiv", .color_burn },
     .{ "hLit", .hard_light }, .{ "sLit", .soft_light }, .{ "diff", .difference },  .{ "smud", .exclusion },
     .{ "hue ", .hue },        .{ "sat ", .saturation }, .{ "colr", .color },       .{ "lum ", .luminosity },
+    .{ "lddg", .add }, .{ "lbrn", .linear_burn },
 });
 
 pub fn modeKey(m: Mode) []const u8 {

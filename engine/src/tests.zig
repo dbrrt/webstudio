@@ -87,7 +87,8 @@ test "blend modes" {
         .{ bl.Mode.normal, 0.8 },      .{ bl.Mode.multiply, 0.2 },      .{ bl.Mode.screen, 0.85 },
         .{ bl.Mode.overlay, 0.4 },     .{ bl.Mode.darken, 0.25 },       .{ bl.Mode.lighten, 0.8 },
         .{ bl.Mode.color_dodge, 1.0 }, .{ bl.Mode.color_burn, 0.0625 }, .{ bl.Mode.hard_light, 0.7 },
-        .{ bl.Mode.soft_light, 0.4 },  .{ bl.Mode.difference, 0.55 },   .{ bl.Mode.exclusion, 0.65 },
+        .{ bl.Mode.add, 1.0 },         .{ bl.Mode.linear_burn, 0.05 },  .{ bl.Mode.soft_light, 0.4 },
+        .{ bl.Mode.difference, 0.55 }, .{ bl.Mode.exclusion, 0.65 },
     };
     inline for (cases) |c| {
         const r = bl.blend(c[0], @splat(0.25), @splat(0.8));

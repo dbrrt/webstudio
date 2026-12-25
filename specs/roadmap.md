@@ -15,7 +15,7 @@ in other editors, a review with a screen reader, and the usability trial.
 
 | Wave | What | Done when | State |
 |------|------|-----------|-------|
-| 011 | Add and linear burn modes | exact values; GPU and engine agree | |
+| 011 | Add and linear burn modes | exact values; GPU and engine agree | done |
 | 012 | Vivid, linear, pin light and hard mix modes | as above | |
 | 013 | Subtract, divide, darker and lighter color modes | as above; all modes survive PSD | |
 | 014 | Pass-through groups | an adjustment in such a group reaches the layers below it | |

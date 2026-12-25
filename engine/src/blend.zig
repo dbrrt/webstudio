@@ -17,6 +17,9 @@ pub const Mode = enum(u8) {
     saturation,
     color,
     luminosity,
+    // Added later. The order is also that of the shader.
+    add,
+    linear_burn,
 };
 
 pub const Rgb = [3]f32;
@@ -38,6 +41,8 @@ fn channel(mode: Mode, b: f32, s: f32) f32 {
             b + (2 * s - 1) * ((if (b <= 0.25) ((16 * b - 12) * b + 4) * b else @sqrt(b)) - b),
         .difference => @abs(b - s),
         .exclusion => b + s - 2 * b * s,
+        .add => @min(1, b + s),
+        .linear_burn => @max(0, b + s - 1),
         else => unreachable,
     };
 }
