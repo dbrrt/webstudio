@@ -84,17 +84,20 @@ test "coarse tiles average color by its alpha" {
 
 test "blend modes" {
     const cases = .{
-        .{ bl.Mode.normal, 0.8 },        .{ bl.Mode.multiply, 0.2 },      .{ bl.Mode.screen, 0.85 },
-        .{ bl.Mode.overlay, 0.4 },       .{ bl.Mode.darken, 0.25 },       .{ bl.Mode.lighten, 0.8 },
-        .{ bl.Mode.color_dodge, 1.0 },   .{ bl.Mode.color_burn, 0.0625 }, .{ bl.Mode.hard_light, 0.7 },
-        .{ bl.Mode.add, 1.0 },           .{ bl.Mode.linear_burn, 0.05 },  .{ bl.Mode.soft_light, 0.4 },
-        .{ bl.Mode.difference, 0.55 },   .{ bl.Mode.exclusion, 0.65 },    .{ bl.Mode.vivid_light, 0.625 },
-        .{ bl.Mode.linear_light, 0.85 }, .{ bl.Mode.pin_light, 0.6 },     .{ bl.Mode.hard_mix, 1.0 },
+        .{ bl.Mode.normal, 0.8 },      .{ bl.Mode.multiply, 0.2 },      .{ bl.Mode.screen, 0.85 },
+        .{ bl.Mode.overlay, 0.4 },     .{ bl.Mode.darken, 0.25 },       .{ bl.Mode.lighten, 0.8 },
+        .{ bl.Mode.color_dodge, 1.0 }, .{ bl.Mode.color_burn, 0.0625 }, .{ bl.Mode.hard_light, 0.7 },
+        .{ bl.Mode.add, 1.0 },         .{ bl.Mode.linear_burn, 0.05 },  .{ bl.Mode.soft_light, 0.4 },
+        .{ bl.Mode.difference, 0.55 }, .{ bl.Mode.exclusion, 0.65 },    .{ bl.Mode.vivid_light, 0.625 },
+        .{ bl.Mode.subtract, 0.0 },    .{ bl.Mode.divide, 0.3125 },     .{ bl.Mode.linear_light, 0.85 },
+        .{ bl.Mode.pin_light, 0.6 },   .{ bl.Mode.hard_mix, 1.0 },
     };
     inline for (cases) |c| {
         const r = bl.blend(c[0], @splat(0.25), @splat(0.8));
         try t.expectApproxEqAbs(@as(f32, c[1]), r[0], 1e-5);
     }
+    try t.expectEqual(bl.Rgb{ 0.1, 0.2, 0.9 }, bl.blend(.darker_color, .{ 0.1, 0.2, 0.9 }, .{ 0.3, 0.6, 0 }));
+    try t.expectEqual(bl.Rgb{ 0.3, 0.6, 0 }, bl.blend(.lighter_color, .{ 0.1, 0.2, 0.9 }, .{ 0.3, 0.6, 0 }));
     const b: bl.Rgb = .{ 0.2, 0.5, 0.7 };
     const s: bl.Rgb = .{ 0.9, 0.3, 0.1 };
     for ([_]bl.Mode{ .hue, .saturation, .color }) |m| try t.expectApproxEqAbs(bl.lum(b), bl.lum(bl.blend(m, b, s)), 1e-4);
@@ -1336,6 +1339,23 @@ test "turning and mirroring the image is exact" {
     }
     try t.expect(cur(&s).selection.?.eql(&selected, cur(&s).canvas()));
     try t.expectError(error.InvalidParams, run(&s, "document.rotate", .{ .turns = 4 }));
+}
+
+test "every blend mode survives a PSD file" {
+    var s = try stacked();
+    defer s.deinit();
+    for (std.enums.values(bl.Mode)) |mode| {
+        try run(&s, "layer.set", .{ .id = 3, .mode = @tagName(mode) });
+        var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+        defer j.destroy();
+        const file = while (true) if (try j.step()) |f| break f;
+        defer gpa.free(file);
+        var w: psd.Warnings = .{};
+        var d = try psd.load(gpa, file, &w);
+        defer d.deinit(gpa);
+        try t.expectEqual(mode, d.nodes.items[2].mode);
+        try t.expectEqual(0, w.len);
+    }
 }
 
 test "PSD layers clipped to an adjustment stay visible" {
