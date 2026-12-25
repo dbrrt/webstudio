@@ -7,6 +7,7 @@ const Rect = tile.Rect;
 const doc = @import("document.zig");
 const Document = doc.Document;
 const paint = @import("paint.zig");
+const warp = @import("warp.zig");
 const transform = @import("transform.zig");
 
 pub const Filter = union(enum) {
@@ -38,6 +39,31 @@ pub const Filter = union(enum) {
     reduce_noise: struct { strength: f32 = 40, color: f32 = 60 },
     /// Like `sharpen`, but colors go at most `halo`, in 0..255, beyond those right around them.
     smart_sharpen: struct { radius: f32 = 1.5, amount: f32 = 150, halo: f32 = 4 },
+    /// Turns the middle clockwise. `radius` is in percent of the area.
+    twirl: struct { angle: f32 = 90, radius: f32 = 100 },
+    /// Pulls inward, or outward below 0. In percent.
+    pinch: struct { amount: f32 = 50 },
+    /// Bends over a ball, or into a bowl below 0. In percent.
+    spherize: struct { amount: f32 = 100 },
+    /// `length` from one crest to the next.
+    wave: struct { height: f32 = 10, length: f32 = 80, angle: f32 = 0, phase: f32 = 0 },
+    ripple: struct { height: f32 = 8, length: f32 = 40 },
+    /// `wrap` bends the top edge into the middle and the bottom edge around the outside, and `unwrap` undoes it.
+    polar: struct { way: enum { wrap, unwrap } = .wrap },
+    /// Both in percent: positive values bend straight lines inward, and darken the corners.
+    lens: struct { bend: f32 = 0, vignette: f32 = 0 },
+    /// Moves pixels, and those that leave come back on the other side.
+    offset: struct { x: i32 = 0, y: i32 = 0 },
+    /// Replaces everything by a pattern that depends on the position in the document only.
+    texture: struct { kind: enum { clouds, ridges, grain } = .clouds, size: f32 = 150, detail: i32 = 6, from: [3]u8 = .{ 0, 0, 0 }, to: [3]u8 = .{ 255, 255, 255 }, seed: u32 = 1 },
+    /// Dots of `size` pixels, in black or in the colors of the image.
+    halftone: struct { size: f32 = 8, angle: f32 = 45, color: bool = false },
+    /// Few levels for each channel, in a pattern or a mix that looks like the levels in between.
+    dither: struct { levels: i32 = 2, way: enum { pattern, noise } = .pattern },
+    /// The most common of `levels` lightnesses around each pixel.
+    oil: struct { radius: i32 = 4, levels: i32 = 24 },
+    /// Oil with dark lines along edges. `strength` in percent.
+    drawn_edges: struct { radius: i32 = 2, strength: f32 = 60 },
     /// Five rows of five weights around each pixel. The sum is divided by `divisor`, and then `add` is added.
     kernel: struct { weights: [25]f32 = @as([12]f32, @splat(0)) ++ [1]f32{1} ++ @as([12]f32, @splat(0)), divisor: f32 = 1, add: f32 = 0 },
     /// Light comes from `angle`. `amount` in percent.
@@ -61,6 +87,19 @@ pub const Filter = union(enum) {
             .box_blur => |v| v.radius >= 1 and v.radius <= 250,
             .radial_blur => |v| in(v.amount, 0, 100) and in(v.x, 0, 100) and in(v.y, 0, 100),
             .lens_blur => |v| v.radius >= 1 and v.radius <= 100 and in(v.glow, 0, 100),
+            .twirl => |v| in(v.angle, -1080, 1080) and in(v.radius, 1, 200),
+            .pinch => |v| in(v.amount, -100, 100),
+            .spherize => |v| in(v.amount, -100, 100),
+            .wave => |v| in(v.height, 0, 500) and in(v.length, 2, 5000) and in(v.angle, -360, 360) and in(v.phase, -360, 360),
+            .ripple => |v| in(v.height, 0, 500) and in(v.length, 2, 5000),
+            .polar => true,
+            .lens => |v| in(v.bend, -100, 100) and in(v.vignette, -100, 100),
+            .offset => |v| @abs(@as(i64, v.x)) <= doc.max_side and @abs(@as(i64, v.y)) <= doc.max_side,
+            .texture => |v| in(v.size, 1, 4000) and v.detail >= 1 and v.detail <= 8,
+            .halftone => |v| in(v.size, 3, 200) and in(v.angle, -360, 360),
+            .dither => |v| v.levels >= 2 and v.levels <= 64,
+            .oil => |v| v.radius >= 1 and v.radius <= 20 and v.levels >= 2 and v.levels <= 64,
+            .drawn_edges => |v| v.radius >= 1 and v.radius <= 20 and in(v.strength, 0, 100),
             .high_pass => |v| in(v.radius, 0.1, 250),
             .reduce_noise => |v| in(v.strength, 0, 100) and in(v.color, 0, 100),
             .smart_sharpen => |v| in(v.radius, 0.1, 250) and in(v.amount, 0, 500) and in(v.halo, 0, 255),
@@ -76,7 +115,7 @@ pub const Filter = union(enum) {
     /// Whether pixels next to the content change too.
     fn spreads(f: Filter) bool {
         return switch (f) {
-            .gaussian_blur, .motion_blur, .pixelate, .box_blur, .lens_blur => true,
+            .gaussian_blur, .motion_blur, .pixelate, .box_blur, .lens_blur, .wave => true,
             else => false,
         };
     }
@@ -84,7 +123,7 @@ pub const Filter = union(enum) {
     /// Whether a pixel can depend on any other. These can also draw anywhere on the canvas.
     fn anywhere(f: Filter) bool {
         return switch (f) {
-            .radial_blur => true,
+            .radial_blur, .twirl, .pinch, .spherize, .ripple, .polar, .lens, .offset, .texture => true,
             else => false,
         };
     }
@@ -92,7 +131,7 @@ pub const Filter = union(enum) {
     /// Whether neighbours are compared by their straight colors, so that those are stored.
     fn compares(f: Filter) bool {
         return switch (f) {
-            .median, .surface_blur, .reduce_noise, .kernel => true,
+            .median, .surface_blur, .reduce_noise, .kernel, .oil, .drawn_edges => true,
             else => false,
         };
     }
@@ -109,7 +148,10 @@ pub const Filter = union(enum) {
             .pixelate => |v| v.size,
             .find_edges => 1,
             .box_blur => |v| v.radius,
-            .radial_blur => 0,
+            .radial_blur, .twirl, .pinch, .spherize, .ripple, .polar, .lens, .offset, .texture, .halftone, .dither => 0,
+            .wave => |v| @intFromFloat(@ceil(v.height) + 1),
+            .oil => |v| v.radius,
+            .drawn_edges => |v| v.radius,
             .high_pass => |v| Box.of(v.radius).reach(),
             .smart_sharpen => |v| Box.of(v.radius).reach(),
             .reduce_noise => 3,
@@ -316,6 +358,10 @@ const Source = struct {
     }
 };
 
+fn inFrame(r: Rect, x: i32, y: i32) bool {
+    return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
+}
+
 fn rounded(v: F) Px {
     return @as(@Vector(4, u16), @intFromFloat(@min(@as(F, @splat(65025)), v + @as(F, @splat(0.5)))));
 }
@@ -355,7 +401,8 @@ pub const Run = struct {
         const p = try paint.target(d, id, which);
         const n = try d.node(id);
         const canvas: Rect = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h };
-        const content = if (which == .mask) canvas else transform.content(p) orelse return null;
+        // A pattern needs nothing to start from.
+        const content = if (which == .mask or f == .texture) canvas else transform.content(p) orelse return null;
         const inside = canvas.intersect(content);
         const full = inside.w == canvas.w and inside.h == canvas.h;
         var area = if (full or !f.spreads()) content else grow(content, f.reach());
@@ -368,6 +415,7 @@ pub const Run = struct {
             area = area.intersect(r);
             frame = r;
         }
+        if (f == .offset and d.selection == null) frame = canvas;
         if (area.empty()) return null;
         var from = if (f.anywhere()) content else grow(area, f.reach());
         if (full) from = from.intersect(content);
@@ -495,6 +543,8 @@ pub const Run = struct {
             .motion_blur => |v| if (v.distance > 40) 16 else 64,
             .median => |v| if (v.radius > 4) 8 else 32,
             .surface_blur, .radial_blur, .lens_blur, .reduce_noise => 16,
+            .oil, .drawn_edges => 16,
+            .texture, .twirl, .pinch, .spherize, .ripple, .polar, .lens, .wave => 32,
             else => 128,
         };
         return r.area.intersect(.{
@@ -582,6 +632,76 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
                 const b: f32 = @floatFromInt(q);
                 o.* = if (@abs(b - s) < v.threshold) b else b + (b - s) * v.amount / 100;
             }
+            return colored(c, old);
+        },
+        .twirl, .pinch, .spherize, .ripple, .polar, .lens, .wave => {
+            const fx = @as(f32, @floatFromInt(x)) + 0.5;
+            const fy = @as(f32, @floatFromInt(y)) + 0.5;
+            var out = load(old);
+            if ((kind == .wave or inFrame(frame, x, y)) and warp.from(kind, v, frame, fx, fy) != null) {
+                // Several samples, because pixels can come from far apart.
+                var sum: F = @splat(0);
+                for ([4][2]f32{ .{ -0.25, -0.25 }, .{ 0.25, -0.25 }, .{ -0.25, 0.25 }, .{ 0.25, 0.25 } }) |q| {
+                    const at = warp.from(kind, v, frame, fx + q[0], fy + q[1]) orelse .{ fx + q[0], fy + q[1] };
+                    sum += src.sample(at[0], at[1]);
+                }
+                out = rounded(sum / @as(F, @splat(4)));
+            }
+            if (kind == .lens and v.vignette != 0) {
+                const k = warp.vignette(v.vignette, frame, fx, fy);
+                const c = unload(out);
+                out = colored(.{ @as(f32, @floatFromInt(c[0])) * k, @as(f32, @floatFromInt(c[1])) * k, @as(f32, @floatFromInt(c[2])) * k }, c);
+            }
+            return out;
+        },
+        .offset => {
+            if (!inFrame(frame, x, y)) return load(old);
+            return src.at(frame.x + @mod(x - frame.x - v.x, frame.w), frame.y + @mod(y - frame.y - v.y, frame.h));
+        },
+        .texture => {
+            const at = [2]i32{ x + ox, y + oy };
+            const k = if (v.kind == .grain) warp.random(@divFloor(at[0], @as(i32, @intFromFloat(@max(1, v.size / 100)))), @divFloor(at[1], @as(i32, @intFromFloat(@max(1, v.size / 100)))), v.seed) else warp.clouds(@as(f32, @floatFromInt(at[0])) / v.size, @as(f32, @floatFromInt(at[1])) / v.size, v.detail, v.kind == .ridges, v.seed);
+            var c: [3]f32 = undefined;
+            for (&c, v.from, v.to) |*o, a, b| o.* = @as(f32, @floatFromInt(a)) + (@as(f32, @floatFromInt(b)) - @as(f32, @floatFromInt(a))) * k;
+            return load(.{ byte(c[0]), byte(c[1]), byte(c[2]), 255 });
+        },
+        .halftone => {
+            const fx = @as(f32, @floatFromInt(x + ox)) + 0.5;
+            const fy = @as(f32, @floatFromInt(y + oy)) + 0.5;
+            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            const light: @Vector(3, f32) = if (v.color) own else @splat(@reduce(.Add, own * @Vector(3, f32){ 0.3, 0.59, 0.11 }));
+            var c: [3]f32 = undefined;
+            for (&c, @as([3]f32, light), 0..) |*o, l, i| {
+                if (i > 0 and !v.color) {
+                    o.* = c[0];
+                    continue;
+                }
+                // Turned against each other, so that the dots of the channels do not cover the same places.
+                const a = std.math.degreesToRadians(v.angle + 30 * @as(f32, @floatFromInt(i)));
+                o.* = 255 * (1 - warp.dot((fx * @cos(a) - fy * @sin(a)) / v.size, (fx * @sin(a) + fy * @cos(a)) / v.size, v.size, 1 - l / 255));
+            }
+            return colored(c, old);
+        },
+        .dither => {
+            const k = if (v.way == .pattern) warp.order(x + ox, y + oy) else warp.random(x + ox, y + oy, 1);
+            const top: f32 = @floatFromInt(v.levels - 1);
+            var c: [3]f32 = undefined;
+            for (&c, old[0..3]) |*o, q| o.* = @min(top, @floor(@as(f32, @floatFromInt(q)) / 255 * top + k)) * 255 / top;
+            return colored(c, old);
+        },
+        .oil => return colored(state.common() orelse return load(old), old),
+        .drawn_edges => {
+            var c = state.common() orelse return load(old);
+            var g: [2]f32 = .{ 0, 0 };
+            for ([_][4]i32{ .{ -1, -1, 1, 1 }, .{ 0, -1, 0, 2 }, .{ 1, -1, -1, 1 }, .{ -1, 0, 2, 0 }, .{ 1, 0, -2, 0 }, .{ -1, 1, 1, -1 }, .{ 0, 1, 0, -2 }, .{ 1, 1, -1, -1 } }) |q| {
+                const p = src.at(x + q[0], y + q[1]);
+                const l = if (p[3] == 0) 0 else gray(p);
+                g[0] += l * @as(f32, @floatFromInt(q[2]));
+                g[1] += l * @as(f32, @floatFromInt(q[3]));
+            }
+            // Weak edges, such as noise, get no line.
+            const line = std.math.clamp((@sqrt(g[0] * g[0] + g[1] * g[1]) * 255 - 60) / 300, 0, 1) * v.strength / 100;
+            for (&c) |*o| o.* *= 1 - line;
             return colored(c, old);
         },
         .smart_sharpen => {
@@ -769,9 +889,54 @@ fn State(comptime kind: Kind) type {
     return switch (kind) {
         .median => Histogram,
         .lens_blur => Disc,
+        .oil, .drawn_edges => Common,
         else => struct {},
     };
 }
+
+/// Colors around a pixel, sorted by lightness.
+const Common = struct {
+    count: [64]u32 = @splat(0),
+    sum: [64][3]u32 = @splat(@splat(0)),
+
+    fn put(s: *Common, q: Px, levels: u32, comptime add: bool) void {
+        if (q[3] == 0) return;
+        const l = (@as(u32, q[0]) * 30 + @as(u32, q[1]) * 59 + @as(u32, q[2]) * 11) / 100;
+        const i = l * levels / 256;
+        if (add) s.count[i] += 1 else s.count[i] -= 1;
+        for (&s.sum[i], q[0..3]) |*o, c| {
+            if (add) o.* += c else o.* -= c;
+        }
+    }
+
+    fn move(s: *Common, src: *const Source, x: i32, y: i32, settings: anytype, start: bool) void {
+        const r = settings.radius;
+        const levels: u32 = if (@hasField(@TypeOf(settings), "levels")) @intCast(settings.levels) else 24;
+        if (start) s.* = .{};
+        var j = -r;
+        while (j <= r) : (j += 1) {
+            if (start) {
+                var i = -r;
+                while (i <= r) : (i += 1) s.put(src.at(x + i, y + j), levels, true);
+            } else {
+                s.put(src.at(x - r - 1, y + j), levels, false);
+                s.put(src.at(x + r, y + j), levels, true);
+            }
+        }
+    }
+
+    /// The average color of the most common lightness.
+    fn common(s: *const Common) ?[3]f32 {
+        var best: usize = 0;
+        for (s.count, 0..) |n, i| if (n > s.count[best]) {
+            best = i;
+        };
+        if (s.count[best] == 0) return null;
+        var c: [3]f32 = undefined;
+        for (&c, s.sum[best]) |*o, v| o.* = @as(f32, @floatFromInt(v)) / @as(f32, @floatFromInt(s.count[best]));
+        return c;
+    }
+};
 
 /// The sum of a disc around a pixel, updated at its edge while moving along a row.
 const Disc = struct {

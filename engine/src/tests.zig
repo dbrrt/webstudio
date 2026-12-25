@@ -453,6 +453,184 @@ test "a kernel of one's own" {
     try t.expectError(error.InvalidParams, run(&s, "filter.kernel", .{ .layer = 1, .settings = .{ .weights = w, .divisor = 0 } }));
 }
 
+/// The largest difference between two images.
+fn furthest(a: []const u8, b: []const u8) u32 {
+    var worst: u32 = 0;
+    for (a, b) |p, q| worst = @max(worst, @abs(@as(i32, p) - q));
+    return worst;
+}
+
+test "clouds repeat exactly by seed, and fill empty layers" {
+    var s = try new(90, 70, null);
+    defer s.deinit();
+    var last: ?[]u8 = null;
+    defer if (last) |l| gpa.free(l);
+    for ([_][]const u8{ "clouds", "ridges", "grain" }) |kind| {
+        const settings = .{ .kind = kind, .size = 20, .seed = 7, .from = .{ 0, 0, 80 }, .to = .{ 255, 200, 90 } };
+        try run(&s, "filter.texture", .{ .layer = 1, .settings = settings });
+        const a = try image(&s);
+        try s.undo();
+        try run(&s, "filter.texture", .{ .layer = 1, .settings = settings });
+        const b = try image(&s);
+        defer gpa.free(b);
+        try t.expectEqualSlices(u8, a, b);
+        if (last) |l| {
+            try t.expect(furthest(l, a) > 50);
+            gpa.free(l);
+        }
+        last = a;
+        var lo: u8 = 255;
+        var hi: u8 = 0;
+        for (0..90 * 70) |i| {
+            lo = @min(lo, a[i * 4]);
+            hi = @max(hi, a[i * 4]);
+            try t.expect(a[i * 4 + 3] == 255 and a[i * 4 + 2] >= 80 and a[i * 4 + 2] <= 90);
+        }
+        try t.expect(hi - lo > 100);
+        try s.undo();
+    }
+    // A moved layer gets the same picture, because it belongs to the document.
+    const plain = .{ .size = 20, .seed = 7, .from = .{ 0, 0, 80 }, .to = .{ 255, 200, 90 }, .kind = "grain" };
+    try run(&s, "layer.move", .{ .id = 1, .dx = 33, .dy = -20 });
+    try run(&s, "filter.texture", .{ .layer = 1, .settings = plain });
+    const moved = try image(&s);
+    defer gpa.free(moved);
+    try t.expectEqualSlices(u8, last.?, moved);
+}
+
+test "an offset wraps around, and a full turn is exact" {
+    var s = try new(70, 50, .{ 90, 120, 30 });
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 80, .gray = false } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "filter.offset", .{ .layer = 1, .settings = .{ .x = 70, .y = -100 } });
+    const turned = try image(&s);
+    defer gpa.free(turned);
+    try t.expectEqualSlices(u8, before, turned);
+    try run(&s, "filter.offset", .{ .layer = 1, .settings = .{ .x = 10, .y = -5 } });
+    for ([_][4]i32{ .{ 10, 0, 0, 5 }, .{ 0, 0, 60, 5 }, .{ 69, 49, 59, 4 } }) |q| {
+        const i: usize = @intCast((q[3] * 70 + q[2]) * 4);
+        try t.expectEqual(before[i..][0..4].*, try pixel(&s, q[0], q[1]));
+    }
+    // A small layer wraps at the edge of the canvas.
+    var p = try new(40, 40, null);
+    defer p.deinit();
+    try run(&p, "select.rectangle", .{ .x = 30, .y = 0, .width = 10, .height = 10 });
+    try run(&p, "paint.fill", .{ .layer = 1, .color = .{ 255, 0, 0 } });
+    try run(&p, "select.none", .{});
+    try run(&p, "filter.offset", .{ .layer = 1, .settings = .{ .x = 5, .y = 0 } });
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&p, 2, 5));
+    try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&p, 37, 5));
+    try t.expectEqual(0, (try pixel(&p, 20, 5))[3]);
+}
+
+test "bending filters change nothing at zero strength" {
+    var s = try new(70, 50, .{ 90, 120, 30 });
+    defer s.deinit();
+    try run(&s, "filter.noise", .{ .layer = 1, .settings = .{ .amount = 80, .gray = false } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    inline for (.{
+        .{ "filter.twirl", .{ .angle = 0 }, .{ .angle = 120 } },
+        .{ "filter.pinch", .{ .amount = 0 }, .{ .amount = 60 } },
+        .{ "filter.pinch", .{ .amount = 0 }, .{ .amount = -60 } },
+        .{ "filter.spherize", .{ .amount = 0 }, .{ .amount = 80 } },
+        .{ "filter.spherize", .{ .amount = 0 }, .{ .amount = -80 } },
+        .{ "filter.wave", .{ .height = 0 }, .{ .height = 6, .length = 20 } },
+        .{ "filter.ripple", .{ .height = 0 }, .{ .height = 6, .length = 20 } },
+        .{ "filter.lens", .{ .bend = 0, .vignette = 0 }, .{ .bend = 60 } },
+        .{ "filter.lens", .{ .bend = 0, .vignette = 0 }, .{ .bend = -60 } },
+        .{ "filter.lens", .{ .bend = 0, .vignette = 0 }, .{ .vignette = 60 } },
+    }) |f| {
+        try run(&s, f[0], .{ .layer = 1, .settings = f[1] });
+        const same = try image(&s);
+        defer gpa.free(same);
+        try t.expectEqualSlices(u8, before, same);
+        try s.undo();
+        try run(&s, f[0], .{ .layer = 1, .settings = f[2] });
+        const other = try image(&s);
+        defer gpa.free(other);
+        try t.expect(furthest(before, other) > 40);
+        try s.undo();
+    }
+}
+
+test "bending moves pixels where they should go" {
+    var s = try new(101, 101, .{ 0, 0, 0 });
+    defer s.deinit();
+    try run(&s, "select.rectangle", .{ .x = 40, .y = 40, .width = 21, .height = 21 });
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 255, 255, 255 } });
+    try run(&s, "select.none", .{});
+    // A square of 21 pixels shrinks or grows.
+    inline for (.{ .{ "filter.pinch", .{ .amount = 70 }, true }, .{ "filter.pinch", .{ .amount = -70 }, false }, .{ "filter.spherize", .{ .amount = 100 }, false }, .{ "filter.spherize", .{ .amount = -100 }, true } }) |f| {
+        try run(&s, f[0], .{ .layer = 1, .settings = f[1] });
+        try t.expectEqual(255, (try pixel(&s, 50, 50))[0]);
+        try t.expectEqual(@as(u8, if (f[2]) 0 else 255), (try pixel(&s, if (f[2]) 41 else 38, 50))[0]);
+        try t.expectEqual(0, (try pixel(&s, 2, 50))[0]);
+        try s.undo();
+    }
+    // Corners get darker, and the middle stays.
+    try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 200, 200, 200 } });
+    try run(&s, "filter.lens", .{ .layer = 1, .settings = .{ .vignette = 50 } });
+    try t.expectEqual(200, (try pixel(&s, 50, 50))[0]);
+    try t.expect((try pixel(&s, 0, 0))[0] < 110);
+}
+
+test "polar coordinates there and back" {
+    var s = try new(200, 160, .{ 0, 0, 0 });
+    defer s.deinit();
+    try run(&s, "paint.gradient", .{ .brush = .{ .layer = 1, .color = .{ 20, 60, 200 } }, .from = .{ 0, 0 }, .to = .{ 0, 160 }, .end = .{ 240, 160, 40 } });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "filter.polar", .{ .layer = 1, .settings = .{ .way = "wrap" } });
+    // The top row is now the middle, and the bottom row the outside.
+    try t.expect((try pixel(&s, 100, 80))[0] < 30 and (try pixel(&s, 1, 80))[0] > 225);
+    try run(&s, "filter.polar", .{ .layer = 1, .settings = .{ .way = "unwrap" } });
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expect(furthest(before, after) <= 12);
+}
+
+test "halftones and dithering keep the mean lightness" {
+    for ([_]u8{ 40, 100, 128, 200 }) |v| {
+        var s = try new(120, 120, .{ v, v, v });
+        defer s.deinit();
+        inline for (.{ .{ "filter.halftone", .{ .size = 8, .angle = 30 } }, .{ "filter.dither", .{ .levels = 2 } }, .{ "filter.dither", .{ .levels = 4, .way = "noise" } } }) |f| {
+            try run(&s, f[0], .{ .layer = 1, .settings = f[1] });
+            const px = try image(&s);
+            defer gpa.free(px);
+            try t.expectApproxEqAbs(@as(f64, @floatFromInt(v)), meanAndSpread(px)[0][0], 4);
+            try t.expect(meanAndSpread(px)[1][0] > 20);
+            try s.undo();
+        }
+    }
+    var s = try new(30, 30, .{ 0, 128, 255 });
+    defer s.deinit();
+    try run(&s, "filter.dither", .{ .layer = 1, .settings = .{ .levels = 3 } });
+    for (0..900) |i| {
+        const c = try pixel(&s, @intCast(i % 30), @intCast(i / 30));
+        try t.expect(c[0] == 0 and (c[1] == 128 or c[1] == 255 or c[1] == 0) and c[2] == 255);
+    }
+}
+
+test "oil and drawn edges leave flat areas alone" {
+    inline for (.{ .{ "filter.oil", .{ .radius = 3 } }, .{ "filter.drawn_edges", .{ .radius = 2, .strength = 80 } } }) |f| {
+        var s = try halves(60, 30);
+        defer s.deinit();
+        try run(&s, "select.rectangle", .{ .x = 0, .y = 0, .width = 30, .height = 30 });
+        try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 180, 90, 33 } });
+        try run(&s, "select.rectangle", .{ .x = 15, .y = 15, .width = 1, .height = 1 });
+        try run(&s, "paint.fill", .{ .layer = 1, .color = .{ 0, 200, 0 } });
+        try run(&s, "select.none", .{});
+        try run(&s, f[0], .{ .layer = 1, .settings = f[1] });
+        try t.expectEqual([4]u8{ 180, 90, 33, 255 }, try pixel(&s, 5, 15));
+        try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 50, 15));
+        // A single pixel goes, or an edge gets a dark line.
+        if (f[0][7] == 'o') try t.expectEqual([4]u8{ 180, 90, 33, 255 }, try pixel(&s, 15, 15)) else try t.expect((try pixel(&s, 30, 5))[0] < 150);
+    }
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

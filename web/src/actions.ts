@@ -86,6 +86,7 @@ const SHARPEN: Record<string, object> = {
 /** Turns what a form holds into settings that the engine knows. */
 function settings({ preset, weights, ...v }: Values): object {
   if (preset) Object.assign(v, SHARPEN[String(preset)]);
+  for (const k of ["from", "to"]) if (typeof v[k] === "string") Object.assign(v, { [k]: fromHex(v[k]) });
   return weights === undefined ? v : { ...v, weights: String(weights).split(/[\s,;]+/).filter(Boolean).map(Number) };
 }
 
@@ -121,6 +122,28 @@ export const FILTERS: { id: string; title: string; fields: Field[] }[] = [
     { key: "shadows", label: "Brighten shadows (%)", value: 35, min: 0, max: 100 }, { key: "highlights", label: "Darken highlights (%)", value: 0, min: 0, max: 100 },
     { key: "radius", label: "Radius (px)", value: 30, min: 0.1, max: 250, step: 0.1 }] },
   { id: "find_edges", title: "Find edges", fields: [] },
+  { id: "drawn_edges", title: "Drawn edges", fields: [{ key: "radius", label: "Radius (px)", value: 2, min: 1, max: 20 }, { key: "strength", label: "Darkness of lines (%)", value: 60, min: 0, max: 100 }] },
+  { id: "oil", title: "Oil paint", fields: [{ key: "radius", label: "Radius (px)", value: 4, min: 1, max: 20 }, { key: "levels", label: "Tones", value: 24, min: 2, max: 64 }] },
+  { id: "halftone", title: "Halftone", fields: [
+    { key: "size", label: "Distance of dots (px)", value: 8, min: 3, max: 200 }, { key: "angle", label: "Angle (°)", value: 45, min: -360, max: 360 }, { key: "color", label: "In color", value: false }] },
+  { id: "dither", title: "Dither", fields: [
+    { key: "levels", label: "Levels per color", value: 2, min: 2, max: 64 }, { key: "way", label: "Arrangement", value: "pattern", options: [["pattern", "Pattern"], ["noise", "Random"]] }] },
+  { id: "texture", title: "Clouds and noise", fields: [
+    { key: "kind", label: "Kind", value: "clouds", options: [["clouds", "Clouds"], ["ridges", "Ridges"], ["grain", "Grain"]] },
+    { key: "size", label: "Size (px)", value: 150, min: 1, max: 4000 }, { key: "detail", label: "Detail", value: 6, min: 1, max: 8 },
+    { key: "from", label: "First color", value: "#000000", color: true }, { key: "to", label: "Second color", value: "#ffffff", color: true }] },
+  { id: "twirl", title: "Twirl", fields: [{ key: "angle", label: "Angle (°)", value: 90, min: -1080, max: 1080 }, { key: "radius", label: "Radius (%)", value: 100, min: 1, max: 200 }] },
+  { id: "pinch", title: "Pinch", fields: [{ key: "amount", label: "Amount, below 0 outward (%)", value: 50, min: -100, max: 100 }] },
+  { id: "spherize", title: "Spherize", fields: [{ key: "amount", label: "Amount, below 0 hollow (%)", value: 100, min: -100, max: 100 }] },
+  { id: "wave", title: "Waves", fields: [
+    { key: "height", label: "Height (px)", value: 10, min: 0, max: 500 }, { key: "length", label: "Length (px)", value: 80, min: 2, max: 5000 },
+    { key: "angle", label: "Direction (°)", value: 0, min: -360, max: 360 }, { key: "phase", label: "Start (°)", value: 0, min: -360, max: 360 }] },
+  { id: "ripple", title: "Ripples", fields: [{ key: "height", label: "Height (px)", value: 8, min: 0, max: 500 }, { key: "length", label: "Length (px)", value: 40, min: 2, max: 5000 }] },
+  { id: "polar", title: "Polar coordinates", fields: [{ key: "way", label: "Direction", value: "wrap", options: [["wrap", "Bend into a circle"], ["unwrap", "Unroll a circle"]] }] },
+  { id: "lens", title: "Lens correction", fields: [
+    { key: "bend", label: "Bend lines (%)", value: 0, min: -100, max: 100 }, { key: "vignette", label: "Darken corners (%)", value: 0, min: -100, max: 100 }] },
+  { id: "offset", title: "Offset", fields: [
+    { key: "x", label: "Right (px)", value: 100, min: -16384, max: 16384 }, { key: "y", label: "Down (px)", value: 0, min: -16384, max: 16384 }] },
   { id: "emboss", title: "Emboss", fields: [
     { key: "angle", label: "Light from (°)", value: 135, min: -360, max: 360 }, { key: "height", label: "Height (px)", value: 2, min: 1, max: 20 },
     { key: "amount", label: "Amount (%)", value: 100, min: 0, max: 500 }] },
@@ -167,7 +190,7 @@ async function filter(app: App, f: (typeof FILTERS)[number]): Promise<void> {
     app.lastFilter = { command: `filter.${f.id}` };
     return void (await app.change(`filter.${f.id}`, on));
   }
-  const extra = f.id === "noise" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
+  const extra = f.id === "noise" || f.id === "texture" ? { seed: Math.floor(Math.random() * 2 ** 32) } : {};
   const v = await withPreview(app, { title: f.title, submit: "Apply", fields: f.fields }, `filter.${f.id}`, (now) => ({ ...on, settings: { ...settings(now), ...extra } }));
   if (v) app.lastFilter = { command: `filter.${f.id}`, settings: { ...settings(v), ...extra } };
 }
