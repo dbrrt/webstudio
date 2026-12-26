@@ -59,6 +59,8 @@ async function unnamed(): Promise<string[]> {
     n.properties?.some((p: any) => p.name === "focusable" && p.value.value) && !n.name?.value).map((n: any) => n.role.value);
 }
 
+const act = (id: string) => page.run((i) => void (globalThis as any).webstudio.actions.find((a: any) => a.id === i).run(), id);
+
 async function clean(what: string): Promise<void> {
   expect({ what, problems: await audit(), unnamed: await unnamed() }).toEqual({ what, problems: [], unnamed: [] });
 }
@@ -157,6 +159,51 @@ test("the panels of text, shapes and layer styles pass the audit", async () => {
   await command("layer.set_style", { id: 2, style: { shadow: { distance: 5 }, glow: { size: 5 }, stroke: { width: 2 }, overlay: { opacity: 1 } } });
   await command("layer.activate", { id: 2 });
   await clean("styles");
+});
+
+test("the light appearance passes the audit, and changes at once", async () => {
+  const look = (l: string) => page.run((v) => (globalThis as any).webstudio.app.setLook(v), l);
+  const panel = () => page.run(() => getComputedStyle(document.getElementById("top")!).backgroundColor + getComputedStyle(document.body).backgroundColor);
+  await fresh(300, 200);
+  await look("dark");
+  const dark = await panel();
+  await look("light");
+  await page.wait("the light colors", () => document.documentElement.dataset.look === "light");
+  expect(await panel()).not.toBe(dark);
+  await command("layer.add_text", { text: { text: "Hi", font: "Liberation Sans" } });
+  await command("mask.add", { id: 2 });
+  await command("layer.set_style", { id: 2, style: { shadow: { distance: 5 }, stroke: { width: 2 } } });
+  await page.run(() => Object.assign((globalThis as any).webstudio.app.panels, { navigator: true, info: true, history: true, swatches: true, brush: true, histogram: true }));
+  for (const t of ["Paint", "Text", "Measure", "Transform", "Fill"]) {
+    await tool(t);
+    await clean(`light ${t}`);
+  }
+  for (const id of ["shortcuts", "new", "export", "find"]) {
+    await act(id);
+    await page.wait("the dialog", () => document.querySelector("dialog"));
+    await clean(`light ${id}`);
+    await page.run(() => document.querySelector<HTMLDialogElement>("dialog")!.close());
+    await page.wait("the end of the dialog", () => !document.querySelector("dialog"));
+  }
+  await page.run(() => (globalThis as any).webstudio.app.notice("Something went wrong.", "error"));
+  await clean("light notice");
+  // The graphics card draws the area around the picture in the same color.
+  const around = await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.notices = [];
+    const c = app.renderer.canvas, gl = c.getContext("webgl2"), px = new Uint8Array(4);
+    app.renderer.draw(app.doc, app.view, [0xc9, 0xcc, 0xd0].map((v) => v / 255), app.dpr, 0);
+    gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return [[...px].slice(0, 3), getComputedStyle(document.querySelector("main")!).backgroundColor];
+  });
+  expect(around).toEqual([[0xc9, 0xcc, 0xd0], "rgb(201, 204, 208)"]);
+  // Without a choice, the system decides.
+  await look("system");
+  for (const value of ["light", "dark"]) {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    await page.wait(value, value === "light" ? () => document.documentElement.dataset.look === "light" : () => document.documentElement.dataset.look === "dark");
+  }
+  await page.run(() => Object.assign((globalThis as any).webstudio.app.panels, { navigator: false, info: false, history: false, swatches: false, brush: false, histogram: false }));
 });
 
 test("the panels for colors, history and the view pass the audit", async () => {

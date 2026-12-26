@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Action } from "../actions.ts";
+  import { showKeys, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
   import { fromHex, toHex } from "../color.ts";
   import { TOOLS } from "../tools.ts";
@@ -7,6 +7,11 @@
   import IconButton from "./IconButton.svelte";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 
+  /** Names the keys as well, if there are any. */
+  const hint = (label: string, id: string) => {
+    const { keys } = action(id);
+    return keys ? `${label} (${showKeys(keys)})` : label;
+  };
   let strip: HTMLElement;
   /** Arrow keys move the focus, so that Tab passes the tools in one step. */
   function key(e: KeyboardEvent) {
@@ -23,12 +28,12 @@
 <div id="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" tabindex="-1" bind:this={strip} onkeydown={key}>
   {#each TOOLS as t (t.name)}
     {#if t.apart}<hr />{/if}
-    <button type="button" title={t.key ? `${t.label} (${t.key.toUpperCase()})` : t.label} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
+    <button type="button" title={hint(t.label, `tool-${t.name}`)} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
       <Icon name={t.icon} />
     </button>
   {/each}
   <hr />
   <input type="color" title="Main color" aria-label="Main color" value={toHex(app.options.color)} oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} />
   <input type="color" title="Second color" aria-label="Second color" value={toHex(app.options.back)} oninput={(e) => (app.options.back = fromHex(e.currentTarget.value))} />
-  <IconButton name="swap" label="Swap colors (X)" onclick={action("colors-swap").run} />
+  <IconButton name="swap" label={hint("Swap colors", "colors-swap")} onclick={action("colors-swap").run} />
 </div>

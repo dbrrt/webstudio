@@ -12,6 +12,19 @@
   --bad: #ff9c8f;
   font: 13px/1.4 system-ui, sans-serif;
 }
+:root[data-look="light"] {
+  color-scheme: light;
+  --workspace: #c9ccd0;
+  --panel: #f6f7f8;
+  --raised: #ffffff;
+  --line: #c3c7cc;
+  --edge: #767c83;
+  --ink: #1e2124;
+  --quiet: #50565c;
+  --accent: #b5550a;
+  --on-accent: #ffffff;
+  --bad: #a8200f;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; background: var(--panel); color: var(--ink); overflow: hidden;
@@ -197,3 +210,12 @@ kbd { font: inherit; color: var(--quiet); }
 .histogram { width: 100%; height: 90px; background: var(--workspace); }
 .histogram path { mix-blend-mode: screen; opacity: 0.8; }
 .histogram .red { fill: #c0392b; } .histogram .green { fill: #27803f; } .histogram .blue { fill: #2f5fc4; } .histogram .light { fill: none; stroke: var(--ink); vector-effect: non-scaling-stroke; }
+dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: none; }
+.shortcuts { display: grid; gap: 8px; padding: 16px; }
+.shortcuts ul { height: min(50vh, 420px); overflow-y: auto; margin: 0; padding: 2px; list-style: none; border-block: 1px solid var(--line); }
+.shortcuts li { display: flex; align-items: center; gap: 6px; padding: 2px; }
+.shortcuts li span { flex: 1; }
+.shortcuts li button { min-width: 96px; min-height: 26px; }
+.shortcuts li button + button { min-width: 0; }
+.shortcuts .waiting { border-color: var(--accent); }
+.shortcuts [role="status"] { min-height: 1.4em; }

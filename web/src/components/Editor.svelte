@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { actions, matches, typed } from "../actions.ts";
   import type { App, Values } from "../app.svelte.ts";
+  import { fromHex } from "../color.ts";
   import { Renderer } from "../renderer.ts";
   import { Tools } from "../tools.ts";
   import { around } from "../view.ts";
@@ -13,6 +14,7 @@
   import Handles from "./Handles.svelte";
   import PathEditor from "./PathEditor.svelte";
   import Panels from "./Panels.svelte";
+  import ShortcutDialog from "./ShortcutDialog.svelte";
   import Rulers from "./Rulers.svelte";
   import StatusBar from "./StatusBar.svelte";
   import Tabs from "./Tabs.svelte";
@@ -35,8 +37,20 @@
   const size = $derived(around(width, height, angle));
 
   onMount(() => {
-    const css = getComputedStyle(document.documentElement).getPropertyValue("--workspace").trim();
-    const workspace = [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16) / 255) as [number, number, number];
+    const bright = matchMedia("(prefers-color-scheme: light)");
+    let workspace: [number, number, number] = [0, 0, 0];
+    /** Applies the appearance, also to what the graphics card draws around the picture. */
+    const dress = () => {
+      document.documentElement.dataset.look = app.look === "system" ? (bright.matches ? "light" : "dark") : app.look;
+      const css = getComputedStyle(document.documentElement).getPropertyValue("--workspace").trim();
+      workspace = fromHex(css).map((v) => v / 255) as [number, number, number];
+    };
+    dress();
+    const changed = () => {
+      dress();
+      frame();
+    };
+    bright.addEventListener("change", changed);
     const still = matchMedia("(prefers-reduced-motion: reduce)");
     let queued = false;
     const frame = () => {
@@ -60,13 +74,20 @@
       void app.target;
       frame();
     });
+    $effect(() => {
+      void app.look;
+      changed();
+    });
     const observer = new ResizeObserver(() => {
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * app.dpr));
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * app.dpr));
       frame();
     });
     observer.observe(canvas);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      bright.removeEventListener("change", changed);
+    };
   });
 
   function keydown(e: KeyboardEvent) {
@@ -154,4 +175,6 @@
   <ExportDialog {app} done={() => (app.dialog = null)} />
 {:else if app.dialog?.kind === "finder"}
   <Finder {app} {all} done={() => app.dialog?.kind === "finder" && (app.dialog = null)} />
+{:else if app.dialog?.kind === "shortcuts"}
+  <ShortcutDialog {app} {all} done={() => (app.dialog = null)} />
 {/if}

@@ -20,7 +20,7 @@ export interface Action {
   run: () => unknown;
 }
 
-const MAC = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform);
+export const MAC = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform);
 
 export function showKeys(keys: string): string {
   return keys.replace("Mod", MAC ? "⌘" : "Ctrl").replace("Shift", MAC ? "⇧" : "Shift").replaceAll("+", MAC ? "" : "+");
@@ -32,7 +32,8 @@ export function matches(e: KeyboardEvent, keys: string): boolean {
   const key = keys.endsWith("+") ? "+" : parts.pop()!;
   const mod = MAC ? e.metaKey : e.ctrlKey;
   return e.key.toLowerCase() === key.toLowerCase() && mod === parts.includes("Mod") && !e.altKey &&
-    (e.shiftKey === parts.includes("Shift") || !/^[a-z]$|^Arrow|^Delete/i.test(key));
+    // For signs such as “?”, Shift is a part of typing them.
+    (e.shiftKey === parts.includes("Shift") || (key.length === 1 && !/^[a-z]$/i.test(key)));
 }
 
 /** Whether a shortcut only types a character, which speech input can trigger by accident. */
@@ -556,7 +557,7 @@ export function actions(app: App): Action[] {
   const run = (command: string, params: () => object = () => ({})) => () => app.run(command, params());
   const change = (command: string, params: () => object) => () => app.change(command, params());
   const brush = (color: Color) => ({ layer: id(), target: app.target, color, opacity: app.options.opacity });
-  return [
+  const all: Action[] = [
     { id: "find", title: "Find an action", keys: "Mod+K", run: () => (app.dialog = { kind: "finder" }) },
     { id: "open", title: "Open files", asks: true, keys: "Mod+O", run: () => openPicker(app, "document") },
     { id: "place", title: "Add image as layer", asks: true, needs: "document", run: () => openPicker(app, "layer") },
@@ -808,6 +809,10 @@ export function actions(app: App): Action[] {
     { id: "brush-open", title: "Open brushes from a file", asks: true, run: () => openPicker(app, "brush") },
     { id: "brush-manage", title: "Manage brushes", asks: true, run: () => manageBrushes(app) },
     { id: "brush-reset", title: "Reset the brush", run: () => void Object.assign(app.options, START) },
+    { id: "shortcuts", title: "Change shortcuts", asks: true, run: () => (app.dialog = { kind: "shortcuts" }) },
+    ...(["system", "dark", "light"] as const).map((l): Action => ({
+      id: `look-${l}`, title: `Appearance: ${{ system: "Like the system", dark: "Dark", light: "Light" }[l]}`, on: () => app.look === l, run: () => app.setLook(l),
+    })),
     { id: "typed-keys", title: "Shortcuts without Ctrl or Command", on: () => app.typedKeys, run: () => app.setTypedKeys(!app.typedKeys) },
     { id: "swatch-add", title: "Add the main color to the swatches", run: () => {
       app.swatches.add(app.options.color);
@@ -889,4 +894,12 @@ export function actions(app: App): Action[] {
     })),
     ...TOOLS.map((t): Action => ({ id: `tool-${t.name}`, title: `Tool: ${t.label}`, ...(t.key ? { keys: t.key.toUpperCase() } : {}), run: () => (app.tool = t.name) })),
   ];
+  // The keys are looked up each time, because a person can change them.
+  for (const a of all) {
+    const { keys } = a;
+    if (!app.shortcuts) continue; // without an application, as in tests
+    if (keys) app.shortcuts.start(a.id, keys);
+    Object.defineProperty(a, "keys", { get: () => app.shortcuts.of(a.id) });
+  }
+  return all;
 }

@@ -7,16 +7,19 @@ import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
 import { Pen } from "./pen.svelte.ts";
 import { Swatches } from "./swatches.svelte.ts";
+import { Shortcuts } from "./shortcuts.svelte.ts";
 import { Styles } from "./styles.svelte.ts";
 import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
 import { Aids } from "./aids.svelte.ts";
 import type { Point } from "./handles.ts";
-import { around, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
+import { around, MAX_ZOOM, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
 
 /** The first one is used for new text. */
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
+
+export type Look = "system" | "dark" | "light";
 
 export type ToolName = "hand" | "turn" | "measure" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text";
@@ -90,7 +93,7 @@ export interface Question {
   /** Called with every valid set of values while the form is open. */
   change?: (v: Values) => void;
 }
-export type Dialog = { kind: "ask"; question: Question; answer: (v: Values | null) => void } | { kind: "export" } | { kind: "finder" };
+export type Dialog = { kind: "ask"; question: Question; answer: (v: Values | null) => void } | { kind: "export" } | { kind: "finder" } | { kind: "shortcuts" };
 export interface Notice {
   id: number;
   text: string;
@@ -148,10 +151,13 @@ export class App {
   readonly styles: Styles;
   readonly pen = new Pen(this);
   readonly swatches: Swatches;
+  readonly shortcuts = new Shortcuts(this);
   readonly aids = new Aids(this);
   readonly thumbs = new Thumbs(this);
   /** The size of the area that shows the canvas, in pixels of the page. */
   room: Point = $state.raw([0, 0]);
+  /** Whether the interface is dark or light. The system decides, unless a person does. */
+  look: Look = $state((globalThis.localStorage?.getItem("look") as Look | null) ?? "system");
   /** Which controls the color panel shows. */
   colorBy = $state(globalThis.localStorage?.getItem("color-by") ?? "rgb");
   /** Where the pointer is over the canvas, in document pixels. */
@@ -403,6 +409,11 @@ export class App {
     this.#remember("keep-filters", on);
   }
 
+  setLook(look: Look): void {
+    this.look = look;
+    this.#remember("look", look);
+  }
+
   setColorBy(what: string): void {
     this.colorBy = what;
     this.#remember("color-by", what);
@@ -484,6 +495,14 @@ export class App {
 
   zoom(factor: number, px = this.renderer.canvas.width / 2, py = this.renderer.canvas.height / 2): void {
     this.view = zoomAt(this.view, px, py, this.view.scale * factor, this.dpr);
+  }
+
+  /** Puts a document point at a position in the window, at another scale. */
+  hold(p: Point, at: { clientX: number; clientY: number }, scale: number): void {
+    const { view, dpr } = this;
+    this.view = { ...view, scale: Math.min(MAX_ZOOM * dpr, Math.max(MIN_ZOOM * dpr, scale)) };
+    const [x, y] = this.point(at);
+    this.view = { ...this.view, x: this.view.x + p[0] - x, y: this.view.y + p[1] - y };
   }
 
   zoomTo(scale: number): void {

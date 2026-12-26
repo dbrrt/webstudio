@@ -90,25 +90,60 @@ interface Path {
 const CLOSE = 8;
 /** How far a magnetic outline moves to an edge, in pixels of the page. */
 const SNAP = 10;
+/** How long a finger waits for a second one, in milliseconds, unless it moves this far, in pixels of the page. */
+const FINGERS = 90;
+const STILL = 6;
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };
 
 export class Tools {
   #drag: Drag | null = null;
   #space = false;
   #serial = 0;
+  /** The newest event of every finger on the canvas. */
+  #fingers = new Map<number, PointerEvent>();
+  /** A finger that went down a moment ago. */
+  #pressed: { e: PointerEvent; timer: number } | null = null;
+  #pinch: (() => void) | null = null;
   /** Where the last stroke ended, for a straight line from there. */
   #path: Path | null = null;
   #ended: { doc: number; x: number; y: number } | null = null;
 
   constructor(readonly app: App, readonly canvas: HTMLCanvasElement, readonly overlay: SVGSVGElement) {
-    canvas.addEventListener("pointerdown", (e) => this.#down(e));
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch") return this.#down(e);
+      this.#fingers.set(e.pointerId, e);
+      if (this.#fingers.size === 1) {
+        // Another finger can follow, which turns this into a pinch that must not leave a mark.
+        const timer = window.setTimeout(() => this.#press(), FINGERS);
+        this.#pressed = { e, timer };
+      } else if (this.#fingers.size === 2) {
+        clearTimeout(this.#pressed?.timer);
+        this.#pressed = null;
+        this.cancel();
+        this.#pinch = this.#zoom();
+      }
+    });
     canvas.addEventListener("pointermove", (e) => {
+      if (this.#fingers.has(e.pointerId)) {
+        this.#fingers.set(e.pointerId, e);
+        if (this.#pinch) return this.#pinch();
+        const { e: from } = this.#pressed ?? {};
+        if (from && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) < STILL) return;
+        this.#press();
+      }
       const p = this.#at(e);
       app.pointer = [p.x, p.y];
       this.#cursor(e);
       this.#drag?.move(e);
     });
+    const lift = (e: PointerEvent) => {
+      this.#fingers.delete(e.pointerId);
+      // The finger that stays does nothing, until all are up.
+      if (!this.#fingers.size) this.#pinch = null;
+    };
     canvas.addEventListener("pointerup", (e) => {
+      this.#press();
+      lift(e);
       const d = this.#drag;
       this.#drag = null;
       d?.end(e);
@@ -127,7 +162,12 @@ export class Tools {
       if (path.points.length) this.#preview(path.points);
       else this.cancel();
     }, true);
-    canvas.addEventListener("pointercancel", () => this.cancel());
+    canvas.addEventListener("pointercancel", (e) => {
+      clearTimeout(this.#pressed?.timer);
+      this.#pressed = null;
+      lift(e);
+      this.cancel();
+    });
     canvas.addEventListener("pointerleave", () => {
       app.pointer = null;
       if (!this.#drag) this.overlay.replaceChildren();
@@ -148,6 +188,32 @@ export class Tools {
       this.#space = false;
       canvas.style.cursor = "";
     });
+  }
+
+  /** Lets the tool act where a finger went down. */
+  #press(): void {
+    const p = this.#pressed;
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.#pressed = null;
+    this.#down(p.e);
+  }
+
+  /** Two fingers keep the points of the picture under them, as far as zooming and moving can. */
+  #zoom(): () => void {
+    const { app } = this;
+    const now = () => {
+      const [a, b] = [...this.#fingers.values()] as [PointerEvent, PointerEvent];
+      return { clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2, apart: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+    };
+    const from = now();
+    const at = app.point(from);
+    const { scale } = app.view;
+    return () => {
+      if (this.#fingers.size < 2 || !app.doc) return;
+      const to = now();
+      app.hold(at, to, (scale * to.apart) / from.apart);
+    };
   }
 
   get dragging(): boolean {
@@ -341,7 +407,8 @@ export class Tools {
     const { app, canvas } = this;
     if (!app.doc || this.#drag || (e.button !== 0 && e.button !== 1)) return;
     canvas.focus({ preventScroll: true });
-    canvas.setPointerCapture(e.pointerId);
+    // A finger that is up again cannot be captured.
+    if (e.pointerType !== "touch" || this.#fingers.has(e.pointerId)) canvas.setPointerCapture(e.pointerId);
     const tool = this.#space || e.button === 1 ? "hand" : app.tool;
     const start = this.#at(e);
     app.pointer = [start.x, start.y];
