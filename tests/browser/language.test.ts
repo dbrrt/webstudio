@@ -31,15 +31,23 @@ const german = (text: string): boolean => /^[A-Z]+ \(nicht in diesem Browser\)$/
   // Lists of several, such as what a layer has.
   || (/[,:] |\. /.test(text) && text.split(/(?<=[.])\s|[,:] /).every((part) => part !== text && (!/\p{L}{2}/u.test(part) || german(part))));
 
-test("the editor is in German, with no text left out", async () => {
+let wrong = new Map<string, string>();
+const look = async (where: string) => {
+  for (const t of await texts()) if (!german(t) && !wrong.has(t)) wrong.set(t, where);
+};
+const nothingLeft = () => expect([...wrong].map(([t, where]) => `${where}: ${t}`)).toEqual([]);
+
+/** Starts the editor in German with a new document. */
+async function start(): Promise<void> {
+  wrong = new Map();
   await speak("de");
   expect(await page.run(() => document.documentElement.lang)).toBe("de");
-  const wrong = new Map<string, string>();
-  const look = async (where: string) => {
-    for (const t of await texts()) if (!german(t) && !wrong.has(t)) wrong.set(t, where);
-  };
   await look("start");
   await fresh(300, 200, [90, 140, 200]);
+}
+
+test("panels, layers, tools and menus are in German, with no text left out", async () => {
+  await start();
   await page.run(() => {
     const { app } = (globalThis as any).webstudio;
     for (const p of Object.keys(app.panels)) app.panels[p] = true;
@@ -92,11 +100,23 @@ test("the editor is in German, with no text left out", async () => {
   }
   // Actions, also those that menus hide in deeper levels.
   for (const t of await page.run(() => (globalThis as any).webstudio.actions.map((a: any) => a.title) as string[])) if (!german(t)) wrong.set(t, "action");
+  nothingLeft();
 
-  // Every form that an action opens.
-  await command("layer.activate", { id: 1 });
+  // What the engine says, and the names that it gives.
+  await command("layer.delete", { id: 999 });
+  expect(await page.run(() => document.querySelector("#notices")!.textContent)).toContain("Wählen Sie zuerst eine Ebene.");
+  expect(await page.run(() => (globalThis as any).webstudio.app.doc.layers.slice(0, 2).map((l: any) => l.name))).toEqual(["Hintergrund", "Ebene 2"]);
+}, 120000);
+
+const PARTS = 4;
+/** Opens a share of all forms, so that each share has its own time limit. */
+async function forms(part: number): Promise<void> {
+  await start();
   await command("select.rectangle", { x: 10, y: 10, width: 50, height: 40 });
   await command("select.save", { name: "A" });
+  await command("layer.add_shape", { x: 20, y: 20, shape: { kind: "star", width: 60, height: 40, fill: [220, 60, 30] } });
+  await command("layer.set_style", { id: await page.run(() => (globalThis as any).webstudio.app.doc.layer as number), style: { shadow: {} } });
+  await command("layer.activate", { id: 1 });
   await command("version.save", { name: "B" });
   await page.run(() => {
     const { app } = (globalThis as any).webstudio;
@@ -105,9 +125,11 @@ test("the editor is in German, with no text left out", async () => {
     app.brushes.save("C");
     app.styles.save("D", app.doc.layers.find((l: any) => l.style));
   });
-  const forms = await page.run(() => (globalThis as any).webstudio.actions.filter((a: any) => a.asks || ["new", "export", "find", "shortcuts", "clear-history"].includes(a.id)).map((a: any) => a.id) as string[]);
+  const all = await page.run(() => (globalThis as any).webstudio.actions.filter((a: any) => a.asks || ["new", "export", "find", "shortcuts", "clear-history"].includes(a.id)).map((a: any) => a.id) as string[]);
+  const share = all.filter((i) => !/open|place|lookup|font/.test(i)).filter((_, i) => i % PARTS === part);
+  expect(share.length).toBeGreaterThan(15);
   let opened = 0;
-  for (const f of forms.filter((i) => !/open|place|lookup|font/.test(i))) {
+  for (const f of share) {
     await act(f);
     await page.run(async () => {
       for (let i = 0; i < 40 && !document.querySelector("dialog[open], #notices .notice"); i++) await new Promise((r) => setTimeout(r, 25));
@@ -128,14 +150,15 @@ test("the editor is in German, with no text left out", async () => {
       return !document.querySelector("dialog[open]") && !app.dialog && !app.engine.changing;
     });
   }
-  expect(opened).toBeGreaterThan(60);
-  expect([...wrong].map(([t, where]) => `${where}: ${t}`)).toEqual([]);
+  // A few need what this document does not have, and say so.
+  expect(share.length - opened).toBeLessThan(5);
+  nothingLeft();
+}
 
-  // What the engine says, and the names that it gives.
-  await command("layer.delete", { id: 999 });
-  expect(await page.run(() => document.querySelector("#notices")!.textContent)).toContain("Wählen Sie zuerst eine Ebene.");
-  expect(await page.run(() => (globalThis as any).webstudio.app.doc.layers.slice(0, 2).map((l: any) => l.name))).toEqual(["Hintergrund", "Ebene 2"]);
-}, 120000);
+test("the first quarter of the forms is in German, with no text left out", () => forms(0), 120000);
+test("the second quarter of the forms is in German, with no text left out", () => forms(1), 120000);
+test("the third quarter of the forms is in German, with no text left out", () => forms(2), 120000);
+test("the fourth quarter of the forms is in German, with no text left out", () => forms(3), 120000);
 
 test("the language is chosen in the menu, and is used when the editor opens the next time", async () => {
   await act("language-de");
