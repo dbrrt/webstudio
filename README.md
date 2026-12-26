@@ -4,6 +4,16 @@ A layered image editor that runs entirely in the browser. Nothing to install, no
 stay on your device. The engine is written in Zig and compiled to WebAssembly, layers are drawn with
 WebGL2, and the interface is built with Svelte 5.
 
+![A poster with mountains, a sun and a title, next to the histogram and the list of its layers](docs/editor.png)
+
+Adjustments, such as this curve, are layers of their own and can be changed at any time:
+
+![A curves adjustment that adds contrast to the poster](docs/curves.png)
+
+Shapes and text stay editable. Here the pen moves the points of a mountain ridge:
+
+![The pen tool with the points and handles of a path, and its settings in the panel](docs/path.png)
+
 ## Run it
 
 Needs [Zig](https://ziglang.org) 0.16.0, [Bun](https://bun.sh) 1.3.14 and [moon](https://moonrepo.dev) 2.6 or newer.
