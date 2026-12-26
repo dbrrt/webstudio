@@ -147,7 +147,7 @@
   {#if !app.doc}
     <section id="start">
       <h1>Open an image to start</h1>
-      <p>Drop a PNG, JPEG, WebP, PSD or WebStudio file here. Files stay on this device.</p>
+      <p>Drop a PNG, JPEG, WebP, PSD, PSB or WebStudio file here. Files stay on this device.</p>
       <div class="buttons">
         <ActionButton {app} action={action("new")} text="New document" />
         <ActionButton {app} action={action("open")} text="Open files" primary />

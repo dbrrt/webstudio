@@ -16,6 +16,8 @@
   let avif = $state(true);
   void canWrite(TYPES.avif.mime).then((can) => (avif = can));
 
+  /** Adjustments that other programs calculate in their own way. */
+  const CLOSE = ["hue_saturation", "exposure", "vibrance", "color_balance", "photo_filter"];
   const doc = $derived(app.doc!);
   const whole = $derived(layered(s.type));
   const what = $derived(whole ? "image" : s.what);
@@ -34,7 +36,8 @@
       all.some((l) => l.text || l.shape || l.cover) && "Text, shapes and fills become pixels.",
       all.some((l) => l.flat) && "Groups with a style become one layer.",
       all.some((l) => l.style) && "Layer styles become pixels, with shadows, glows and outlines in a layer of their own.",
-      all.some((l) => l.adjustment) && "Adjustment layers are left out, so the layers look different. Only the flattened image in the file shows the adjustments.",
+      all.some((l) => l.adjustment && "lookup" in l.adjustment) && "Color tables are left out, so the layers look different. Only the flattened image in the file shows them.",
+      all.some((l) => l.adjustment && CLOSE.some((k) => k in l.adjustment!)) && "Some adjustments can look a little different in other programs.",
     ].filter(Boolean).join(" ");
   });
 

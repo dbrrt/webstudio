@@ -27,6 +27,7 @@ const Session = @import("session.zig").Session;
 
 test {
     _ = @import("abi.zig");
+    _ = @import("psd_tests.zig");
 }
 
 fn run(s: *Session, comptime name: []const u8, params: anytype) !void {

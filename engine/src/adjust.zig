@@ -355,7 +355,7 @@ fn vibrance(a: Vibrance, c: Rgb) Rgb {
 }
 
 /// Monotone cubic interpolation (Fritsch-Carlson), which never overshoots its points.
-fn curve(p: []const Point, x: f32) f32 {
+pub fn curve(p: []const Point, x: f32) f32 {
     if (x <= p[0].x) return p[0].y;
     if (x >= p[p.len - 1].x) return p[p.len - 1].y;
     var i: usize = 0;

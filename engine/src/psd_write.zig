@@ -1,6 +1,6 @@
 //! Writes PSD files, following Adobe's published file format specification. Works in small steps, as
-//! jobs need. Everything becomes pixels: a layer's effects go into a layer of their own below it, and
-//! adjustments are only part of the flattened image.
+//! jobs need. Adjustments keep their settings. Everything else becomes pixels: a layer's effects go into a
+//! layer of their own below it.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
@@ -9,11 +9,12 @@ const doc = @import("document.zig");
 const style = @import("style.zig");
 const Document = doc.Document;
 const psd = @import("psd.zig");
+const blocks = @import("psd_blocks.zig");
 const transform = @import("transform.zig");
 
 /// A record in the file, bottom to top. The end of a group comes before its contents.
 const Item = struct {
-    kind: enum { pixels, effects, folder, end },
+    kind: enum { pixels, effects, adjustment, folder, end },
     node: usize = 0,
     /// Pixels and mask, in document coordinates.
     area: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -76,7 +77,8 @@ pub const Writer = struct {
             } else null;
             // A group with effects is written as one layer.
             switch (if (n.flat != null) .pixel else n.kind) {
-                .adjustment => {},
+                // Color tables have no settings that could be written.
+                .adjustment => if (n.adjustment.? != .lookup) try w.items.append(w.gpa, .{ .kind = .adjustment, .node = i, .mask = mask }),
                 .group => {
                     try w.items.append(w.gpa, .{ .kind = .end });
                     try w.list(n.id);
@@ -283,7 +285,7 @@ pub const Writer = struct {
         };
         // The short name is only for old programs, which expect one byte per character.
         var short: [31]u8 = undefined;
-        const len = @min(name.len, short.len);
+        const len: usize = @min(name.len, short.len);
         for (short[0..len], name[0..len]) |*o, c| o.* = if (c < 128) c else '?';
         try out.append(w.gpa, @intCast(len));
         try out.appendSlice(w.gpa, short[0..len]);
@@ -302,6 +304,15 @@ pub const Writer = struct {
             try out.appendSlice(w.gpa, "8BIMiOpa");
             try w.put(u32, 4);
             try out.appendSlice(w.gpa, &.{ @intFromFloat(@round(n.?.fill * 255)), 0, 0, 0 });
+        }
+        if (it.kind == .adjustment) {
+            try out.appendSlice(w.gpa, "8BIMnone");
+            const size = out.items.len;
+            try w.put(u32, 0);
+            const made = (try blocks.writeAdjustment(w.gpa, out, n.?.adjustment.?)).?;
+            out.items[size - 4 ..][0..4].* = made.key.*;
+            while ((out.items.len - size) % 4 != 0) try out.append(w.gpa, 0);
+            try patch(out, size);
         }
         if (it.kind == .folder or it.kind == .end) {
             try out.appendSlice(w.gpa, "8BIMlsct");

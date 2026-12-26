@@ -71,6 +71,30 @@ pub const Cube = struct {
     }
 };
 
+/// Collects the entries of a table, one after the other.
+pub const Maker = struct {
+    size: u8,
+    plane: Plane = .{ .bpp = 4 },
+    count: usize = 0,
+    data: []u8 = &.{},
+
+    pub fn add(m: *Maker, gpa: Allocator, c: Rgb) !void {
+        if (m.count % per_tile == 0) {
+            m.data = (try m.plane.writable(gpa, .{ .x = @intCast(m.count / per_tile), .y = 0 })).data;
+            @memset(m.data, 0);
+        }
+        const o = m.data[m.count % per_tile * 8 ..][0..8];
+        for (c, 0..) |v, i| {
+            const q: u16 = @intFromFloat(@round(std.math.clamp(v, 0, 1) * 65535));
+            o[i] = @intCast(q >> 8);
+            o[4 + i] = @truncate(q);
+        }
+        o[3] = 255;
+        o[7] = 255;
+        m.count += 1;
+    }
+};
+
 fn number(word: []const u8) !f32 {
     const v = std.fmt.parseFloat(f32, word) catch return error.BadFile;
     return if (@abs(v) < 1e6) v else error.BadFile; // false for NaN
@@ -85,17 +109,15 @@ fn three(words: *std.mem.TokenIterator(u8, .any)) ![3]f32 {
 /// Reads a .cube file. Only three-dimensional tables are supported.
 pub fn parse(gpa: Allocator, text: []const u8) !struct { Lookup, Plane } {
     var l: Lookup = .{ .size = 0 };
-    var p: Plane = .{ .bpp = 4 };
-    errdefer p.deinit(gpa);
-    var count: usize = 0;
-    var data: []u8 = &.{};
+    var m: Maker = .{ .size = 0 };
+    errdefer m.plane.deinit(gpa);
     var lines = std.mem.tokenizeAny(u8, text, "\r\n");
     while (lines.next()) |line| {
         var words = std.mem.tokenizeAny(u8, line, " \t");
         const first = words.peek() orelse continue;
         if (first[0] == '#') continue;
         if (std.ascii.isAlphabetic(first[0])) {
-            if (count > 0) return error.BadFile;
+            if (m.count > 0) return error.BadFile;
             _ = words.next();
             if (std.mem.eql(u8, first, "LUT_3D_SIZE")) {
                 const n = std.fmt.parseInt(u32, words.next() orelse return error.BadFile, 10) catch return error.BadFile;
@@ -114,22 +136,10 @@ pub fn parse(gpa: Allocator, text: []const u8) !struct { Lookup, Plane } {
             continue; // titles and other notes
         }
         const total = @as(usize, l.size) * l.size * l.size;
-        if (count >= total) return error.BadFile; // also without a size
+        if (m.count >= total) return error.BadFile; // also without a size
         const c = try three(&words);
-        if (count % per_tile == 0) {
-            data = (try p.writable(gpa, .{ .x = @intCast(count / per_tile), .y = 0 })).data;
-            @memset(data, 0);
-        }
-        const o = data[count % per_tile * 8 ..][0..8];
-        for (c, 0..) |v, i| {
-            const q: u16 = @intFromFloat(@round(std.math.clamp(v, 0, 1) * 65535));
-            o[i] = @intCast(q >> 8);
-            o[4 + i] = @truncate(q);
-        }
-        o[3] = 255;
-        o[7] = 255;
-        count += 1;
+        try m.add(gpa, c);
     }
-    if (l.size == 0 or count != @as(usize, l.size) * l.size * l.size or !l.valid()) return error.BadFile;
-    return .{ l, p };
+    if (l.size == 0 or m.count != @as(usize, l.size) * l.size * l.size or !l.valid()) return error.BadFile;
+    return .{ l, m.plane };
 }

@@ -28,7 +28,27 @@ pub fn add(gpa: Allocator, bytes: []const u8) doc.Error![]const u8 {
 
 pub fn find(name: []const u8) ?*const Font {
     for (fonts.items) |f| if (std.mem.eql(u8, f.name, name)) return f;
+    for (fonts.items) |f| if (alike(f.name, name)) return f;
     return null;
+}
+
+/// Files from other programs name fonts without spaces, such as "LiberationSans-Bold".
+fn alike(a: []const u8, b: []const u8) bool {
+    var i: usize = 0;
+    var k: usize = 0;
+    const short = [2][]const u8{ plain(a), plain(b) };
+    while (true) {
+        while (i < short[0].len and (short[0][i] == ' ' or short[0][i] == '-')) i += 1;
+        while (k < short[1].len and (short[1][k] == ' ' or short[1][k] == '-')) k += 1;
+        if (i == short[0].len or k == short[1].len) return i == short[0].len and k == short[1].len and i > 0;
+        if (std.ascii.toLower(short[0][i]) != std.ascii.toLower(short[1][k])) return false;
+        i += 1;
+        k += 1;
+    }
+}
+
+fn plain(name: []const u8) []const u8 {
+    return if (std.ascii.endsWithIgnoreCase(name, "regular") and name.len > 7) name[0 .. name.len - 7] else name;
 }
 
 pub fn clear(gpa: Allocator) void {

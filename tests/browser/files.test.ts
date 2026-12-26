@@ -217,6 +217,27 @@ test("TIFF files open, and go into a document as a layer", async () => {
   expect(await notices()).toContain("cut.tif: This file is damaged or incomplete.");
 });
 
+test("adjustment layers go into a PSD file and can be edited when it is opened again", async () => {
+  await fresh(60, 40, [200, 100, 50]);
+  await command("layer.add_adjustment", { settings: { levels: { in_black: 20, gamma: 1.3, out_white: 230 } } });
+  await command("layer.add_adjustment", { settings: { exposure: { stops: 0.5 } } });
+  const before = await pixel(30, 20);
+  await open();
+  await field("Format", "psd");
+  expect(await page.run(() => document.querySelector("#losses")!.textContent)).toBe("Some adjustments can look a little different in other programs. Save the document as well to keep everything.");
+  const { data } = await saved();
+  await drop("again.psd", data.toString("base64"));
+  await page.wait("the copy", () => (globalThis as any).webstudio.app.engine.state().documents.length === 2);
+  const { layers } = await active();
+  expect(layers.map((l: any) => l.kind)).toEqual(["pixel", "adjustment", "adjustment"]);
+  expect(layers[1].adjustment.levels).toMatchObject({ in_black: 20, out_white: 230 });
+  const after = await pixel(30, 20);
+  for (const i of [0, 1, 2]) expect(Math.abs(after[i]! - before[i]!)).toBeLessThanOrEqual(2);
+  // They are real settings: a change shows at once.
+  await command("layer.set_adjustment", { id: layers[1].id, settings: { levels: { out_white: 0 } } });
+  expect((await pixel(30, 20))[0]).toBeLessThan(before[0]! / 2);
+});
+
 test("AVIF files are written only where the browser can", async () => {
   await fresh(30, 20, [200, 40, 40]);
   const can = await page.run(async () => (await new OffscreenCanvas(1, 1).convertToBlob({ type: "image/avif" }).catch(() => null))?.type === "image/avif");
