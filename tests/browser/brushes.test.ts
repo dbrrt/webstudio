@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, drop, fresh, notices, page, pixel, server, tool, useBrowser } from "./helpers.ts";
+import { active, command, drop, fresh, notices, page, pixel, reload, tool, useBrowser } from "./helpers.ts";
 
 useBrowser();
 const SHIFT = 8;
@@ -46,7 +46,7 @@ test("a saved brush survives a reload, and can be shared as a file", async () =>
   });
   await page.wait("the brush", () => (globalThis as any).webstudio.app.brushes.list.length === 1);
   const file = await page.run(() => (globalThis as any).webstudio.app.brushes.file((globalThis as any).webstudio.app.brushes.list) as string);
-  await page.open(server.url);
+  await reload();
   const dry = () => page.run(() => {
     const { app } = (globalThis as any).webstudio;
     const b = app.brushes.list[0];
@@ -58,7 +58,7 @@ test("a saved brush survives a reload, and can be shared as a file", async () =>
   const want = { name: "Dry", size: 33, spacing: 0.5, scatter: 1, flow: 0.4, tips: 1, known: true };
   expect(await dry()).toEqual(want);
   await page.run(() => localStorage.removeItem("brushes"));
-  await page.open(server.url);
+  await reload();
   expect(await dry()).toBeNull();
   await fresh(60, 60);
   await drop("dry.json", Buffer.from(file).toString("base64"));

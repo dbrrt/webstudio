@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, fresh, notices, page, pixel, server, tool, useBrowser } from "./helpers.ts";
+import { active, command, fresh, notices, page, pixel, reload, tool, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
@@ -69,7 +69,7 @@ test("a pattern paints and fills, and survives a reload", async () => {
   // The left half of the pattern is white, the right one red.
   expect(await pixel(25, 50)).toEqual([255, 255, 255, 255]);
   expect(await pixel(35, 50)).toEqual([200, 30, 40, 255]);
-  await page.open(server.url);
+  await reload();
   expect(await page.run(() => (globalThis as any).webstudio.app.brushes.patterns.map((p: any) => [p.width, p.height]))).toEqual([[20, 10]]);
   await boxed();
   await page.run(() => {

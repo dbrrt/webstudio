@@ -78,13 +78,13 @@
       <label class="row"><span>Blend</span>
         <select aria-label="Blend mode" value={layer.through ? "through" : layer.mode}
           onchange={(e) => e.currentTarget.value === "through" ? app.run("layer.set", { id: layer.id, through: true }) : app.setLayers({ mode: e.currentTarget.value as Mode })}>
-          {#if layer.kind === "group"}<option value="through">Pass through</option>{/if}
+          {#if layer.kind === "group"}<option value="through" disabled={!!layer.style}>Pass through</option>{/if}
           {#each MODES as m (m)}<option value={m}>{sentence(m)}</option>{/each}
         </select>
       </label>
       {#key layer.id}
         <Slider label="Layer opacity" value={layer.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => app.setLayers({ opacity }, key)} />
-        {#if layer.kind === "pixel" && (layer.style || layer.fill < 1)}
+        {#if layer.style || layer.fill < 1}
           <Slider label="Opacity without effects" value={layer.fill} min={0} max={1} step={0.01} show={percent} set={(fill, key) => app.follow("layer.set", { id: layer.id, fill }, key)} />
         {/if}
       {/key}

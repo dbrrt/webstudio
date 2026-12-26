@@ -169,6 +169,8 @@ const LayerState = struct {
     /// The modes of the planes of effects behind the pixels, and whether effects on the pixels replace them.
     behind: []const Mode,
     face: bool,
+    /// Whether a group is drawn as one picture, which effects need.
+    flat: bool,
     filters: []const Kept,
     /// Whether the plane of filtered pixels is there.
     filtered: bool,
@@ -214,6 +216,7 @@ fn state() doc.Error!void {
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
         .style = n.style,
         .behind = try behindModes(arena, n),
+        .flat = n.flat != null,
         .face = if (n.drawn) |*s| s.face != null else false,
         .filters = n.filters,
         .filtered = n.result != null,
@@ -296,6 +299,22 @@ fn save(encoding: u32) doc.Error!void {
 
 pub export fn ws_save(encoding: u32) u32 {
     return finish(save(encoding));
+}
+
+/// Every tile that a manifest names, as number, address and size of a pixel in bytes.
+fn manifestTiles() doc.Error!void {
+    var w: format.Writer = try .init(gpa, (try session.open()).current(), .manifest);
+    defer w.deinit();
+    const out = try gpa.alloc(u8, w.tiles.count() * 12);
+    for (w.tiles.values(), 0..) |t, i| {
+        for ([3]u32{ t.gen, @truncate(@intFromPtr(t.data.ptr)), @intCast(t.data.len / (tile.size * tile.size)) }, 0..) |v, j|
+            std.mem.writeInt(u32, out[i * 12 + j * 4 ..][0..4], v, .little);
+    }
+    setResult(out);
+}
+
+export fn ws_manifest_tiles() u32 {
+    return finish(manifestTiles());
 }
 
 /// One place for an export and one for a save, so that neither replaces the other.
@@ -388,7 +407,10 @@ fn plane(id: u32, which: u32) doc.Error!?*const tile.Plane {
         2 => if (d.selection) |*s| s else null,
         3, 8, 9 => if ((try d.node(id)).drawn) |*s| &s.behind[if (which == 3) 0 else which - 7] else null,
         4 => if ((try d.node(id)).drawn) |*s| (if (s.face) |*f| f else null) else null,
-        6 => if ((try d.node(id)).result) |*r| r.plane() else null,
+        6 => blk: {
+            const n = try d.node(id);
+            break :blk if (n.result != null or n.flat != null) n.shown() else null;
+        },
         7 => if ((try d.node(id)).filter_mask) |*m| m else null,
         5 => if ((try d.node(id)).table) |*p| p else null,
         else => error.InvalidParams,

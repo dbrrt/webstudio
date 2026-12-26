@@ -120,6 +120,8 @@ export interface Layer {
   style: Style | null;
   /** The modes of the planes of effects behind the pixels, from the lowest. */
   behind: Mode[];
+  /** Whether a group is drawn as one picture, which its effects are made from. */
+  flat: boolean;
   /** Whether effects that lie on the pixels replace them. */
   face: boolean;
   /** Filters that stay editable, in the order in which they apply. */
@@ -263,6 +265,7 @@ interface Exports {
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
   ws_thumb(id: number, w: number, h: number): number;
+  ws_manifest_tiles(): number;
   ws_tip_from_style(id: number): number;
   ws_extent(id: number): number;
   ws_trace(x0: number, y0: number, x1: number, y1: number, snap: number): number;
@@ -469,6 +472,13 @@ export class Engine {
     const out: Tile[] = [];
     for (let i = 0; i < v.length; i += 4) out.push({ x: v[i]!, y: v[i + 1]!, gen: v[i + 2]! >>> 0, ptr: v[i + 3]! >>> 0 });
     return out;
+  }
+
+  /** Every tile that the manifest from `save(2)` names. `size` is in bytes for each pixel. */
+  manifestTiles(): { gen: number; ptr: number; size: number }[] {
+    this.#check(this.#x.ws_manifest_tiles());
+    const v = new Uint32Array(this.#result().slice().buffer);
+    return Array.from({ length: v.length / 3 }, (_, i) => ({ gen: v[i * 3]!, ptr: v[i * 3 + 1]!, size: v[i * 3 + 2]! }));
   }
 
   /** An averaged tile with premultiplied color. The view is only valid until the next call. */

@@ -24,8 +24,8 @@ async function start(): Promise<void> {
 
   const recovery = new Recovery(app);
   Object.assign(globalThis, { webstudio: { app, recovery, actions: actions(app) } });
-  document.documentElement.dataset.ready = "true";
   const copies = await recovery.start();
+  document.documentElement.dataset.ready = "true";
   if (copies.length) await offer(app, recovery, copies);
 }
 

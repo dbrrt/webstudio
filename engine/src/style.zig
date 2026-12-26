@@ -13,6 +13,7 @@ const transform = @import("transform.zig");
 const source = @import("source.zig");
 const doc = @import("document.zig");
 const filter = @import("filter.zig");
+const flat = @import("flat.zig");
 const list = @import("kept.zig");
 const Color = @import("adjust.zig").Color;
 const validColor = @import("adjust.zig").validColor;
@@ -205,7 +206,36 @@ pub fn behindShare(a: f32, left: f32) f32 {
 /// Brings what is drawn from filters and styles up to date in every layer, redrawing only what changed.
 pub fn refresh(gpa: Allocator, d: *doc.Document) doc.Error!void {
     try source.refresh(gpa, d);
-    for (d.nodes.items) |*n| try update(gpa, d, n, false);
+    var i: usize = 0;
+    while (nth(d, i)) |n| : (i += 1) try update(gpa, d, n, false);
+}
+
+/// The nodes in the order in which they are drawn: a group comes after everything in it.
+fn nth(d: *const doc.Document, i: usize) ?*doc.Node {
+    var left = i;
+    for (d.nodes.items) |*n| if (n.kind != .group) {
+        if (left == 0) return n;
+        left -= 1;
+    };
+    var depth: usize = doc.max_depth + 1;
+    while (depth > 0) {
+        depth -= 1;
+        for (d.nodes.items) |*n| if (n.kind == .group and d.depth(n.id) == depth) {
+            if (left == 0) return n;
+            left -= 1;
+        };
+    }
+    return null;
+}
+
+/// Brings a layer up to date, and the groups with effects that it is in.
+pub fn updateUp(gpa: Allocator, d: *doc.Document, id: u32) doc.Error!void {
+    var at = id;
+    while (at != 0) {
+        const n = try d.node(at);
+        if (at == id or n.style != null) try update(gpa, d, n, true);
+        at = n.parent;
+    }
 }
 
 /// Does nothing when the planes are up to date.
@@ -227,15 +257,15 @@ pub const Refresh = struct {
 
     pub fn progress(r: *const Refresh, d: *const doc.Document) f64 {
         const n: f64 = @floatFromInt(@max(1, d.nodes.items.len));
-        return (@as(f64, @floatFromInt(r.node)) + (if (r.node < d.nodes.items.len) r.update.progress(&d.nodes.items[r.node]) else 0)) / n;
+        return (@as(f64, @floatFromInt(r.node)) + (if (nth(d, r.node)) |v| r.update.progress(v) else 0)) / n;
     }
 
     /// Returns whether every layer is up to date.
     pub fn step(r: *Refresh, gpa: Allocator, d: *doc.Document) doc.Error!bool {
         if (r.first) try source.refresh(gpa, d);
         r.first = false;
-        if (r.node >= d.nodes.items.len) return true;
-        if (!try r.update.step(gpa, d, &d.nodes.items[r.node])) return false;
+        const n = nth(d, r.node) orelse return true;
+        if (!try r.update.step(gpa, d, n)) return false;
         r.update.deinit(gpa);
         r.update = .{};
         r.node += 1;
@@ -247,6 +277,8 @@ pub const Refresh = struct {
 pub const Update = struct {
     stage: enum { filters, start, compare, draw } = .filters,
     filters: list.Update = .{},
+    /// For a group, what is in it.
+    picture: flat.Update = .{},
     /// During a stroke, slow filters can wait.
     rough: bool = false,
     at: usize = 0,
@@ -259,20 +291,29 @@ pub const Update = struct {
 
     pub fn deinit(u: *Update, gpa: Allocator) void {
         u.filters.deinit(gpa);
+        u.picture.deinit(gpa);
         u.changed.deinit(gpa);
         u.dirty.deinit(gpa);
         if (u.area) |*a| a.deinit();
     }
 
     fn progress(u: *const Update, n: *const doc.Node) f64 {
-        const share: f64 = if (n.filters.len == 0) 0 else if (n.style == null) 1 else 0.7;
-        if (u.stage == .filters) return share * u.filters.progress(n);
+        const share: f64 = if (n.kind == .group) 0.5 else if (n.filters.len == 0) 0 else if (n.style == null) 1 else 0.7;
+        if (u.stage == .filters) return share * if (n.kind == .group) u.picture.progress() else u.filters.progress(n);
         const drawn = if (u.stage == .draw) filter.ratio(u.at, u.dirty.count()) else 0;
         return share + (1 - share) * (@as(f64, @floatFromInt(@intFromEnum(u.part))) + drawn) / 2;
     }
 
     /// Returns whether the layer is up to date.
     pub fn step(u: *Update, gpa: Allocator, d: *const doc.Document, n: *doc.Node) doc.Error!bool {
+        if (u.stage == .filters and n.kind == .group) {
+            if (n.style == null) {
+                if (n.flat) |*f| f.deinit(gpa);
+                n.flat = null;
+                u.stage = .start;
+            } else if (try u.picture.step(gpa, d, n)) u.stage = .start;
+            return false;
+        }
         if (u.stage == .filters) {
             if (try u.filters.step(gpa, d, n, u.rough)) u.stage = .start;
             return false;
@@ -560,6 +601,12 @@ const Area = struct {
                 const far = a.effect == .stroke or a.effect == .bevel;
                 if (far) {
                     for (a.dist[rows[0] * w .. rows[1] * w], alpha) |*o, v| {
+                        if (a.effect == .bevel) {
+                            // The edge is where a shape is half covered, so that soft shapes have one as well.
+                            const part = @as(f32, @floatFromInt(v)) / 255;
+                            o.* = if (v >= 128) 1e12 else part * part;
+                            continue;
+                        }
                         // A partly covered pixel counts as that much further away.
                         const gap = 1 - @as(f32, @floatFromInt(v ^ flip)) / 255;
                         o.* = if (v ^ flip == 0) 1e12 else gap * gap;

@@ -1947,6 +1947,109 @@ test "every effect is the same after strokes as when drawn anew, and styles are 
     try t.expectEqual(from.texture.?.rgba(0, 1), to.texture.?.rgba(0, 1));
 }
 
+/// Two overlapping boxes, 2 and 3, in group 4 at 20 to 80, over a white background.
+fn groupedBoxes() !Session {
+    var s = try new(300, 280, .{ 255, 255, 255 });
+    errdefer s.deinit();
+    for ([_][2]i32{ .{ 20, 20 }, .{ 50, 50 } }, [_][3]u8{ .{ 200, 0, 0 }, .{ 0, 0, 200 } }) |at, color|
+        try run(&s, "layer.add_shape", .{ .x = at[0], .y = at[1], .shape = .{ .kind = "rectangle", .width = 30, .height = 30, .fill = color } });
+    try run(&s, "layer.move", .{ .id = 3, .dx = -10, .dy = -10 });
+    try run(&s, "layer.group", .{ .id = 2, .also = .{3} });
+    return s;
+}
+
+test "effects on a group follow the shape of everything in it" {
+    var s = try groupedBoxes();
+    defer s.deinit();
+    const plain = try image(&s);
+    defer gpa.free(plain);
+    try run(&s, "layer.set_style", .{ .id = 4, .style = .{ .stroke = .{ .width = 4, .color = .{ 0, 255, 0 } } } });
+    // Outside the shape of both, but not where one box ends inside the other.
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 18, 30));
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 72, 60));
+    try t.expectEqual([4]u8{ 200, 0, 0, 255 }, try pixel(&s, 38, 30));
+    try t.expectEqual([4]u8{ 0, 0, 200, 255 }, try pixel(&s, 41, 45));
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 100, 100));
+
+    // They follow a layer that moves, one that is hidden, and the group itself.
+    try run(&s, "layer.move", .{ .id = 3, .dx = 100, .dy = 100 });
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 72, 60));
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 172, 160));
+    try run(&s, "layer.set", .{ .id = 3, .visible = false });
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 172, 160));
+    try run(&s, "layer.move", .{ .id = 4, .dx = 5, .dy = 0 });
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 23, 30));
+    try t.expectEqual([4]u8{ 255, 255, 255, 255 }, try pixel(&s, 18, 30));
+
+    for (0..3) |_| try s.undo();
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel(&s, 72, 60));
+    try run(&s, "layer.set_style", .{ .id = 4, .style = null });
+    const again = try image(&s);
+    defer gpa.free(again);
+    try t.expectEqualSlices(u8, plain, again);
+    try t.expectError(error.InvalidParams, run(&s, "layer.set", .{ .id = 4, .fill = 0.5 }));
+}
+
+test "effects on nested groups keep up with strokes, and are the same after loading" {
+    var s = try groupedBoxes();
+    defer s.deinit();
+    try run(&s, "layer.set_style", .{ .id = 4, .style = .{ .stroke = .{ .width = 3 }, .bevel = .{ .size = 5 }, .overlay = .{ .opacity = 0.4 } } });
+    try run(&s, "layer.set", .{ .id = 4, .fill = 0.6 });
+    try run(&s, "layer.group", .{ .id = 4 });
+    try run(&s, "layer.set_style", .{ .id = 5, .style = .{ .shadow = .{ .size = 6, .mode = "multiply" }, .inner_glow = .{ .size = 6 } } });
+    try run(&s, "layer.activate", .{ .id = 2 });
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .levels = .{ .in_white = 200 } } });
+    try run(&s, "layer.activate", .{ .id = 3 });
+    try run(&s, "layer.add", .{});
+    const top = cur(&s).active;
+    try t.expect(cur(&s).inside(top, 4));
+    try s.beginStroke(.{ .layer = top, .color = .{ 250, 250, 0 }, .size = 12, .hardness = 0.5 });
+    for ([_]f32{ 60, 80, 100, 120 }) |x| {
+        try s.strokePoint(x, 60, 1);
+        // What is seen during a stroke has the effects of both groups.
+        const d = try s.visible();
+        try t.expect((try d.node(4)).shown().rgba(@intFromFloat(x), 60)[3] == 255);
+        try t.expect((try d.node(5)).shown().rgba(@intFromFloat(x), 60)[3] > 150);
+    }
+    try s.endStroke();
+    const step = try image(&s);
+    defer gpa.free(step);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    try s.addDocument(try format.load(gpa, bytes), "Copy");
+    const anew = try image(&s);
+    defer gpa.free(anew);
+    try t.expectEqualSlices(u8, step, anew);
+    // Merging the group keeps the look within rounding.
+    try run(&s, "layer.merge", .{ .id = 5 });
+    const merged = try image(&s);
+    defer gpa.free(merged);
+    for (step, merged) |a, b| try t.expect(@abs(@as(i32, a) - b) <= 2);
+}
+
+test "a bevel on a soft shape has slopes at its edge and no dots inside" {
+    var s = try new(300, 200, null);
+    defer s.deinit();
+    try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .color = .{ 128, 128, 128 }, .size = 90, .hardness = 0 }, .points = .{ .{ 60, 100, 1 }, .{ 240, 100, 1 } } });
+    try run(&s, "layer.set_style", .{ .id = 1, .style = .{ .bevel = .{ .size = 8, .angle = 90 } } });
+    const n = try cur(&s).node(1);
+    var last = n.face().rgba(100, 100)[0];
+    // Along the middle, nothing changes. Across it, the upper edge is lit and the lower one shaded.
+    for (100..200) |x| {
+        const now = n.face().rgba(@intCast(x), 100)[0];
+        try t.expect(@abs(@as(i32, now) - last) <= 2);
+        last = now;
+    }
+    var lit: u8 = 0;
+    var shaded: u8 = 255;
+    for (50..150) |y| {
+        const c = n.face().rgba(150, @intCast(y));
+        if (c[3] < 100) continue;
+        if (y < 100) lit = @max(lit, c[0]) else shaded = @min(shaded, c[0]);
+    }
+    try t.expect(lit > 150 and shaded < 100);
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();
@@ -2948,7 +3051,7 @@ test "layer styles follow the pixels" {
     try run(&s, "layer.set_style", .{ .id = 1, .style = null });
     try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&s, 210, 50));
     try t.expectEqual(0, (try pixel(&s, 197, 50))[3]);
-    try run(&s, "layer.group", .{ .id = 1 });
+    try run(&s, "layer.add_adjustment", .{ .settings = .{ .levels = .{ .in_white = 200 } } });
     try t.expectError(error.InvalidParams, run(&s, "layer.set_style", .{ .id = 2, .style = .{ .glow = .{ .size = 9 } } }));
 }
 

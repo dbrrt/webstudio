@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, clipScene, command, difference, differences, finished, fresh, page, pixel, server, SOFT, useBrowser } from "./helpers.ts";
+import { active, clipScene, command, difference, differences, finished, fresh, page, pixel, reload, SOFT, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
@@ -97,7 +97,7 @@ test("a style is copied to several layers, saved, and used again after a reload"
   await page.wait("the style", () => (globalThis as any).webstudio.app.styles.list.length === 1);
   const file = await page.run(() => (globalThis as any).webstudio.app.styles.file((globalThis as any).webstudio.app.styles.list) as string);
 
-  await page.open(server.url);
+  await reload();
   await fresh(100, 100, null);
   await command("layer.add_shape", { x: 20, y: 20, shape: { kind: "rectangle", width: 60, height: 60, fill: [0, 0, 255] } });
   await act("style-use");
@@ -110,11 +110,47 @@ test("a style is copied to several layers, saved, and used again after a reload"
 
   // A file has everything, so it also works in a browser that has neither the style nor the pattern.
   await page.run(() => localStorage.clear());
-  await page.open(server.url);
+  await reload();
   const names = await page.run((text) => (globalThis as any).webstudio.app.styles.open(text), file);
   expect(names).toEqual(["Style 1"]);
   await fresh(100, 100, [0, 0, 255]);
   await page.run(() => { const { app } = (globalThis as any).webstudio; return app.styles.use(app.styles.list[0]); });
   expect(await pixel(1, 50)).toEqual([0, 255, 0, 255]);
   expect(await page.run(() => { try { (globalThis as any).webstudio.app.styles.open('{"webstudio_styles":1}'); return ""; } catch (e) { return (e as Error).message; } })).toBe("This is not a file with styles, or it is damaged.");
+});
+
+test("effects on groups look the same on the graphics card, also in groups and while a layer in them is painted", async () => {
+  await clipScene();
+  await command("layer.group", { id: 2, also: [3] });
+  await command("layer.set_style", { id: 4, style: { stroke: { width: 5, color: [0, 0, 0] }, shadow: { size: 14, mode: "multiply" }, inner_glow: { size: 12 } } });
+  const steps: [string, object][] = [
+    ["", {}], ["layer.set", { id: 3, clip: true }], ["layer.set", { id: 4, opacity: 0.6, mode: "screen", fill: 0.5 }],
+    ["layer.set_style", { id: 4, style: { glow: { size: 20 } } }], ["layer.set_style", { id: 4, style: null }], ["layer.move", { id: 3, dx: 37, dy: -21 }],
+  ];
+  const check = async (when: string) => {
+    const found = await differences(steps);
+    console.log(`largest differences ${when}, in 8-bit steps:`, found);
+    for (const [i, v] of found.entries()) expect([i, v <= SOFT]).toEqual([i, true]);
+  };
+  await check("in a group");
+  await command("layer.group", { id: 4 });
+  await command("layer.set_style", { id: 5, style: { bevel: { size: 8 }, glow: { size: 12, mode: "screen" } } });
+  await check("in two groups");
+  // The panel offers effects for a group, and the picture of the group follows a stroke that is not finished.
+  await choose(5);
+  await page.wait("the effects of the group", () => document.querySelector('[role=group][aria-label="Bevel"]'));
+  const painting = await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.engine.strokeBegin({ layer: 3, color: [0, 255, 0], size: 40, hardness: 1 });
+    app.engine.strokePoint(250, 60, 1);
+    const doc = app.engine.state().active;
+    const [gpu, cpu] = [app.renderer.readOverGray(doc), app.engine.composite(0, 0, doc.width, doc.height)];
+    let worst = 0;
+    for (let i = 0; i < cpu.length; i += 4) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(gpu[i + c] - (cpu[i + c] * cpu[i + 3] / 255 + 127.5 * (1 - cpu[i + 3] / 255))));
+    const at = [...cpu.slice((60 * doc.width + 250) * 4, (60 * doc.width + 250) * 4 + 3)];
+    app.engine.strokeEnd(false);
+    return { worst, at };
+  });
+  expect(painting.worst).toBeLessThanOrEqual(SOFT);
+  expect(painting.at[1]).toBeGreaterThan(painting.at[0]!);
 });

@@ -30,6 +30,16 @@ export const fresh = (width: number, height: number, background: number[] | null
     app.run("document.create", { width: w, height: h, background: b, name: "Test" });
   }, width, height, background);
 
+/** Loads the editor again without documents, which it would offer to recover. */
+export async function reload(): Promise<void> {
+  await page.run(async () => {
+    const { app, recovery } = (globalThis as any).webstudio;
+    for (const d of [...app.state.documents]) app.run("document.close", { id: d.id });
+    await recovery.store();
+  });
+  await page.open(server.url);
+}
+
 export const command = (name: string, params: object = {}) =>
   page.run((n, p) => (globalThis as any).webstudio.app.run(n, p) as boolean, name, params);
 

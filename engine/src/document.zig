@@ -2,6 +2,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tile = @import("tile.zig");
+const Flat = @import("flat.zig").Flat;
 const Plane = tile.Plane;
 const Mode = @import("blend.zig").Mode;
 const Adjustment = @import("adjust.zig").Adjustment;
@@ -146,6 +147,8 @@ pub const Node = struct {
     /// What they make of the pixels, as up to date as `drawn`. Null when none is on.
     result: ?kept.Result = null,
     style: ?style.Style = null,
+    /// For groups with a style: what is in them, as up to date as `drawn`.
+    flat: ?Flat = null,
     /// The pattern of `style`.
     texture: ?Plane = null,
     /// Up to date with `style` and `pixels` after every command, and whenever a stroke is looked at.
@@ -160,6 +163,7 @@ pub const Node = struct {
         if (n.texture) |*p| p.deinit(gpa);
         n.clearFilters(gpa);
         if (n.drawn) |*s| s.deinit(gpa);
+        if (n.flat) |*f| f.deinit(gpa);
     }
 
     pub fn clone(n: *const Node, gpa: Allocator) !Node {
@@ -182,7 +186,9 @@ pub const Node = struct {
         errdefer if (c.filter_mask) |*m| m.deinit(gpa);
         c.result = if (n.result) |*r| try r.clone(gpa) else null;
         errdefer if (c.result) |*r| r.deinit(gpa);
-        if (n.drawn) |*s| c.drawn = try s.clone(gpa);
+        c.drawn = if (n.drawn) |*s| try s.clone(gpa) else null;
+        errdefer if (c.drawn) |*s| s.deinit(gpa);
+        if (n.flat) |*f| c.flat = try f.clone(gpa);
         return c;
     }
 
@@ -197,6 +203,7 @@ pub const Node = struct {
 
     /// The pixels with the kept filters, but without the style.
     pub fn shown(n: *const Node) *const Plane {
+        if (n.flat) |*f| return &f.plane;
         return if (n.result) |*r| r.plane() else &n.pixels;
     }
 
@@ -424,14 +431,14 @@ pub const Document = struct {
             if (n.id == 0 or n.id >= d.next_id) return error.BadFile;
             for (d.nodes.items[0..i]) |m| if (m.id == n.id) return error.BadFile;
             if (!(n.opacity >= 0 and n.opacity <= 1) or !(n.fill >= 0 and n.fill <= 1)) return error.BadFile;
-            if (n.kind != .pixel and n.fill != 1) return error.BadFile;
+            if (n.kind != .pixel and n.style == null and n.fill != 1) return error.BadFile;
             if (@abs(@as(i64, n.x)) > 1 << 20 or @abs(@as(i64, n.y)) > 1 << 20) return error.BadFile;
             if ((n.kind == .adjustment) != (n.adjustment != null)) return error.BadFile;
             if (n.adjustment) |a| if (!a.valid()) return error.BadFile;
             const looks = if (n.adjustment) |a| a == .lookup else false;
             const tiled = if (n.source) |s| s.what == .cover and s.what.cover.kind == .pattern else false;
             if ((looks or tiled) != (n.table != null) or looks and n.cube() == null) return error.BadFile;
-            if (n.kind != .pixel and (n.source != null or n.style != null)) return error.BadFile;
+            if (n.kind != .pixel and n.source != null or n.kind == .adjustment and n.style != null) return error.BadFile;
             if (n.kind != .pixel and n.filters.len > 0 or n.filters.len == 0 and n.filter_mask != null) return error.BadFile;
             if (n.filters.len > kept.max) return error.BadFile;
             for (n.filters) |k| if (!k.filter.valid()) return error.BadFile;

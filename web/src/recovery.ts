@@ -1,5 +1,4 @@
 /** Local recovery copies in IndexedDB. Each tile is stored once, under its generation number. */
-import { PLANE, type Tile } from "./engine.ts";
 import type { App } from "./app.svelte.ts";
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -105,24 +104,14 @@ export class Recovery {
       if (doc && info && app.unsaved(doc.id) && this.#revisions.get(doc.id) !== info.revision) {
         const revision = info.revision;
         const manifest = app.engine.save(2);
-        const list = new Map<number, [Tile, number]>();
-        const add = (id: number, plane: number, bytes: number) => {
-          for (const t of app.engine.tiles(id, plane)) list.set(t.gen, [t, bytes]);
-        };
-        for (const l of doc.layers) {
-          if (l.kind === "pixel") add(l.id, PLANE.pixels, 4);
-          if (l.mask) add(l.id, PLANE.mask, 1);
-          if (l.filter_mask) add(l.id, PLANE.filter_mask, 1);
-          if (l.adjustment && "lookup" in l.adjustment) add(l.id, PLANE.table, 4);
-        }
-        if (doc.selection) add(0, PLANE.selection, 1);
+        const list = app.engine.manifestTiles();
         const tx = this.#db.transaction(["copies", "tiles"], "readwrite");
-        const fresh = [...list.values()].filter(([t]) => !this.#stored.has(t.gen));
-        for (const [t, bytes] of fresh) tx.objectStore("tiles").put(app.engine.bytes(t.ptr, 65536 * bytes).slice(), `${this.session}:${t.gen}`);
-        const copy: Copy = { key: `${this.session}:${doc.id}`, session: this.session, name: info.name, time: Date.now(), manifest, gens: [...list.keys()] };
+        const fresh = list.filter((t) => !this.#stored.has(t.gen));
+        for (const t of fresh) tx.objectStore("tiles").put(app.engine.bytes(t.ptr, 65536 * t.size).slice(), `${this.session}:${t.gen}`);
+        const copy: Copy = { key: `${this.session}:${doc.id}`, session: this.session, name: info.name, time: Date.now(), manifest, gens: list.map((t) => t.gen) };
         tx.objectStore("copies").put(copy);
         await done(tx);
-        for (const [t] of fresh) this.#stored.add(t.gen);
+        for (const t of fresh) this.#stored.add(t.gen);
         this.#revisions.set(doc.id, revision);
       }
       await this.#clean();

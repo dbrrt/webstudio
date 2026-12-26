@@ -58,7 +58,9 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     if (mask) |m| m.read(local, &scratch.mask);
     const drawn = if (n.drawn) |*s| s else null;
     const modes = if (n.style) |s| s.modes() else @as([3]?bl.Mode, @splat(null));
-    if (n.kind == .pixel) {
+    // A group with effects is a picture, like a layer.
+    const kind: @TypeOf(n.kind) = if (n.flat != null) .pixel else n.kind;
+    if (kind == .pixel) {
         n.face().read(local, &scratch.pixels);
         if (drawn) |s| {
             for (&s.behind, &scratch.behind, modes) |*p, *o, m| if (m != null) p.read(local, o);
@@ -67,7 +69,7 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     }
     var group: ?*Buf = null;
     defer if (group) |g| gpa.destroy(g);
-    if (n.kind == .group) {
+    if (kind == .group) {
         group = try gpa.create(Buf);
         try nodes(gpa, d, n.id, r, group.?);
     }
@@ -79,7 +81,7 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
         if (cover <= 0) continue;
         const k = cover * n.opacity;
         if (how != .base) cover = k;
-        switch (n.kind) {
+        switch (kind) {
             .pixel => {
                 if (drawn != null) {
                     const to = if (how == .base) under else out;
@@ -152,7 +154,7 @@ fn onto(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) err
             if (shows(&d.nodes.items[j])) break j;
         } else null;
         if (first == null) {
-            if (n.through) try through(gpa, d, n, r, out, &scratch.mask) else try draw(gpa, d, n, r, .plain, out, out, scratch);
+            if (n.through and n.flat == null) try through(gpa, d, n, r, out, &scratch.mask) else try draw(gpa, d, n, r, .plain, out, out, scratch);
             continue;
         }
         const g = joint orelse try gpa.create(Buf);
@@ -168,6 +170,14 @@ fn onto(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) err
         const k = n.opacity;
         for (out[0..count], g[0..count]) |*o, p| o.* = over(n.mode, o.*, .{ p[0] * k, p[1] * k, p[2] * k, p[3] * k });
     }
+}
+
+/// Writes what is in a group as straight 8-bit RGBA. `r` is at most one tile in size.
+pub fn inside(gpa: Allocator, d: *const Document, group: u32, r: Rect, out: []u8) error{OutOfMemory}!void {
+    const buf = try gpa.create(Buf);
+    defer gpa.destroy(buf);
+    try nodes(gpa, d, group, r, buf);
+    for (buf[0..@intCast(r.w * r.h)], 0..) |p, i| out[i * 4 ..][0..4].* = quantize(p);
 }
 
 /// Writes straight 8-bit RGBA for the given area of the document.

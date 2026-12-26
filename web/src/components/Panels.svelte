@@ -31,7 +31,7 @@
   <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
   <Panel {app} name="properties">
     <div class="properties">
-      {#if layer?.mask || layer?.adjustment || layer?.kind === "pixel"}
+      {#if layer}
         {#key layer.id}
           {#if layer.mask}
             <div class="row">
@@ -44,11 +44,11 @@
           {#if layer.cover}<FillSettings {app} id={layer.id} cover={layer.cover} />{/if}
           {#if layer.shape}<ShapeSettings {app} id={layer.id} shape={layer.shape} />{/if}
           {#if layer.filters.length}<FilterList {app} {layer} {action} />{/if}
-          {#if layer.kind === "pixel"}<StyleSettings {app} {layer} />{/if}
+          {#if layer.kind !== "adjustment"}<StyleSettings {app} {layer} />{/if}
           {#if layer.adjustment}<Adjustment {app} id={layer.id} settings={layer.adjustment} />{/if}
         {/key}
       {:else}
-        <p class="note">{layer ? "This layer has no mask or adjustment." : "No layer is chosen."}</p>
+        <p class="note">No layer is chosen.</p>
       {/if}
     </div>
   </Panel>

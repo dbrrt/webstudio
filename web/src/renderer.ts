@@ -33,7 +33,7 @@ interface Piece {
 
 const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
 /** The pixels of a layer with its filters. */
-const own = (l: Layer): number => l.filtered ? PLANE.filtered : PLANE.pixels;
+const own = (l: Layer): number => l.filtered || l.flat ? PLANE.filtered : PLANE.pixels;
 const BEHIND: number[] = [PLANE.behind, PLANE.behind2, PLANE.behind3];
 /** What is drawn on top of the effects behind: the pixels, or what effects on them made of them. */
 const front = (l: Layer): number => l.face ? PLANE.face : own(l);
@@ -456,7 +456,7 @@ export class Renderer {
     return back;
   }
 
-/** Draws the effects behind a layer onto `back`, which must not be used afterwards, and returns the result. */
+  /** Draws the effects behind a layer onto `back`, which must not be used afterwards, and returns the result. */
   #effects(layer: Layer, view: View, back: Target, clip = false): Target {
     const gl = this.#gl;
     for (const [i, mode] of layer.behind.entries()) {
@@ -476,7 +476,7 @@ export class Renderer {
   #layer(doc: Doc, layer: Layer, view: View, back: Target, how: "plain" | "base" | "clipped" = "plain"): Target {
     const gl = this.#gl;
     const clip = how === "clipped";
-    if (layer.kind === "pixel") {
+    if (layer.kind === "pixel" || layer.flat) {
       if (how !== "base") back = this.#effects(layer, view, back, clip);
       let below: Target | undefined;
       if (layer.mode !== "normal") {
@@ -585,10 +585,11 @@ export class Renderer {
     const size = span * view.scale;
     const edge = margin * SIZE * view.scale;
     const hidden = new Set<number>();
+    const flat = new Set(doc.layers.filter((l) => l.flat).map((l) => l.id));
     // Layers can be listed before the group that holds them, so this repeats until nothing changes.
     for (let n = -1; n !== hidden.size; ) {
       n = hidden.size;
-      for (const l of doc.layers) if (!l.visible || l.opacity <= 0 || hidden.has(l.parent)) hidden.add(l.id);
+      for (const l of doc.layers) if (!l.visible || l.opacity <= 0 || hidden.has(l.parent) || flat.has(l.parent)) hidden.add(l.id);
     }
     const plane = (id: number, kind: number, x: number, y: number, fill: number) =>
       this.#split(id, kind, lod, fill).every((t) => {
@@ -598,7 +599,7 @@ export class Renderer {
       });
     for (const l of doc.layers) {
       if (hidden.has(l.id)) continue;
-      if (l.kind === "pixel" && !planes(l).every((p) => plane(l.id, p, l.x, l.y, 0))) return false;
+      if ((l.kind === "pixel" || l.flat) && !planes(l).every((p) => plane(l.id, p, l.x, l.y, 0))) return false;
       if (l.mask && l.mask_enabled && !plane(l.id, PLANE.mask, l.x, l.y, l.mask_fill)) return false;
     }
     return !doc.selection || plane(0, PLANE.selection, 0, 0, 0);

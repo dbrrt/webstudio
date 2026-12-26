@@ -75,11 +75,11 @@ export class Styles {
     this.#store();
   }
 
-  /** Gives a look to every chosen layer that has pixels, in one step. */
+  /** Gives a look to every chosen layer or group, in one step. */
   use(look: Look): Promise<boolean> {
     const { app } = this;
-    const to = app.chosen.filter((l) => l.kind === "pixel");
-    if (!to.length) app.notice("Choose a layer with pixels first.");
+    const to = app.chosen.filter((l) => l.kind !== "adjustment");
+    if (!to.length) app.notice("Adjustment layers have no style. Choose another layer.");
     return to.length ? app.change("batch", { steps: to.flatMap((l) => [
       { name: "layer.set_style", params: { id: l.id, style: look.style } }, { name: "layer.set", params: { id: l.id, fill: look.fill } },
     ]) }) : Promise.resolve(false);

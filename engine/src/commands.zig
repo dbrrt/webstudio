@@ -683,11 +683,11 @@ fn applyVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
         const n = d.node(l.id) catch continue;
         n.visible = l.visible;
         n.opacity = l.opacity;
-        n.fill = if (n.kind == .pixel) l.fill else 1;
+        n.fill = if (n.kind == .pixel or n.kind == .group and l.style != null) l.fill else 1;
         n.mode = l.mode;
         n.through = l.through and n.kind == .group;
         n.mask_enabled = l.mask_enabled;
-        if (n.kind == .pixel) dress(gpa, d, l.id, l.style) catch |e| {
+        if (n.kind != .adjustment) dress(gpa, d, l.id, l.style) catch |e| {
             if (e != error.NoSuchPattern) return e;
             // Without its pattern, the rest of the look is still right.
             var rest = l.style.?;
@@ -926,7 +926,8 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
         n.opacity = v;
     }
     if (p.fill) |v| {
-        if (!(v >= 0 and v <= 1) or n.kind != .pixel) return error.InvalidParams;
+        // A group has it only with effects.
+        if (!(v >= 0 and v <= 1) or v != 1 and n.kind != .pixel and n.style == null) return error.InvalidParams;
         n.fill = v;
     }
     if (p.mode) |v| {
@@ -934,7 +935,7 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
         n.through = false;
     }
     if (p.through) |v| {
-        if (n.kind != .group or (v and p.mode != null and p.mode != .normal)) return error.InvalidParams;
+        if (n.kind != .group or (v and p.mode != null and p.mode != .normal) or v and n.style != null) return error.InvalidParams;
         n.through = v;
         if (v) n.mode = .normal;
     }
@@ -1268,7 +1269,7 @@ fn setStyle(gpa: Allocator, d: *Document, p: SetStyle) doc.Error!void {
 /// Gives a layer a style, with the pixels of its pattern, which another layer or the loaded patterns can have.
 fn dress(gpa: Allocator, d: *Document, id: u32, style_: ?style.Style) doc.Error!void {
     const n = try d.node(id);
-    if (n.kind != .pixel) return error.InvalidParams;
+    if (n.kind == .adjustment) return error.InvalidParams;
     var s = style_;
     var texture: ?tile.Plane = null;
     errdefer if (texture) |*p| p.deinit(gpa);
@@ -1289,6 +1290,10 @@ fn dress(gpa: Allocator, d: *Document, id: u32, style_: ?style.Style) doc.Error!
     };
     if (s) |v| if (!v.valid()) return error.InvalidParams;
     n.style = s;
+    if (n.kind == .group) {
+        // Effects are drawn from what is in the group as one picture.
+        if (s != null) n.through = false else n.fill = 1;
+    }
     if (n.texture) |*old| old.deinit(gpa);
     n.texture = texture;
 }
@@ -1296,11 +1301,12 @@ fn dress(gpa: Allocator, d: *Document, id: u32, style_: ?style.Style) doc.Error!
 /// The fill opacity belongs to the look as well.
 fn copyStyle(gpa: Allocator, d: *Document, p: CopyStyle) doc.Error!void {
     const from = (try d.node(p.from)).*;
-    if (from.kind != .pixel) return error.InvalidParams;
+    if (from.kind == .adjustment) return error.InvalidParams;
     for (p.ids) |id| {
         try editable(d, id);
         try dress(gpa, d, id, from.style);
-        (try d.node(id)).fill = from.fill;
+        const n = try d.node(id);
+        if (n.kind == .pixel or n.style != null) n.fill = from.fill;
     }
 }
 

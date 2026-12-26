@@ -90,8 +90,6 @@ export class Page {
   }
   async ready(): Promise<void> {
     await until("the editor", () => this.run(() => document.documentElement.dataset.ready === "true" && !!document.querySelector("#tools button")));
-    // Chrome can drop input that comes before something is on screen.
-    await until("the first paint", () => this.run(() => performance.getEntriesByName("first-contentful-paint").length > 0));
   }
   wait(what: string, f: () => unknown): Promise<unknown> {
     return until(what, () => this.run(f));

@@ -12,7 +12,7 @@ export interface Action {
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "generated" | "below" | "group" | "filters" | "filter-mask";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "below" | "group" | "filters" | "filter-mask";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -44,6 +44,7 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "layer") return !!app.layer;
   if (a.needs === "selection") return app.doc.selection;
   if (a.needs === "pixels") return app.layer?.kind === "pixel";
+  if (a.needs === "looks") return !!app.layer && app.layer.kind !== "adjustment";
   if (a.needs === "below") return !!app.layer && app.doc.layers.find((l) => l.parent === app.layer!.parent) !== app.layer;
   if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
   if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text || app.layer?.cover);
@@ -616,15 +617,15 @@ export function actions(app: App): Action[] {
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
     { id: "rasterize", title: "Turn shape, text or fill into pixels", needs: "generated", run: run("layer.rasterize", () => ({ id: id() })) },
     ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
-      id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "pixels", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
+      id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "looks", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
     })),
-    { id: "style-copy", title: "Copy layer style", needs: "pixels", run: () => {
+    { id: "style-copy", title: "Copy layer style", needs: "looks", run: () => {
       app.styles.copied = app.styles.of(app.layer!);
       app.notice("The style is copied. Choose other layers, and paste it there.");
     } },
     { id: "style-paste", title: "Paste layer style", needs: "layer", run: () => app.styles.copied ? void app.styles.use(app.styles.copied) : app.notice("Copy the style of a layer first.") },
     { id: "style-clear", title: "Remove layer style", needs: "layer", run: () => void app.styles.use({ style: null, fill: 1 }) },
-    { id: "style-save", title: "Save layer style", asks: true, needs: "pixels", run: async () => {
+    { id: "style-save", title: "Save layer style", asks: true, needs: "looks", run: async () => {
       if (!app.layer!.style) return app.notice("This layer has no style to save.");
       let n = 1;
       while (app.styles.list.some((s) => s.name === `Style ${n}`)) n++;

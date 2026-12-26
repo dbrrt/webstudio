@@ -74,7 +74,8 @@ pub const Writer = struct {
                 if (m.fill != 0 and m.fill != 255) break :blk w.d.canvas();
                 break :blk w.fit(transform.content(m), n);
             } else null;
-            switch (n.kind) {
+            // A group with effects is written as one layer.
+            switch (if (n.flat != null) .pixel else n.kind) {
                 .adjustment => {},
                 .group => {
                     try w.items.append(w.gpa, .{ .kind = .end });

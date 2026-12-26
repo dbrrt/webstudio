@@ -45,3 +45,35 @@ test("unsaved work comes back after the tab is killed", async () => {
   expect((await active()).layers[1].name).toBe("Kept");
   expect(await pixel(150, 100)).toEqual([9, 8, 7, 255]);
 });
+
+test("a recovery copy has the pixels of patterns and saved selections too", async () => {
+  await page.run(async () => {
+    // Nothing from the test before.
+    const { app, recovery } = (globalThis as any).webstudio;
+    for (const d of [...app.state.documents]) app.run("document.close", { id: d.id });
+    await recovery.store();
+  });
+  await fresh(100, 60, [20, 60, 90]);
+  await command("select.rectangle", { x: 0, y: 0, width: 10, height: 10 });
+  const pattern = await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.brushes.makePattern();
+    return app.options.pattern as number;
+  });
+  await command("select.save", { name: "Corner" });
+  await command("select.none");
+  await command("layer.add_fill", { fill: { kind: "pattern" }, pattern });
+  await command("layer.add_shape", { x: 20, y: 20, shape: { kind: "rectangle", width: 20, height: 20, fill: [250, 0, 0] } });
+  await command("layer.set_style", { id: 3, style: { pattern: { id: pattern } } });
+  await command("paint.fill", { layer: 1, color: [250, 250, 250] });
+  expect(await pixel(30, 30)).toEqual([20, 60, 90, 255]);
+  await page.run(() => (globalThis as any).webstudio.recovery.store());
+  await chrome.kill(page);
+  await setPage(await chrome.page());
+  await page.open(server.url);
+  await page.wait("the offer", () => document.querySelector("dialog")?.textContent?.includes("Recover unsaved work?"));
+  await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
+  await page.wait("the document", () => (globalThis as any).webstudio.app.doc?.layers.length === 3);
+  expect((await active()).saved).toEqual(["Corner"]);
+  for (const [x, y] of [[30, 30], [80, 50]] as const) expect(await pixel(x, y)).toEqual([20, 60, 90, 255]);
+});
