@@ -7,6 +7,8 @@ test("the page stays quick while a slider changes the effects of a large layer",
   await fresh(3000, 2000, [255, 255, 255]);
   await command("layer.add_shape", { x: 200, y: 200, shape: { kind: "ellipse", width: 2600, height: 1600, fill: [220, 60, 30] } });
   await command("layer.set_style", { id: 2, style: { shadow: { size: 30 }, bevel: { size: 10 }, gradient: { angle: 10 } } });
+  // The first drawing prepares the shaders and the whole picture, and is not about the slider.
+  await page.run(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
   const { gaps, size } = await page.run(async () => {
     const { app } = (globalThis as any).webstudio;
     const slider = document.querySelector<HTMLInputElement>('[aria-label="Shadow"] input[aria-label="Softness"]')!;
