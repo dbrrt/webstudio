@@ -5,7 +5,7 @@ import { bend, BENDS, BEND_PARTS } from "./handles.ts";
 import { addText, newShape, TOOLS } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
-import { LABELS, baseOf, EngineError, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
+import { LABELS, baseOf, EngineError, type Guide, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
 
 export interface Action {
   id: string;
@@ -587,6 +587,40 @@ export function actions(app: App): Action[] {
     { id: "zoom-out", title: "Zoom out", keys: "-", needs: "document", run: () => app.zoom(0.8) },
     { id: "zoom-fit", title: "Fit to window", keys: "0", needs: "document", run: () => app.fit() },
     { id: "zoom-100", title: "Zoom to 100%", keys: "1", needs: "document", run: () => app.zoomTo(1) },
+    { id: "view-turn-right", title: "Turn the view to the right", needs: "document", run: () => app.turn((app.view.angle ?? 0) + 15) },
+    { id: "view-turn-left", title: "Turn the view to the left", needs: "document", run: () => app.turn((app.view.angle ?? 0) - 15) },
+    { id: "view-turn-back", title: "Turn the view back", needs: "document", run: () => app.turn(0) },
+    { id: "rulers", title: "Rulers", keys: "Shift+R", on: () => app.aids.rulers, run: () => {
+      app.aids.toggle("rulers");
+      if (app.aids.rulers && app.view.angle) app.notice("Rulers show again when the view is turned back.");
+    } },
+    { id: "guides", title: "Guides", keys: "Shift+G", on: () => app.aids.guides, run: () => app.aids.toggle("guides") },
+    { id: "grid", title: "Grid", on: () => app.aids.grid, run: () => app.aids.toggle("grid") },
+    { id: "grid-size", title: "Size of the grid", asks: true, run: async () => {
+      const v = await app.ask({ title: "Size of the grid", submit: "Set", fields: [{ key: "size", label: "Distance between lines", value: app.aids.gridSize, min: 2, max: 1000 }] });
+      if (!v) return;
+      app.aids.setGrid(Number(v.size));
+      if (!app.aids.grid) app.aids.toggle("grid");
+    } },
+    { id: "snap", title: "Snap to guides, grid and edges", keys: "Shift+S", on: () => app.aids.snap, run: () => app.aids.toggle("snap") },
+    { id: "guide-add", title: "Add a guide", asks: true, needs: "document", run: async () => {
+      const v = await app.ask({ title: "Add a guide", submit: "Add", fields: [
+        { key: "axis", label: "Direction", value: "x", options: [["x", "Down"], ["y", "Across"]] },
+        { key: "at", label: "Distance from the left or top", value: 0, min: -(2 ** 20), max: 2 ** 20 }] });
+      if (v) app.aids.add({ axis: v.axis as Guide["axis"], at: Number(v.at) });
+    } },
+    { id: "guide-change", title: "Move or remove a guide", asks: true, needs: "document", run: async () => {
+      const { guides } = app.doc!;
+      if (!guides.length) return app.notice("This document has no guides. Drag one from a ruler, or choose “Add a guide” in the View menu.");
+      const v = await app.ask({ title: "Move or remove a guide", submit: "Continue", fields: [
+        { key: "which", label: "Guide", value: "0", options: guides.map((g, i): [string, string] => [String(i), `${g.axis === "x" ? "Down" : "Across"} at ${g.at} px`]) },
+        { key: "what", label: "What to do", value: "move", options: [["move", "Move it"], ["remove", "Remove it"]] },
+        { key: "at", label: "New distance from the left or top", value: guides[0]!.at, min: -(2 ** 20), max: 2 ** 20 }] });
+      if (!v) return;
+      const i = Number(v.which);
+      app.aids.setGuides(v.what === "remove" ? guides.toSpliced(i, 1) : guides.with(i, { ...guides[i]!, at: Number(v.at) }));
+    } },
+    { id: "guides-clear", title: "Remove all guides", needs: "document", run: () => app.doc!.guides.length && app.aids.setGuides([]) },
     { id: "layer-add", title: "Add layer", keys: "Shift+L", needs: "document", run: run("layer.add") },
     { id: "add-fill-color", title: "Add fill layer: Color", needs: "document", run: run("layer.add_fill", () => ({ fill: { color: app.options.color } })) },
     { id: "add-fill-gradient", title: "Add fill layer: Gradient", needs: "document", run: run("layer.add_fill", () => ({

@@ -1,6 +1,9 @@
 /** Pointer input on the canvas. */
 import { DEFAULT_FONT, type App, type ToolName } from "./app.svelte.ts";
 import type { Effect, Shape } from "./engine.ts";
+import type { Hold } from "./aids.svelte.ts";
+import { straight } from "./aids.ts";
+import type { Box } from "./handles.ts";
 import type { Icon } from "./icons.ts";
 
 /** In the order of the tool strip; a new group starts at each `apart`. */
@@ -16,6 +19,7 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "similar", label: "Similar", key: "w", icon: "similar" },
   { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
   { name: "picker", label: "Pick", key: "i", icon: "picker" },
+  { name: "measure", label: "Measure", icon: "measure" },
   { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
   { name: "pencil", label: "Pencil", key: "f", icon: "pencil" },
   { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
@@ -41,6 +45,7 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "arrow", label: "Draw arrow", icon: "arrow" },
   { name: "pen", label: "Draw path", icon: "pen" },
   { name: "hand", label: "Pan", key: "h", icon: "hand", apart: true },
+  { name: "turn", label: "Turn view", icon: "turn" },
 ];
 
 /** Tools that work along a stroke, and what each stroke does. */
@@ -98,6 +103,8 @@ export class Tools {
   constructor(readonly app: App, readonly canvas: HTMLCanvasElement, readonly overlay: SVGSVGElement) {
     canvas.addEventListener("pointerdown", (e) => this.#down(e));
     canvas.addEventListener("pointermove", (e) => {
+      const p = this.#at(e);
+      app.pointer = [p.x, p.y];
       this.#cursor(e);
       this.#drag?.move(e);
     });
@@ -105,6 +112,7 @@ export class Tools {
       const d = this.#drag;
       this.#drag = null;
       d?.end(e);
+      app.aids.lines = [];
     });
     canvas.addEventListener("dblclick", () => this.#close());
     // Before other shortcuts, because these keys mean something else without an outline.
@@ -120,7 +128,10 @@ export class Tools {
       else this.cancel();
     }, true);
     canvas.addEventListener("pointercancel", () => this.cancel());
-    canvas.addEventListener("pointerleave", () => !this.#drag && this.overlay.replaceChildren());
+    canvas.addEventListener("pointerleave", () => {
+      app.pointer = null;
+      if (!this.#drag) this.overlay.replaceChildren();
+    });
     canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
     window.addEventListener("keydown", (e) => {
       // An open form has its own use for this key.
@@ -148,12 +159,20 @@ export class Tools {
     this.#drag = null;
     this.#path = null;
     d?.cancel();
+    this.app.aids.lines = [];
     this.overlay.replaceChildren();
   }
 
   #at(e: MouseEvent): { x: number; y: number } {
     const { view, dpr } = this.app;
     return { x: view.x + (e.offsetX * dpr) / view.scale, y: view.y + (e.offsetY * dpr) / view.scale };
+  }
+
+  /** The point on whole pixels, or on what it snaps to. */
+  #pin(hold: Hold, e: PointerEvent): Point {
+    const p = this.#at(e);
+    const [x, y] = hold.point([p.x, p.y], e);
+    return { x, y };
   }
 
   #wheel(e: WheelEvent): void {
@@ -164,9 +183,8 @@ export class Tools {
     if (e.ctrlKey || e.metaKey || !e.shiftKey && e.deltaX === 0 && Math.abs(e.deltaY) >= 50) {
       this.app.zoom(Math.exp((-e.deltaY * unit) / (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 100 : 500)), e.offsetX * dpr, e.offsetY * dpr);
     } else {
-      const v = this.app.view;
       const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
-      this.app.view = { ...v, x: v.x + (dx * unit * dpr) / v.scale, y: v.y + (dy * unit * dpr) / v.scale };
+      this.app.pan(dx * unit, dy * unit);
     }
   }
 
@@ -329,11 +347,14 @@ export class Tools {
     const inside = start.x >= 0 && start.y >= 0 && start.x < app.doc.width && start.y < app.doc.height;
     const pixel = { x: Math.floor(start.x), y: Math.floor(start.y) };
     if (tool === "hand") this.#drag = this.#pan(e);
+    else if (tool === "turn") this.#drag = this.#turn(e);
+    else if (tool === "measure") this.#drag = this.#measure(e);
     else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
     else if (tool === "pen") {
       const d = app.pen.down([start.x, start.y]);
-      const at = (m: PointerEvent) => { const p = this.#at(m); return [p.x, p.y] as [number, number]; };
+      const hold = app.aids.hold();
+      const at = (m: PointerEvent) => { const p = this.#pin(hold, m); return [p.x, p.y] as [number, number]; };
       this.#drag = { move: (m) => d.move(at(m)), end: d.end, cancel: d.cancel };
     } else if (tool === "quick") this.#drag = this.#quick(e, start);
     else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
@@ -343,11 +364,11 @@ export class Tools {
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
     else if (tool === "gradient") this.#drag = this.#gradient(start);
-    else if (isShape(tool)) this.#drag = this.#shape(start, SHAPES[tool]);
+    else if (isShape(tool)) this.#drag = this.#shape(e, SHAPES[tool]);
     else if (tool === "text") {
       // The browser gives the focus to the canvas after this event, and the text field needs it.
       e.preventDefault();
-      this.#drag = this.#text(start);
+      this.#drag = this.#text(e, start);
     }
     else if (tool === "picker") {
       if (inside) this.#drag = this.#pick(e);
@@ -363,7 +384,7 @@ export class Tools {
     } else if (tool === "similar") {
       if (inside) app.run("select.similar", { ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous, combine: this.#combine(e) });
     } else if (tool === "lasso") this.#drag = this.#lasso(e, start);
-    else this.#drag = this.#box(e, start, tool);
+    else this.#drag = this.#box(e, tool);
   }
 
   #combine(e: PointerEvent): string {
@@ -383,11 +404,44 @@ export class Tools {
     };
   }
 
+  #turn(e: PointerEvent): Drag {
+    const { app, canvas } = this;
+    const from = app.view;
+    const r = canvas.getBoundingClientRect();
+    const angle = (m: PointerEvent) => (Math.atan2(m.clientY - r.y - r.height / 2, m.clientX - r.x - r.width / 2) * 180) / Math.PI;
+    const start = angle(e);
+    return {
+      move: (m) => {
+        const to = (from.angle ?? 0) + angle(m) - start;
+        app.turn(m.shiftKey ? Math.round(to / 15) * 15 : Math.round(to));
+      },
+      end: () => {},
+      cancel: () => (app.view = from),
+    };
+  }
+
+  #measure(e: PointerEvent): Drag {
+    const { aids } = this.app;
+    const before = aids.line;
+    const hold = aids.hold([]);
+    const a = this.#pin(hold, e);
+    const show = (m: PointerEvent) => {
+      const b = this.#pin(hold, m);
+      const to: [number, number] = [b.x, b.y];
+      aids.line = [[a.x, a.y], m.shiftKey ? straight([a.x, a.y], to) : to];
+    };
+    show(e);
+    return { move: show, end: () => {}, cancel: () => (aids.line = before) };
+  }
+
   #move(start: { x: number; y: number }): Drag | null {
     const { app } = this;
     const id = app.layer?.id;
     if (!id) return null;
     const key = `move-${++this.#serial}`;
+    const { moving } = app;
+    const hold = app.aids.hold(moving);
+    const box: Box | null = app.engine.extent(moving);
     let [dx, dy] = [0, 0];
     let ok = true;
     const to = (x: number, y: number) => {
@@ -398,7 +452,9 @@ export class Tools {
     return {
       move: (e) => {
         const p = this.#at(e);
-        to(Math.round(p.x - start.x), Math.round(p.y - start.y));
+        const [x, y] = [Math.round(p.x - start.x), Math.round(p.y - start.y)];
+        const [sx, sy] = box ? hold.box({ ...box, x: box.x + x, y: box.y + y }, e) : [0, 0];
+        to(x + sx, y + sy);
       },
       end: () => {},
       cancel: () => {
@@ -442,13 +498,13 @@ export class Tools {
   }
 
   /** A click starts a line, and a drag a box. */
-  #text(start: Point): Drag {
-    const a = { x: Math.round(start.x), y: Math.round(start.y) };
+  #text(down: PointerEvent, start: Point): Drag {
+    const hold = this.app.aids.hold([]);
+    const a = this.#pin(hold, down);
     let b = a;
     return {
       move: (e) => {
-        const p = this.#at(e);
-        b = { x: Math.round(p.x), y: Math.round(p.y) };
+        b = this.#pin(hold, e);
         this.#outline([a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }]);
       },
       end: () => {
@@ -461,14 +517,15 @@ export class Tools {
     };
   }
 
-  #shape(start: Point, kind: Shape["kind"]): Drag {
+  #shape(down: PointerEvent, kind: Shape["kind"]): Drag {
     const { app } = this;
-    const a = { x: Math.round(start.x), y: Math.round(start.y) };
+    const hold = app.aids.hold([]);
+    const a = this.#pin(hold, down);
     let b = a;
     return {
       move: (e) => {
-        const p = this.#at(e);
-        let [w, h] = [Math.round(p.x) - a.x, Math.round(p.y) - a.y];
+        const p = this.#pin(hold, e);
+        let [w, h] = [p.x - a.x, p.y - a.y];
         if (e.shiftKey) {
           // Equal sides, or a line in steps of 45°.
           const most = Math.max(Math.abs(w), Math.abs(h));
@@ -582,15 +639,15 @@ export class Tools {
     };
   }
 
-  #box(e: PointerEvent, start: { x: number; y: number }, tool: ToolName): Drag {
+  #box(e: PointerEvent, tool: ToolName): Drag {
     const { app } = this;
     const combine = this.#combine(e);
-    const a = { x: Math.round(start.x), y: Math.round(start.y) };
+    const hold = app.aids.hold([]);
+    const a = this.#pin(hold, e);
     let b = a;
     return {
       move: (m) => {
-        const p = this.#at(m);
-        b = { x: Math.round(p.x), y: Math.round(p.y) };
+        b = this.#pin(hold, m);
         this.#outline([a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], tool === "ellipse");
       },
       end: () => {

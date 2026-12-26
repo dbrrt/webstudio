@@ -250,6 +250,7 @@ fn state() doc.Error!void {
         .states = states,
         .saved = saved,
         .versions = versions,
+        .guides = d.guides.items,
         .undo = if (o.pos > 0) items[o.pos].label else null,
         .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
     } });

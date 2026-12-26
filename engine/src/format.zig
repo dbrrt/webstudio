@@ -65,6 +65,7 @@ const Manifest = struct {
     // Added later, so older files do not have them.
     saved: []const SavedInfo = &.{},
     versions: []const doc.Version = &.{},
+    guides: []const doc.Guide = &.{},
 };
 
 fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
@@ -148,6 +149,7 @@ pub const Writer = struct {
             .nodes = infos,
             .saved = saved,
             .versions = d.versions.items,
+            .guides = d.guides.items,
         }, .{});
         try w.out.appendSlice(gpa, magic);
         try put(gpa, &w.out, @intCast(json.len));
@@ -309,6 +311,8 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
+    if (m.guides.len > doc.max_guides) return error.BadFile;
+    try d.guides.appendSlice(gpa, m.guides);
     for (m.versions) |v| {
         if (d.version(v.name) != null) return error.BadFile;
         d.keepVersion(gpa, v) catch |e| return if (e == error.OutOfMemory) e else error.BadFile;

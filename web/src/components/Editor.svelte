@@ -4,13 +4,16 @@
   import type { App, Values } from "../app.svelte.ts";
   import { Renderer } from "../renderer.ts";
   import { Tools } from "../tools.ts";
+  import { around } from "../view.ts";
   import ActionButton from "./ActionButton.svelte";
   import AskDialog from "./AskDialog.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import Finder from "./Finder.svelte";
+  import Aids from "./Aids.svelte";
   import Handles from "./Handles.svelte";
   import PathEditor from "./PathEditor.svelte";
   import Panels from "./Panels.svelte";
+  import Rulers from "./Rulers.svelte";
   import StatusBar from "./StatusBar.svelte";
   import Tabs from "./Tabs.svelte";
   import ToolOptions from "./ToolOptions.svelte";
@@ -25,10 +28,14 @@
   let canvas: HTMLCanvasElement;
   let overlay: SVGSVGElement;
   let tools: Tools;
+  let [width, height] = $state([0, 0]);
+  const angle = $derived(app.doc ? (app.view.angle ?? 0) : 0);
+  /** A turned canvas is larger, so that it still covers every corner. */
+  const size = $derived(around(width, height, angle));
 
   onMount(() => {
     const css = getComputedStyle(document.documentElement).getPropertyValue("--workspace").trim();
-    const around = [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16) / 255) as [number, number, number];
+    const workspace = [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16) / 255) as [number, number, number];
     const still = matchMedia("(prefers-reduced-motion: reduce)");
     let queued = false;
     const frame = () => {
@@ -38,7 +45,7 @@
         queued = false;
         try {
           app.renderer.cover = app.target === "selection";
-          if (app.renderer.draw(app.doc, app.view, around, app.dpr, still.matches ? 0 : time / 1000)) frame();
+          if (app.renderer.draw(app.doc, app.view, workspace, app.dpr, still.matches ? 0 : time / 1000)) frame();
         } catch (e) {
           return app.fail(e);
         }
@@ -70,7 +77,7 @@
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
       if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
       else if ((app.tool === "move" || app.tool === "transform") && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
-      else app.view = { ...app.view, x: app.view.x + (dx * 40 * app.dpr) / app.view.scale, y: app.view.y + (dy * 40 * app.dpr) / app.view.scale };
+      else app.pan(dx * 40, dy * 40);
       return;
     }
     const a = all.find((x) => x.keys && (app.typedKeys || !typed(x.keys)) && matches(e, x.keys));
@@ -104,12 +111,17 @@
 <ToolOptions {app} {action} />
 <ToolStrip {app} {action} />
 <Tabs {app} />
-<main>
+<main bind:clientWidth={width} bind:clientHeight={height}>
+  <div id="stage" style:width={angle ? `${size[0]}px` : null} style:height={angle ? `${size[1]}px` : null} style:left={angle ? `${(width - size[0]) / 2}px` : null}
+    style:top={angle ? `${(height - size[1]) / 2}px` : null} style:rotate={angle ? `${angle}deg` : null}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
   <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
+  {#if app.doc}<Aids {app} doc={app.doc} />{/if}
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
   {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
   {#if app.doc && app.tool === "pen"}{#key app.doc.id}<PathEditor {app} />{/key}{/if}
+  </div>
+  {#if app.doc && app.aids.rulers && !angle}<Rulers {app} {width} {height} />{/if}
   {#if !app.doc}
     <section id="start">
       <h1>Open an image to start</h1>

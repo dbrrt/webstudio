@@ -74,7 +74,10 @@ export const MENUS: Menu[] = [
     ...list("filter-texture", "filter-shadows_highlights", "filter-kernel", "-", "filters-apply"),
     { title: "Filter mask", items: list("filter-mask-add", "filter-mask-delete", "-", "filter-mask-edit") },
   ] },
-  { title: "View", items: list("zoom-in", "zoom-out", "zoom-fit", "zoom-100") },
+  { title: "View", items: [...list("zoom-in", "zoom-out", "zoom-fit", "zoom-100", "-"),
+    { title: "Turn view", items: list("view-turn-right", "view-turn-left", "-", "view-turn-back") },
+    ...list("-", "rulers", "guides", "grid", "snap", "-", "guide-add", "guide-change", "guides-clear", "grid-size"),
+  ] },
   { title: "Window", items: list("panel-color", "panel-brush", "panel-histogram", "panel-properties", "panel-layers") },
   { title: "Help", items: list("find") },
 ];

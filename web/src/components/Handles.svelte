@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import type { Hold } from "../aids.svelte.ts";
   import type { App } from "../app.svelte.ts";
   import type { Doc, Layer } from "../engine.ts";
   import { convex, grid, place, STILL, stretch, turned, type Box, type Point, type Turn } from "../handles.ts";
@@ -8,7 +9,7 @@
   interface Shape { turn: Turn; points: Point[] }
   const MESH = 3;
   const mode = $derived(app.options.shaping);
-  const ids = $derived([layer.id, ...app.also, ...doc.layers.filter((l) => l.link && l.link === layer.link && l.id !== layer.id).map((l) => l.id)]);
+  const ids = $derived([layer.id, ...app.moving.filter((id) => id !== layer.id)]);
   const revision = $derived(app.state.documents.find((d) => d.id === doc.id)!.revision);
   const key = $derived(`${doc.id} ${revision} ${mode} ${ids}`);
 
@@ -16,6 +17,7 @@
   let ours: { key: string; box: Box | null; applied: boolean; good: Shape } = $state.raw({ key: "", box: null, applied: false, good: { turn: STILL, points: [] } });
   let now: Shape = $state.raw({ turn: STILL, points: [] });
   let drag: { move(p: Point, e: PointerEvent): void; before: Shape } | null = null;
+  let hold: Hold;
   let running = false;
   let again = false;
 
@@ -58,33 +60,45 @@
     ours = { ...mine, key };
   }
 
-  const at = (e: MouseEvent): Point => {
-    const r = app.renderer.canvas.getBoundingClientRect();
-    return [app.view.x + ((e.clientX - r.x) * app.dpr) / app.view.scale, app.view.y + ((e.clientY - r.y) * app.dpr) / app.view.scale];
-  };
   function down(e: PointerEvent & { currentTarget: Element }, move: (start: Point, was: Shape) => (p: Point, e: PointerEvent) => void) {
     if (e.button !== 0 || app.dialog) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     app.renderer.canvas.focus();
-    drag = { move: move(at(e), now), before: now };
+    hold = app.aids.hold(ids);
+    drag = { move: move(app.point(e), now), before: now };
   }
   function moved(e: PointerEvent) {
     if (!drag) return;
-    drag.move(at(e), e);
+    drag.move(app.point(e), e);
     void show();
   }
   const set = (points: Point[]) => {
     if (mode === "mesh" || convex(points)) now = { ...now, points };
   };
-  const shift = (start: Point, was: Shape) => (p: Point) => {
-    const [dx, dy] = [Math.round(p[0] - start[0]), Math.round(p[1] - start[1])];
+  /** The box around the layers as they are shown. */
+  const outer = (turn: Turn): Box => {
+    const all = SIDES.slice(0, 4).map((s) => place(ours.box!, turn, s));
+    const [x, y] = [Math.min(...all.map((p) => p[0])), Math.min(...all.map((p) => p[1]))];
+    return { x, y, w: Math.max(...all.map((p) => p[0])) - x, h: Math.max(...all.map((p) => p[1])) - y };
+  };
+  const shift = (start: Point, was: Shape) => (p: Point, e: PointerEvent) => {
+    let [dx, dy] = [Math.round(p[0] - start[0]), Math.round(p[1] - start[1])];
+    if (mode === "scale") {
+      const b = outer({ ...was.turn, dx: was.turn.dx + dx, dy: was.turn.dy + dy });
+      const [sx, sy] = hold.box(b, e);
+      [dx, dy] = [dx + sx, dy + sy];
+    }
     if (mode === "scale") now = { ...was, turn: { ...was.turn, dx: was.turn.dx + dx, dy: was.turn.dy + dy } };
     else set(was.points.map(([x, y]): Point => [x + dx, y + dy]));
   };
   const some = (which: number[]) => (start: Point, was: Shape) => (p: Point) =>
     set(was.points.map(([x, y], i): Point => (which.includes(i) ? [Math.round(x + p[0] - start[0]), Math.round(y + p[1] - start[1])] : [x, y])));
 
+  function release() {
+    if (drag) app.aids.lines = [];
+    drag = null;
+  }
   function keydown(e: KeyboardEvent) {
     if (!drag) return;
     // Nothing else changes the document during a drag.
@@ -92,11 +106,11 @@
     e.preventDefault();
     if (e.key !== "Escape") return;
     now = drag.before;
-    drag = null;
+    release();
     void show();
   }
 
-  const screen = ([x, y]: Point): Point => [((x - app.view.x) * app.view.scale) / app.dpr, ((y - app.view.y) * app.view.scale) / app.dpr];
+  const { screen } = $derived(app);
   const SIDES: Point[] = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]];
   const outline = $derived.by((): Point[] => {
     if (!ours.box) return [];
@@ -119,7 +133,7 @@
 </script>
 
 <!-- On the window, so that a drag goes on wherever the pointer is. -->
-<svelte:window onkeydowncapture={keydown} onpointermove={moved} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} />
+<svelte:window onkeydowncapture={keydown} onpointermove={moved} onpointerup={release} onpointercancel={release} />
 {#if ours.box}
   <!-- Every change here can also be made with the forms in the Edit menu, by keyboard. -->
   <svg id="handles" aria-hidden="true" onwheel={(e) => { e.preventDefault(); app.renderer.canvas.dispatchEvent(new WheelEvent(e.type, e)); }}>
@@ -134,7 +148,7 @@
       {#each sides as { side, p } (side.join())}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <rect data-handle={side.join()} x={p[0] - 5} y={p[1] - 5} width="10" height="10"
-          onpointerdown={(e) => down(e, (_, was) => (q, m) => (now = { ...was, turn: stretch(ours.box!, was.turn, side, q, m.shiftKey, m.altKey) }))} />
+          onpointerdown={(e) => down(e, (_, was) => (q, m) => (now = { ...was, turn: stretch(ours.box!, was.turn, side, was.turn.rotate % 90 || m.shiftKey ? q : hold.point(q, m), m.shiftKey, m.altKey) }))} />
       {/each}
     {:else}
       {#if mode === "corners"}

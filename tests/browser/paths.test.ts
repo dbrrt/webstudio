@@ -72,6 +72,8 @@ test("an open path is a line, and dragging while drawing makes curves", async ()
 
 test("shapes with corners, tips and heads are drawn, combined and dashed", async () => {
   await fresh(300, 200, [255, 255, 255]);
+  // Exact sizes are checked, whatever is close.
+  await page.run(() => void ((globalThis as any).webstudio.app.aids.snap = false));
   await options({ color: [200, 0, 0], back: [0, 0, 0], filled: true, outlined: false, sides: 6 });
   await tool("Draw polygon");
   await page.drag([[20, 20], [60, 60], [120, 120]]);

@@ -10,6 +10,8 @@ export interface View {
   x: number;
   y: number;
   scale: number;
+  /** How far the view is turned clockwise, in degrees. The page turns the canvas, so drawing does not depend on it. */
+  angle?: number;
 }
 
 /**

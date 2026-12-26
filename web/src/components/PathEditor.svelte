@@ -9,12 +9,8 @@
 
   const { pen } = $derived(app);
   const layer = $derived(pen.layer);
-  const screen = ([x, y]: Point): Point => [((x - app.view.x) * app.view.scale) / app.dpr, ((y - app.view.y) * app.view.scale) / app.dpr];
+  const { screen } = $derived(app);
   const placed = (p: Point): Point => screen(pen.place(p));
-  const at = (e: MouseEvent): Point => {
-    const r = app.renderer.canvas.getBoundingClientRect();
-    return [app.view.x + ((e.clientX - r.x) * app.dpr) / app.view.scale, app.view.y + ((e.clientY - r.y) * app.dpr) / app.view.scale];
-  };
   onDestroy(() => pen.finish(false));
 
   let drag: { move(p: Point, e: PointerEvent): void; undo(): void } | null = null;
@@ -24,7 +20,7 @@
     app.renderer.canvas.focus();
     pen.spot = spot;
     const from = layer.shape.outlines;
-    const start = at(e);
+    const start = app.point(e);
     const n = from[spot.outline]!.nodes[spot.node]!;
     const key = pen.gesture();
     let moved = false;
@@ -60,7 +56,7 @@
   const middle = $derived(ends.length ? placed(xy(pen.node!)) : null);
 </script>
 
-<svelte:window onkeydowncapture={keydown} onpointermove={(e) => drag?.move(at(e), e)} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} />
+<svelte:window onkeydowncapture={keydown} onpointermove={(e) => drag?.move(app.point(e), e)} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} />
 <!-- The panel changes the same points by number, by keyboard. -->
 <svg id="path" class="handles" aria-hidden="true" onwheel={(e) => { e.preventDefault(); app.renderer.canvas.dispatchEvent(new WheelEvent(e.type, e)); }}>
   {#if pen.draft.length}

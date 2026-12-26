@@ -58,7 +58,22 @@ input[type="color"] { width: 36px; height: 28px; padding: 2px; border: 1px solid
 .tab.active { background: var(--raised); color: var(--ink); }
 .tab > button:first-child { background: none; border-color: transparent; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 2px; }
 
-main { grid-area: main; position: relative; min-width: 0; min-height: 0; background: var(--workspace); }
+main { grid-area: main; position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--workspace); }
+#stage { position: absolute; inset: 0; }
+#aids { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; stroke-width: 1; }
+#aids .guide { stroke: #2fd3e8; }
+#aids .hit { stroke: #ff5fa8; }
+#aids .grip { stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: ew-resize; }
+#aids .grip.y { cursor: ns-resize; }
+#aids .grid { stroke: none; }
+#aids pattern path { stroke: #7f8a96; stroke-opacity: 0.7; }
+#aids .measure { stroke: #fff; filter: drop-shadow(0 0 1px #000); }
+#aids text { stroke: #000; stroke-width: 3; paint-order: stroke; fill: #fff; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.ruler { position: absolute; top: 0; left: 0; background: var(--panel); stroke: var(--quiet); stroke-width: 1; cursor: ns-resize; touch-action: none; }
+.ruler.down { cursor: ew-resize; }
+.ruler text { fill: var(--quiet); stroke: none; font-size: 10px; }
+.ruler rect { fill: var(--panel); stroke: none; }
+.ruler .here { stroke: var(--accent); }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #canvas:focus-visible { outline-offset: -2px; }
 #handles, #path { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; fill: none; stroke: #fff; stroke-width: 1; filter: drop-shadow(0 0 1px #000); touch-action: none; }
@@ -86,6 +101,7 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; backgro
 .slider output { font-variant-numeric: tabular-nums; }
 .swatch, .check { display: inline-flex; align-items: center; gap: 6px; }
 .check { gap: 0; min-height: 24px; }
+#options input[type="number"] { width: 72px; padding-inline: 6px; margin-inline-start: 4px; }
 
 #panels { grid-area: panels; width: 280px; display: flex; flex-direction: column; overflow-y: auto; border-inline-start: 1px solid var(--line); min-height: 0; }
 .panel { flex: none; border-bottom: 1px solid var(--line); }

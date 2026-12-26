@@ -247,6 +247,18 @@ pub const Saved = struct {
 };
 pub const max_saved = 64;
 
+/// A line across the whole image that layers can be placed at. It is never part of the picture.
+pub const Guide = struct {
+    /// With x, it runs down at a distance from the left.
+    axis: enum { x, y },
+    at: i32,
+
+    pub fn valid(g: Guide) bool {
+        return @abs(@as(i64, g.at)) <= 1 << 20;
+    }
+};
+pub const max_guides = 200;
+
 pub const Document = struct {
     w: i32,
     h: i32,
@@ -256,6 +268,7 @@ pub const Document = struct {
     selection: ?Plane = null,
     saved: std.ArrayList(Saved) = .empty,
     versions: std.ArrayList(Version) = .empty,
+    guides: std.ArrayList(Guide) = .empty,
 
     pub fn deinit(d: *Document, gpa: Allocator) void {
         for (d.nodes.items) |*n| n.deinit(gpa);
@@ -265,6 +278,7 @@ pub const Document = struct {
         d.saved.deinit(gpa);
         for (d.versions.items) |*v| v.deinit(gpa);
         d.versions.deinit(gpa);
+        d.guides.deinit(gpa);
         d.* = undefined;
     }
 
@@ -274,7 +288,9 @@ pub const Document = struct {
         c.selection = null;
         c.saved = .empty;
         c.versions = .empty;
+        c.guides = .empty;
         errdefer c.deinit(gpa);
+        try c.guides.appendSlice(gpa, d.guides.items);
         try c.nodes.ensureTotalCapacity(gpa, d.nodes.items.len);
         for (d.nodes.items) |*n| c.nodes.appendAssumeCapacity(try n.clone(gpa));
         if (d.selection) |*s| c.selection = try s.clone(gpa);
@@ -430,7 +446,8 @@ pub const Document = struct {
     /// Checks everything a loaded file could get wrong about the tree.
     pub fn validate(d: *const Document) Error!void {
         checkSize(d.w, d.h) catch return error.BadFile;
-        if (d.nodes.items.len > max_nodes) return error.BadFile;
+        if (d.nodes.items.len > max_nodes or d.guides.items.len > max_guides) return error.BadFile;
+        for (d.guides.items) |g| if (!g.valid()) return error.BadFile;
         for (d.nodes.items, 0..) |n, i| {
             if (n.id == 0 or n.id >= d.next_id) return error.BadFile;
             for (d.nodes.items[0..i]) |m| if (m.id == n.id) return error.BadFile;

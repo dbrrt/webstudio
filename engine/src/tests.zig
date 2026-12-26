@@ -2237,6 +2237,43 @@ test "no seam shows between a fill and its outline" {
     };
 }
 
+test "guides move with the image and stay in files" {
+    var s = try new(100, 80, .{ 255, 255, 255 });
+    defer s.deinit();
+    const Guide = doc.Guide;
+    try run(&s, "guides.set", .{ .guides = &[_]Guide{ .{ .axis = .x, .at = 30 }, .{ .axis = .y, .at = 20 } } });
+    try t.expectEqualSlices(Guide, &.{ .{ .axis = .x, .at = 30 }, .{ .axis = .y, .at = 20 } }, cur(&s).guides.items);
+    try run(&s, "document.crop", .{ .x = 5, .y = 10, .width = 60, .height = 50 });
+    try t.expectEqualSlices(Guide, &.{ .{ .axis = .x, .at = 25 }, .{ .axis = .y, .at = 10 } }, cur(&s).guides.items);
+    // A quarter turn to the right: what was at the top is on the right.
+    try run(&s, "document.rotate", .{ .turns = 1 });
+    try t.expectEqualSlices(Guide, &.{ .{ .axis = .y, .at = 25 }, .{ .axis = .x, .at = 40 } }, cur(&s).guides.items);
+    try run(&s, "document.flip", .{ .axis = "horizontal" });
+    try t.expectEqual(10, cur(&s).guides.items[1].at);
+    try run(&s, "document.resize_image", .{ .width = 100, .height = 120 });
+    try t.expectEqualSlices(Guide, &.{ .{ .axis = .y, .at = 50 }, .{ .axis = .x, .at = 20 } }, cur(&s).guides.items);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expectEqualSlices(Guide, cur(&s).guides.items, d.guides.items);
+    var j = try jobs.Job.create(gpa, cur(&s), .psd, 1, null);
+    defer j.destroy();
+    const other = while (true) if (try j.step()) |f| break f;
+    defer gpa.free(other);
+    var w: psd.Warnings = .{};
+    var p = try psd.load(gpa, other, &w);
+    defer p.deinit(gpa);
+    try t.expectEqual(0, w.len);
+    try t.expectEqualSlices(Guide, cur(&s).guides.items, p.guides.items);
+    // Too many, and places far outside, are refused.
+    const many: [doc.max_guides + 1]Guide = @splat(.{ .axis = .x, .at = 1 });
+    try t.expectError(error.InvalidParams, run(&s, "guides.set", .{ .guides = &many }));
+    try t.expectError(error.InvalidParams, run(&s, "guides.set", .{ .guides = &[_]Guide{.{ .axis = .x, .at = 1 << 22 }} }));
+    try s.undo();
+    try t.expectEqual(25, cur(&s).guides.items[0].at);
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

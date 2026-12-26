@@ -1,5 +1,7 @@
 /** Icons drawn for WebStudio on a 20-unit grid. */
 export const PATHS = {
+  measure: "M3 13L13 3l4 4L7 17zM6 10l2 2M8.500 7.500l2 2M11 5l2 2",
+  turn: "M4 10a6 6 0 1 1 2 4.500M4 13.500V10h3.500M10 10h.01",
   hand: "M4 10h12M10 4v12M4 10l2.5-2.5M4 10l2.5 2.5M16 10l-2.5-2.5M16 10l-2.5 2.5",
   move: "M3 3h8v8H3zM9 9h8v8H9z",
   transform: "M5 5h10v10H5zM3 3h4v4H3zM13 3h4v4h-4zM3 13h4v4H3zM13 13h4v4h-4z",

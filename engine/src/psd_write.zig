@@ -214,7 +214,26 @@ pub const Writer = struct {
         try w.put(u16, 8);
         try w.put(u16, 3);
         try w.put(u32, 0); // color table
-        try w.put(u32, 0); // resources
+        const notes = out.items.len;
+        try w.put(u32, 0);
+        const guides = w.d.guides.items;
+        if (guides.len > 0) {
+            try out.appendSlice(w.gpa, "8BIM");
+            try w.put(u16, psd.notes_guides);
+            try w.put(u16, 0); // no name
+            const size = out.items.len;
+            try w.put(u32, 0);
+            try w.put(u32, 1);
+            for (0..2) |_| try w.put(u32, 18 * psd.guide_unit); // the grid
+            try w.put(u32, @intCast(guides.len));
+            for (guides) |g| {
+                try w.put(i32, g.at * psd.guide_unit);
+                try out.append(w.gpa, if (g.axis == .x) 0 else 1);
+            }
+            try patch(out, size);
+            if (out.items.len % 2 == 1) try out.append(w.gpa, 0);
+        }
+        try patch(out, notes);
         const section = out.items.len;
         try w.put(u32, 0);
         const info = out.items.len;

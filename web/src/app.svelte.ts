@@ -9,13 +9,15 @@ import { Pen } from "./pen.svelte.ts";
 import { Styles } from "./styles.svelte.ts";
 import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
-import { MIN_ZOOM, zoomAt } from "./view.ts";
+import { Aids } from "./aids.svelte.ts";
+import type { Point } from "./handles.ts";
+import { around, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
 
 /** The first one is used for new text. */
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
-export type ToolName = "hand" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
+export type ToolName = "hand" | "turn" | "measure" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text";
 
 /** What can be saved as a brush. */
@@ -144,7 +146,10 @@ export class App {
   readonly brushes: Brushes;
   readonly styles: Styles;
   readonly pen = new Pen(this);
+  readonly aids = new Aids(this);
   readonly thumbs = new Thumbs(this);
+  /** Where the pointer is over the canvas, in document pixels. */
+  pointer: Point | null = $state.raw(null);
   /** Layers chosen together with the active one. */
   also: number[] = $state.raw([]);
   /** Goes up whenever the person cancels a change. */
@@ -175,6 +180,27 @@ export class App {
   get dpr(): number {
     return globalThis.devicePixelRatio || 1;
   }
+  /** Where a document point is on the canvas, in pixels of the page. */
+  screen = ([x, y]: Point): Point => {
+    const { view, dpr } = this;
+    return [((x - view.x) * view.scale) / dpr, ((y - view.y) * view.scale) / dpr];
+  };
+  /** The document point under a position in the window, also when the view is turned. */
+  point = (e: { clientX: number; clientY: number }): Point => {
+    const { view, dpr, renderer: { canvas } } = this;
+    // The middle stays in place when the canvas is turned.
+    const r = canvas.getBoundingClientRect();
+    const [x, y] = turnBy([e.clientX - r.x - r.width / 2, e.clientY - r.y - r.height / 2], -(view.angle ?? 0));
+    // The size that the canvas has before it is turned.
+    const [w, h] = view.angle ? [canvas.clientWidth, canvas.clientHeight] : [r.width, r.height];
+    return [view.x + ((x + w / 2) * dpr) / view.scale, view.y + ((y + h / 2) * dpr) / view.scale];
+  };
+  /** The layers that move together: the chosen ones and those linked to them. */
+  get moving(): number[] {
+    const { chosen } = this;
+    return this.doc?.layers.filter((l) => chosen.includes(l) || chosen.some((c) => c.link && c.link === l.link)).map((l) => l.id) ?? [];
+  }
+
   /** The active layer and those chosen with it, lowest first. */
   get chosen(): Layer[] {
     const active = this.doc?.layer;
@@ -383,12 +409,40 @@ export class App {
   }
 
   fit(): void {
-    const c = this.renderer.canvas;
     const d = this.doc;
     if (!d) return;
-    const [w, h] = [c.clientWidth * this.dpr, c.clientHeight * this.dpr];
-    const scale = Math.max(MIN_ZOOM * this.dpr, Math.min((w * 0.92) / d.width, (h * 0.94) / d.height, this.dpr));
-    this.view = { scale, x: d.width / 2 - w / 2 / scale, y: d.height / 2 - h / 2 / scale };
+    const { angle = 0 } = this.view;
+    const [w, h] = this.#room();
+    const [tall, wide] = around(d.height, d.width, angle);
+    const scale = Math.max(MIN_ZOOM * this.dpr, Math.min((w * 0.92) / wide, (h * 0.94) / tall, this.dpr));
+    this.view = this.#middle([d.width / 2, d.height / 2], scale, angle);
+  }
+
+  /** The size of the area that shows the canvas, in pixels of the screen. */
+  #room(): Point {
+    const main = this.renderer.canvas.closest("main")!;
+    return [main.clientWidth * this.dpr, main.clientHeight * this.dpr];
+  }
+
+  /** The view with a document point in the middle. */
+  #middle(p: Point, scale: number, angle: number): View {
+    const [w, h] = this.#room();
+    const [cw, ch] = around(w / this.dpr, h / this.dpr, angle);
+    return { scale, x: p[0] - (cw * this.dpr) / 2 / scale, y: p[1] - (ch * this.dpr) / 2 / scale, ...(angle ? { angle } : {}) };
+  }
+
+  /** Turns the view around its middle. The picture stays as it is. */
+  turn(degrees: number): void {
+    const { view, dpr } = this;
+    const [cw, ch] = around(this.#room()[0] / dpr, this.#room()[1] / dpr, view.angle ?? 0);
+    this.view = this.#middle([view.x + (cw * dpr) / 2 / view.scale, view.y + (ch * dpr) / 2 / view.scale], view.scale, wrapped(degrees));
+  }
+
+  /** Moves the view by a distance on the page. */
+  pan(dx: number, dy: number): void {
+    const { view, dpr } = this;
+    const [x, y] = turnBy([dx, dy], -(view.angle ?? 0));
+    this.view = { ...view, x: view.x + (x * dpr) / view.scale, y: view.y + (y * dpr) / view.scale };
   }
 
   zoom(factor: number, px = this.renderer.canvas.width / 2, py = this.renderer.canvas.height / 2): void {

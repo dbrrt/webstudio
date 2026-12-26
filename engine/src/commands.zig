@@ -168,6 +168,7 @@ const registry = .{
     command("document.resize_image", "Image size", resizeImage),
     command("document.rotate", "Turn image", rotateImage),
     command("document.flip", "Flip image", flipImage),
+    command("guides.set", "Change guides", setGuides),
     command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
@@ -466,6 +467,7 @@ fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
         n.y -= p.y;
     }
     d.shiftVersions(0, .{ -p.x, -p.y });
+    mapGuides(d, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     d.w = p.width;
     d.h = p.height;
@@ -491,11 +493,31 @@ fn resizeImage(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
     };
     try transform.nodes(gpa, d, 0, m);
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);
+    mapGuides(d, m);
     d.w = p.width;
     d.h = p.height;
 }
 
+fn setGuides(gpa: Allocator, d: *Document, p: struct { guides: []const doc.Guide }) doc.Error!void {
+    if (p.guides.len > doc.max_guides) return error.InvalidParams;
+    for (p.guides) |g| if (!g.valid()) return error.InvalidParams;
+    try d.guides.ensureTotalCapacity(gpa, p.guides.len);
+    d.guides.clearRetainingCapacity();
+    d.guides.appendSliceAssumeCapacity(p.guides);
+}
+
+/// Takes the guides along when the whole image is scaled, moved or turned by quarters.
+fn mapGuides(d: *Document, m: transform.Matrix) void {
+    for (d.guides.items) |*g| {
+        const at: f64 = @floatFromInt(g.at);
+        const stays = m.a != 0;
+        const to = if ((g.axis == .x) == stays) (if (g.axis == .x) m.a * at else m.c * at) + m.e else (if (g.axis == .x) m.b * at else m.d * at) + m.f;
+        g.* = .{ .axis = if (stays) g.axis else if (g.axis == .x) .y else .x, .at = @intFromFloat(@round(std.math.clamp(to, -(1 << 20), 1 << 20))) };
+    }
+}
+
 fn turn(gpa: Allocator, d: *Document, m: transform.Matrix) doc.Error!void {
+    mapGuides(d, m);
     try transform.nodes(gpa, d, 0, m);
     if (d.selection) |*s| try mapPlane(gpa, s, m);
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);

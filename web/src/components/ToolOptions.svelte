@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
+  import { measured } from "../aids.ts";
   import { fromHex, toHex } from "../color.ts";
+  import type { Point } from "../handles.ts";
   import { STROKES, TOOLS } from "../tools.ts";
   import ActionButton from "./ActionButton.svelte";
   import Slider from "./Slider.svelte";
@@ -16,6 +18,8 @@
   const copies = $derived(t === "clone" || t === "heal");
   const states = $derived(app.doc?.states ?? []);
   const percent = (v: number) => `${Math.round(v * 100)}%`;
+  const span = $derived(app.aids.line ?? ([[0, 0], [0, 0]] as [Point, Point]));
+  const size = $derived(measured(...span));
   const COMBINE = [["replace", "New selection"], ["add", "Add"], ["subtract", "Subtract"], ["intersect", "Overlap"]] as const;
 </script>
 
@@ -107,6 +111,19 @@
     {/if}
   {/if}
   {#if t === "hand"}<span>Drag to move the view. Turn the wheel to zoom.</span>{/if}
+  {#if t === "turn"}
+    <Slider label="Angle" value={app.view.angle ?? 0} min={-180} max={180} step={1} show={(v) => `${v}°`} set={(v) => app.turn(v)} />
+    <ActionButton {app} action={action("view-turn-back")} text="Set to 0°" />
+    <span>Drag to turn the view. With Shift, it turns in steps of 15°.</span>
+  {/if}
+  {#if t === "measure"}
+    {#each [["From X", 0, 0], ["From Y", 0, 1], ["To X", 1, 0], ["To Y", 1, 1]] as [label, end, i] (label)}
+      <label>{label}<input type="number" step="1" value={span[end as 0 | 1][i as 0 | 1]} onchange={(e) => {
+        if (e.currentTarget.checkValidity()) app.aids.line = span.with(end as number, span[end as 0 | 1].with(i as number, Number(e.currentTarget.value)) as Point) as [Point, Point];
+      }} /></label>
+    {/each}
+    <output>{#if app.aids.line}Distance {size.distance.toFixed(1)} px, angle {size.angle.toFixed(1)}°, {size.width} × {size.height} px{:else}Drag from one point to another.{/if}</output>
+  {/if}
   {#if t === "crop"}<span>Drag over the area to keep.</span>{/if}
   {#if t === "move"}
     <ActionButton {app} action={action("transform")} text="Scale and rotate" />

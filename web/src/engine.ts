@@ -177,6 +177,9 @@ export interface Layer {
 export const LABELS = ["none", "red", "orange", "yellow", "green", "blue", "violet", "gray"] as const;
 export type Label = (typeof LABELS)[number];
 
+/** A line across the image. With x, it runs down at a distance from the left. */
+export interface Guide { axis: "x" | "y"; at: number }
+
 export interface Doc {
   id: number;
   width: number;
@@ -188,6 +191,7 @@ export interface Doc {
   saved: string[];
   /** Names of the versions of the layers that the document keeps. */
   versions: string[];
+  guides: Guide[];
   /** The states up to the current one that undo can still reach, oldest first. */
   states: { id: number; label: string }[];
   undo: string | null;

@@ -40,6 +40,10 @@ const Reader = struct {
     }
 };
 
+pub const notes_guides = 1032;
+/// Guides are placed in parts of a pixel.
+pub const guide_unit = 32;
+
 const Section = enum { none, folder, end };
 const Bounds = struct {
     y0: i32 = 0,
@@ -249,9 +253,11 @@ pub fn load(gpa: Allocator, bytes: []const u8, w: *Warnings) doc.Error!Document 
     try doc.checkSize(wide, h);
     if (try r.int(u16) != 8 or try r.int(u16) != 3) return error.Unsupported;
     _ = try r.take(try r.int(u32));
-    _ = try r.take(try r.int(u32));
+    var notes = try r.sub(try r.int(u32));
     var d: Document = .{ .w = @intCast(wide), .h = @intCast(h) };
     errdefer d.deinit(gpa);
+    // The picture is whole without them, so damage here only loses what it hits.
+    readNotes(gpa, &d, &notes) catch |e| if (e == error.OutOfMemory) return error.OutOfMemory;
     var layers = try r.sub(try r.int(u32));
     if (layers.left() >= 4) {
         var info = try layers.sub(try layers.int(u32));
@@ -261,6 +267,26 @@ pub fn load(gpa: Allocator, bytes: []const u8, w: *Warnings) doc.Error!Document 
     d.active = d.nodes.items[d.nodes.items.len - 1].id;
     try d.validate();
     return d;
+}
+
+/// What a PSD file keeps next to the picture. Of this, the guides are read.
+fn readNotes(gpa: Allocator, d: *Document, r: *Reader) !void {
+    while (r.left() > 0) {
+        _ = try r.take(4);
+        const id = try r.int(u16);
+        const name: usize = (try r.take(1))[0];
+        _ = try r.take(name + (name + 1) % 2);
+        const size = try r.int(u32);
+        var data = try r.sub(size);
+        if (size % 2 == 1) _ = try r.take(@min(1, r.left()));
+        if (id != notes_guides) continue;
+        _ = try data.take(12);
+        for (0..@min(try data.int(u32), doc.max_guides)) |_| {
+            const at = try data.int(i32);
+            const g: doc.Guide = .{ .axis = if ((try data.take(1))[0] == 0) .x else .y, .at = @divFloor(at +| guide_unit / 2, guide_unit) };
+            if (g.valid()) try d.guides.append(gpa, g);
+        }
+    }
 }
 
 fn readLayers(gpa: Allocator, arena: Allocator, d: *Document, r: *Reader, w: *Warnings) doc.Error!void {
