@@ -7,14 +7,21 @@
   const values: Values = $state(untrack(() => Object.fromEntries(question.fields.map((f) => [f.key, f.value]))));
   let accepted = false;
   let form: HTMLFormElement;
+  /** Answers at once: browsers report the closing later, and a preview could start in between. */
+  function submit(e: SubmitEvent) {
+    e.preventDefault();
+    accepted = true;
+    form.closest("dialog")!.close();
+    done({ ...values });
+  }
   $effect(() => {
     const now = $state.snapshot(values);
     if (question.change && form.checkValidity()) question.change(now);
   });
 </script>
 
-<Modal label={question.title} preview={!!question.change} onclose={() => done(accepted ? { ...values } : null)}>
-  <form method="dialog" bind:this={form} onsubmit={() => (accepted = true)}>
+<Modal label={question.title} preview={!!question.change} onclose={() => accepted || done(null)}>
+  <form method="dialog" bind:this={form} onsubmit={submit}>
     <h2>{question.title}</h2>
     {#if question.note}<p class="note">{question.note}</p>{/if}
     {#each question.fields as f (f.key)}
