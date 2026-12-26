@@ -35,6 +35,8 @@ test("several layers are chosen with Ctrl and Shift, and change together", async
   await click("Box 3", CTRL);
   expect(await chosen()).toEqual([2, 4]);
   await tool("Move");
+  // Exact distances are checked, whatever is close.
+  await page.run(() => void ((globalThis as any).webstudio.app.aids.snap = false));
   await page.drag([[150, 100], [160, 105], [170, 110]]);
   expect([await layer(2), await layer(3), await layer(4)].map((l) => [l.x, l.y])).toEqual([[20, 10], [0, 0], [20, 10]]);
   await command("history.undo");
