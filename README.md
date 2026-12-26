@@ -2,7 +2,8 @@
 
 A layered image editor that runs entirely in the browser. Nothing to install, no account, and images
 stay on your device. The engine is written in Zig and compiled to WebAssembly, layers are drawn with
-WebGL2, and the interface is built with Svelte 5.
+WebGL2, and the interface is built with Svelte 5. The interface talks to the engine in the page, so
+the whole editor is at [dbrrt.github.io/webstudio](https://dbrrt.github.io/webstudio/).
 
 ![A poster with mountains, a sun and a title, next to the histogram and the list of its layers](docs/editor.png)
 
