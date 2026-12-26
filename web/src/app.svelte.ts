@@ -429,7 +429,7 @@ export class App {
           continue;
         }
         const info = this.engine.probe(bytes);
-        if (info.format === "native" || info.format === "psd") {
+        if (info.format === "native" || info.format === "psd" || info.format === "svg") {
           const warnings = this.engine.open(bytes, name);
           if (warnings.length) this.notice(`Some of ${file.name} could not be kept. ${warnings.join(" ")}`);
         } else {

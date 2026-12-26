@@ -236,7 +236,7 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
 }
 
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -482,7 +482,7 @@ async function playFiles(app: App): Promise<void> {
     { key: "quality", label: "Quality of JPEG and WebP (%)", value: 90, min: 1, max: 100 },
   ], "Your files stay as they are. The results are saved as downloads.");
   if (!c) return;
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,.psd,.webstudio" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio" });
   input.onchange = () => void app.recorder.playFiles(c.recording, [...(input.files ?? [])], { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
   input.click();
 }

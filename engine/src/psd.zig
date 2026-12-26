@@ -11,7 +11,7 @@ pub const Warnings = struct {
     items: [16][]const u8 = undefined,
     len: usize = 0,
 
-    fn add(w: *Warnings, s: []const u8) void {
+    pub fn add(w: *Warnings, s: []const u8) void {
         for (w.items[0..w.len]) |x| if (std.mem.eql(u8, x, s)) return;
         if (w.len < w.items.len) {
             w.items[w.len] = s;

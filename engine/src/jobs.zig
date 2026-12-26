@@ -10,9 +10,10 @@ const composite = @import("composite.zig");
 const format = @import("format.zig");
 const png = @import("png.zig");
 const psd_write = @import("psd_write.zig");
+const svg_write = @import("svg_write.zig");
 const transform = @import("transform.zig");
 
-pub const Kind = enum(u32) { png, rgba, save, psd };
+pub const Kind = enum(u32) { png, rgba, save, psd, svg };
 
 const strip = 64;
 
@@ -36,9 +37,10 @@ pub const Job = struct {
     encoder: ?*png.Encoder = null,
     writer: ?format.Writer = null,
     layers: ?psd_write.Writer = null,
+    drawing: ?svg_write.Writer = null,
 
     pub fn create(gpa: Allocator, d: *const Document, kind: Kind, scale: f64, fill: ?[3]u8) doc.Error!*Job {
-        if (!(scale >= 0.01 and scale <= 4) or (kind == .psd and scale != 1)) return error.InvalidParams;
+        if (!(scale >= 0.01 and scale <= 4) or ((kind == .psd or kind == .svg) and scale != 1)) return error.InvalidParams;
         const w: i32 = @intFromFloat(@max(1, @round(@as(f64, @floatFromInt(d.w)) * scale)));
         const h: i32 = @intFromFloat(@max(1, @round(@as(f64, @floatFromInt(d.h)) * scale)));
         try doc.checkSize(w, h);
@@ -50,6 +52,10 @@ pub const Job = struct {
             j.writer = try .init(gpa, &j.doc, .compressed);
             return j;
         }
+        if (kind == .svg) {
+            j.drawing = try .init(gpa, &j.doc);
+            return j;
+        }
         j.px = try gpa.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4);
         if (w != d.w or h != d.h) j.full = .{ .bpp = 4 };
         return j;
@@ -58,6 +64,7 @@ pub const Job = struct {
     pub fn destroy(j: *Job) void {
         const gpa = j.gpa;
         if (j.writer) |*w| w.deinit();
+        if (j.drawing) |*w| w.deinit();
         if (j.encoder) |e| e.destroy();
         if (j.layers) |*w| w.deinit();
         if (j.full) |*p| p.deinit(gpa);
@@ -68,6 +75,7 @@ pub const Job = struct {
 
     pub fn progress(j: *const Job) f64 {
         if (j.writer) |w| return share(w.at, w.tiles.count());
+        if (j.drawing) |*w| return w.progress();
         const total: usize = @intCast(if (j.stage == .compose) j.doc.h else j.h);
         const part = if (j.layers) |*w| w.progress() else share(@intCast(j.y), total);
         const stages: f64 = if (j.full != null) 3 else 2;
@@ -86,6 +94,7 @@ pub const Job = struct {
     pub fn step(j: *Job) doc.Error!?[]u8 {
         const gpa = j.gpa;
         if (j.writer) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
+        if (j.drawing) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
         switch (j.stage) {
             .compose => {
                 const r = j.piece(j.doc.w, j.doc.h);

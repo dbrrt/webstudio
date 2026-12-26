@@ -1,13 +1,14 @@
 //! Identifies files and reads image dimensions before anything is decoded.
 const std = @import("std");
 const doc = @import("document.zig");
+const svg = @import("svg.zig");
 
-pub const Format = enum { png, jpeg, webp, psd, native };
+pub const Format = enum { png, jpeg, webp, psd, native, svg };
 pub const Info = struct { format: Format, width: u32 = 0, height: u32 = 0 };
 
 pub fn probe(b: []const u8) doc.Error!Info {
     const info = try detect(b);
-    if (info.format != .native) {
+    if (info.format != .native and info.format != .svg) {
         if (info.width == 0 or info.height == 0) return error.BadFile;
         try doc.checkSize(info.width, info.height);
     }
@@ -23,6 +24,7 @@ fn detect(b: []const u8) doc.Error!Info {
         return .{ .format = .psd, .height = be(u32, b[14..]), .width = be(u32, b[18..]) };
     }
     if (std.mem.startsWith(u8, b, "WSTUDIO")) return .{ .format = .native };
+    if (svg.detect(b)) return .{ .format = .svg };
     return error.Unsupported;
 }
 

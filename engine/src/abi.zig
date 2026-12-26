@@ -13,6 +13,7 @@ const jobs = @import("jobs.zig");
 const paint = @import("paint.zig");
 const probe = @import("probe.zig");
 const psd = @import("psd.zig");
+const svg = @import("svg.zig");
 const source = @import("source.zig");
 const transform = @import("transform.zig");
 const Style = @import("style.zig").Style;
@@ -289,6 +290,7 @@ fn open(bytes: []const u8, name: []const u8) doc.Error!void {
     const d = switch ((try probe.probe(bytes)).format) {
         .native => try format.load(gpa, bytes),
         .psd => try psd.load(gpa, bytes, &warnings),
+        .svg => try svg.load(gpa, bytes, &warnings),
         else => return error.Unsupported,
     };
     try session.addDocument(d, name);

@@ -61,12 +61,21 @@ pub const Shape = struct {
             s.sides >= 3 and s.sides <= 200 and s.inner >= 0.01 and s.inner <= 1 and s.head >= 1 and s.head <= 100;
     }
 
+    /// What the shape covers without its outline: left, top, right, bottom.
+    pub fn box(s: Shape, gpa: Allocator) ![4]f64 {
+        const all = try s.points(gpa);
+        defer vector.free(gpa, all);
+        var lines: vector.Lines = try .init(gpa, all, 4);
+        defer lines.deinit();
+        return lines.box();
+    }
+
     /// The points of any shape, as a path has them. The caller owns them.
     pub fn points(s: Shape, gpa: Allocator) ![]const vector.Outline {
         if (s.kind == .path) return vector.clone(gpa, s.outlines);
         const w: f64 = s.width;
         const h: f64 = s.height;
-        const r: f64 = std.math.clamp(s.radius, 0, @min(w, h) / 2);
+        const r: f64 = std.math.clamp(s.radius, 0, @max(0, @min(w, h) / 2));
         const nodes: []const vector.Node = switch (s.kind) {
             .rectangle => try vector.round(gpa, w, h, r, r),
             .ellipse => try vector.round(gpa, w, h, w / 2, h / 2),
@@ -286,10 +295,19 @@ pub fn render(gpa: Allocator, s: Source) doc.Error!Plane {
                 return out;
             }
             try ring(gpa, v, 0, s.matrix, &path, false);
-            if (v.fill) |c| try paint(gpa, &out, &path, c);
+            const r = path.bounds() orelse return error.TooLarge;
+            if (r.empty()) return out;
+            if (@as(i64, r.w) * r.h > doc.max_pixels) return error.TooLarge;
+            const whole = try raster.fill(gpa, &path, r);
+            defer gpa.free(whole);
+            if (v.fill) |c| try put(gpa, &out, whole, null, r, c, null);
             if (v.stroke) |c| {
                 if (2 * line < @min(w, h)) try ring(gpa, v, line, s.matrix, &path, true);
-                try paint(gpa, &out, &path, c);
+                const edge = try raster.fill(gpa, &path, r);
+                defer gpa.free(edge);
+                // The line takes its part of the shape, and the fill keeps the rest.
+                for (whole, edge) |*a, b| a.* = if (a.* > 0) @max(0, 1 - b / a.*) else 0;
+                try put(gpa, &out, edge, whole, r, c, null);
             }
         },
     }
@@ -339,7 +357,7 @@ fn drawShape(gpa: Allocator, out: *Plane, v: Shape, m: Matrix) doc.Error!void {
     const fill = if (v.kind == .arrow) v.stroke else if (v.kind == .line) null else v.fill;
     if (fill) |c| if (inside.len > 0) {
         const fade: ?Fade = if (v.fade) |f| .of(c, f, b, m) else null;
-        try put(gpa, out, inside, r, c, if (fade) |*f| f else null);
+        try put(gpa, out, inside, null, r, c, if (fade) |*f| f else null);
     };
     if (v.kind == .arrow) return;
     const color = v.stroke orelse return;
@@ -347,23 +365,28 @@ fn drawShape(gpa: Allocator, out: *Plane, v: Shape, m: Matrix) doc.Error!void {
     const pen: vector.Pen = .{ .width = if (position == .center) v.stroke_width else v.stroke_width * 2, .cap = v.cap, .join = v.join, .dash = .{ v.dash[0], v.dash[1] } };
     const line = try vector.stroke(gpa, try lines.result(), pen, m, scale) orelse return;
     defer gpa.free(line.cover);
+    // The line and what is left of the fill lie side by side, so neither shines through the other at their seam.
+    const left = try gpa.alloc(f32, if (position == .center) 0 else line.cover.len);
+    defer gpa.free(left);
     if (position != .center) for (0..@intCast(line.area.h)) |y| for (0..@intCast(line.area.w)) |x| {
         const px = line.area.x + @as(i32, @intCast(x)) - r.x;
         const py = line.area.y + @as(i32, @intCast(y)) - r.y;
         const in = if (px < 0 or py < 0 or px >= r.w or py >= r.h) 0 else inside[@intCast(py * r.w + px)];
-        line.cover[y * @as(usize, @intCast(line.area.w)) + x] *= if (position == .inside) in else 1 - in;
+        const i = y * @as(usize, @intCast(line.area.w)) + x;
+        left[i] = if (position == .inside) 1 - line.cover[i] else 1;
+        line.cover[i] *= if (position == .inside) in else 1 - in;
     };
-    try put(gpa, out, line.cover, line.area, color, null);
+    try put(gpa, out, line.cover, if (position == .center) null else left, line.area, color, null);
 }
 
 /// A gradient across a shape.
-const Fade = struct {
+pub const Fade = struct {
     g: paintbrush.Gradient,
     opacity: [2]f32,
     back: Matrix,
 
     /// `b` is what the shape covers: left, top, right, bottom.
-    fn of(from: Color, f: anytype, b: [4]f64, m: Matrix) Fade {
+    pub fn of(from: Color, f: anytype, b: [4]f64, m: Matrix) Fade {
         const angle = std.math.degreesToRadians(@as(f64, f.angle));
         const along = [2]f64{ @cos(angle), -@sin(angle) };
         const size = [2]f64{ b[2] - b[0], b[3] - b[1] };
@@ -392,11 +415,12 @@ fn paint(gpa: Allocator, out: *Plane, path: *const raster.Path, color: Color) do
     if (@as(i64, r.w) * r.h > doc.max_pixels) return error.TooLarge;
     const cover = try raster.fill(gpa, path, r);
     defer gpa.free(cover);
-    try put(gpa, out, cover, r, color, null);
+    try put(gpa, out, cover, null, r, color, null);
 }
 
-/// Puts a color or a gradient over what is there. `cover` has a value for every pixel of `r`.
-fn put(gpa: Allocator, out: *Plane, cover: []const f32, r: Rect, color: Color, fade: ?*const Fade) doc.Error!void {
+/// Puts a color or a gradient over what is there. `cover` has a value for every pixel of `r`, and so does
+/// `left`, which is how much of what is there stays. Without it, that is the part that is not covered.
+fn put(gpa: Allocator, out: *Plane, cover: []const f32, left: ?[]const f32, r: Rect, color: Color, fade: ?*const Fade) doc.Error!void {
     const w: usize = @intCast(r.w);
     var ty = @divFloor(r.y, tile.size);
     while (ty * tile.size < r.y + r.h) : (ty += 1) {
@@ -405,7 +429,8 @@ fn put(gpa: Allocator, out: *Plane, cover: []const f32, r: Rect, color: Color, f
             const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
             var t: ?*tile.Tile = null;
             for (0..@intCast(c.h)) |y| for (0..@intCast(c.w)) |x| {
-                var k = cover[(@as(usize, @intCast(c.y - r.y)) + y) * w + @as(usize, @intCast(c.x - r.x)) + x];
+                const i = (@as(usize, @intCast(c.y - r.y)) + y) * w + @as(usize, @intCast(c.x - r.x)) + x;
+                var k = cover[i];
                 var mix = color;
                 if (fade) |f| {
                     const p = f.back.map(@as(f64, @floatFromInt(c.x + @as(i32, @intCast(x)))) + 0.5, @as(f64, @floatFromInt(c.y + @as(i32, @intCast(y)))) + 0.5);
@@ -416,7 +441,7 @@ fn put(gpa: Allocator, out: *Plane, cover: []const f32, r: Rect, color: Color, f
                 if (k < 1.0 / 512.0) continue;
                 if (t == null) t = try out.writable(gpa, .{ .x = tx, .y = ty });
                 const px = t.?.data[((@as(usize, @intCast(c.y - ty * tile.size)) + y) * tile.size + @as(usize, @intCast(c.x - tx * tile.size)) + x) * 4 ..][0..4];
-                const below = @as(f32, @floatFromInt(px[3])) / 255 * (1 - k);
+                const below = @as(f32, @floatFromInt(px[3])) / 255 * if (left) |l| l[i] else 1 - k;
                 const a = k + below;
                 for (px[0..3], mix) |*o, v| o.* = @intFromFloat(@round((@as(f32, @floatFromInt(v)) * k + @as(f32, @floatFromInt(o.*)) * below) / a));
                 px[3] = @intFromFloat(@round(@min(1, a) * 255));

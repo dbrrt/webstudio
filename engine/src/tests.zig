@@ -11,6 +11,8 @@ const format = @import("format.zig");
 const probe = @import("probe.zig");
 const font = @import("font.zig");
 const letters = @import("letters.zig");
+const svg = @import("svg.zig");
+const svg_write = @import("svg_write.zig");
 const vector = @import("vector.zig");
 const jobs = @import("jobs.zig");
 const psd = @import("psd.zig");
@@ -2207,6 +2209,34 @@ test "a gradient fill follows the shape" {
     try t.expect(m.pixels.rgba(r.x + 199, r.y + 50)[0] >= 199);
 }
 
+test "dashed lines and arrows can run in every direction" {
+    var s = try new(100, 100, null);
+    defer s.deinit();
+    for ([_][2]f32{ .{ 40, 40 }, .{ -40, 40 }, .{ 40, -40 }, .{ -40, -40 }, .{ 0, -40 }, .{ -40, 0 } }) |to| for ([_][]const u8{ "line", "arrow" }) |kind| {
+        try run(&s, "layer.add_shape", .{ .x = 50, .y = 50, .shape = .{ .kind = kind, .width = to[0], .height = to[1], .stroke = .{ 255, 0, 0 }, .stroke_width = 6, .dash = .{ 30, 5 }, .cap = "round" } });
+        try t.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel(&s, @intFromFloat(50 + to[0] / 4), @intFromFloat(50 + to[1] / 4)));
+        try run(&s, "history.undo", .{});
+    };
+}
+
+test "no seam shows between a fill and its outline" {
+    var s = try new(60, 60, null);
+    defer s.deinit();
+    // Edges through the middle of pixels. In red over red, the outline must not be seen.
+    const red = .{ 200, 0, 0 };
+    for ([_][]const u8{ "inside", "outside" }) |position| for ([_][]const u8{ "rectangle", "path" }) |kind| {
+        const box = .{.{ .op = "add", .nodes = .{ .{ 0, 0, 0, 0, 0, 0 }, .{ 30, 0, 0, 0, 0, 0 }, .{ 30, 30, 0, 0, 0, 0 }, .{ 0, 30, 0, 0, 0, 0 } } }};
+        if (std.mem.eql(u8, kind, "path")) {
+            try run(&s, "layer.add_shape", .{ .x = 10.5, .y = 10.5, .shape = .{ .kind = kind, .outlines = box, .fill = red, .stroke = red, .stroke_width = 6, .position = position } });
+        } else try run(&s, "layer.add_shape", .{ .x = 10.5, .y = 10.5, .shape = .{ .kind = kind, .width = 30, .height = 30, .fill = red, .stroke = red, .stroke_width = 6, .position = position } });
+        const outer: i32 = if (std.mem.eql(u8, position, "inside")) 10 else 4;
+        const half = try pixel(&s, outer, 25);
+        try t.expect(half[3] >= 127 and half[3] <= 129);
+        for (@intCast(outer + 1)..40) |x| try t.expectEqual([4]u8{ 200, 0, 0, 255 }, try pixel(&s, @intCast(x), 25));
+        try run(&s, "history.undo", .{});
+    };
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();
@@ -3289,6 +3319,164 @@ test "text turns into a shape with the same pixels" {
     try t.expectError(error.ManyColors, run(&s, "text.to_shape", .{ .id = 3 }));
     try run(&s, "layer.set_text", .{ .id = 3, .text = .{ .text = " ", .font = name } });
     try t.expectError(error.NoLetters, run(&s, "text.to_shape", .{ .id = 3 }));
+}
+
+fn svgOf(d: *const doc.Document) ![]u8 {
+    var w: svg_write.Writer = try .init(gpa, d);
+    defer w.deinit();
+    while (try w.step()) {}
+    return w.out.toOwnedSlice(gpa);
+}
+
+fn openSvg(s: *Session, text: []const u8) !psd.Warnings {
+    var w: psd.Warnings = .{};
+    try t.expectEqual(.svg, (try probe.probe(text)).format);
+    try s.addDocument(try svg.load(gpa, text, &w), "drawing");
+    return w;
+}
+
+test "shapes are the same after SVG export and import" {
+    var s = try new(300, 300, null);
+    defer s.deinit();
+    const red = .{ 255, 0, 0 };
+    const blue = .{ 0, 40, 200 };
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 10, .shape = .{ .kind = "rectangle", .width = 80.5, .height = 40, .radius = 7, .fill = red, .stroke = blue, .stroke_width = 3 } });
+    try run(&s, "layer.set", .{ .id = 2, .name = "A <\"&\"> b", .opacity = 0.25, .mode = "multiply" });
+    try run(&s, "layer.transform", .{ .id = 2, .rotate = 12 });
+    try run(&s, "layer.add_shape", .{ .x = 100.3, .y = 10, .shape = .{ .kind = "ellipse", .width = 90, .height = 50, .fill = red, .fade = .{ .end = blue, .angle = 30, .end_opacity = 0.5 }, .stroke = blue, .position = "outside", .stroke_width = 5 } });
+    try run(&s, "layer.add_shape", .{ .x = 200, .y = 10, .shape = .{ .kind = "line", .width = 60, .height = -7, .stroke = red, .position = "center", .cap = "round", .dash = .{ 9, 12 } } });
+    try run(&s, "layer.group", .{ .id = 4 });
+    try run(&s, "layer.add_shape", .{ .x = 20, .y = 120, .shape = .{ .kind = "path", .fill = red, .fade = .{ .end = blue, .radial = true }, .stroke = blue, .position = "center", .join = "round", .outlines = .{
+        .{ .op = "add", .nodes = .{ .{ 0, 0, 0, 0, 20.1, -7.3 }, .{ 70.7, 0.1, -9, -9, 9, 9 }, .{ 35, 60, 0, 0, 0, 0 } } },
+        .{ .op = "same", .nodes = .{ .{ 30, 15, 0, 0, 0, 0 }, .{ 35, 30, 0, 0, 0, 0 }, .{ 40, 15, 0, 0, 0, 0 } } },
+    } } });
+    try run(&s, "layer.add_shape", .{ .x = 120, .y = 120, .shape = .{ .kind = "path", .fill = blue, .outlines = .{
+        .{ .op = "add", .nodes = .{ .{ 0, 0, 0, 0, 0, 0 }, .{ 70, 0, 0, 0, 0, 0 }, .{ 70, 60, 0, 0, 0, 0 }, .{ 0, 60, 0, 0, 0, 0 } } },
+        .{ .op = "exclude", .nodes = .{ .{ 30, 15, 0, 0, 0, 0 }, .{ 90, 30, 0, 0, 0, 0 }, .{ 40, 45, 0, 0, 0, 0 } } },
+    } } });
+    try run(&s, "layer.delete", .{ .id = 1 });
+    const file = try svgOf(cur(&s));
+    defer gpa.free(file);
+    const before = try image(&s);
+    defer gpa.free(before);
+    const w = try openSvg(&s, file);
+    for (w.items[0..w.len]) |x| std.debug.print("{s}\n", .{x});
+    try t.expectEqual(0, w.len);
+    const was = s.docs.items[0].current().nodes.items;
+    const is = cur(&s).nodes.items;
+    try t.expectEqual(was.len, is.len);
+    for (was) |*a| {
+        // A group can come before or after what is in it.
+        const b = for (is) |*n| {
+            if (std.mem.eql(u8, n.name, a.name) and n.kind == a.kind and (n.source == null or std.meta.eql(n.source.?.what.shape.fill, a.source.?.what.shape.fill))) break n;
+        } else return error.TestUnexpectedResult;
+        try t.expectEqual(a.parent != 0, b.parent != 0);
+        try t.expectEqual(a.opacity, b.opacity);
+        try t.expectEqual(a.mode, b.mode);
+        const x = &((a.source orelse continue).what.shape);
+        var y = b.source.?.what.shape;
+        if (x.fade) |f| {
+            try t.expectApproxEqAbs(f.angle, y.fade.?.angle, 0.01);
+            y.fade.?.angle = f.angle;
+        }
+        try t.expectEqualDeep(x.*, y);
+    }
+    const after = try image(&s);
+    defer gpa.free(after);
+    for (before, after) |a, b| try t.expect(@max(a, b) - @min(a, b) <= 2);
+}
+
+test "SVG files from other programs" {
+    var s = try new(10, 10, null);
+    defer s.deinit();
+    const w = try openSvg(&s,
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+        \\<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100" viewBox="0 0 100 50">
+        \\  <style>/* one */ .a, .b { fill: #0f0 } @media print { .a { fill: red } } #c{fill:rgb(100%,0%,0%)!important}</style>
+        \\  <defs>
+        \\    <linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="100%" style="stop-color:hsl(240,100%,50%)"/></linearGradient>
+        \\    <linearGradient id="h" xlink:href="#g" x2="0" y2="1"/>
+        \\    <rect id="r" width="10" height="10"/>
+        \\  </defs>
+        \\  <rect class="a" width="10" height="10" fill="blue"/>
+        \\  <rect id="c" class="a" x="10" width="10" height="10"/>
+        \\  <g fill="navy" transform="translate(20 0) scale(2)"><path d="M0 0h5v5H0z"/><use xlink:href="#r" x="5" fill="gold"/></g>
+        \\  <circle cx="70" cy="10" r="10" fill="url(#h)"/>
+        \\  <path d="M80 0a10 10 0 0020 0Z" fill="#8008"/>
+        \\  <path fill-rule="evenodd" d="m0 20 20 0 0 20-20 0z m5 5h10v10h-10z"/>
+        \\  <polyline points="30,20 50,20 50,40" fill="none" stroke="currentColor" color="teal" stroke-width="4"/>
+        \\  <path d="M60 30q5-10 10 0t10 0" fill="none" stroke="tomato"/>
+        \\  <g display="none"><rect width="100" height="50"/></g>
+        \\</svg>
+    );
+    try t.expectEqual(0, w.len);
+    try t.expectEqual(200, cur(&s).w);
+    // In pixels of the document, which are half a unit.
+    const want = [_]struct { i32, i32, [4]u8 }{
+        .{ 10, 10, .{ 0, 255, 0, 255 } },    .{ 30, 10, .{ 255, 0, 0, 255 } }, .{ 50, 10, .{ 0, 0, 128, 255 } },
+        .{ 70, 10, .{ 255, 215, 0, 255 } },  .{ 180, 4, .{ 136, 0, 0, 136 } }, .{ 180, 30, .{ 0, 0, 0, 0 } },
+        .{ 4, 60, .{ 0, 0, 0, 255 } },       .{ 20, 60, .{ 0, 0, 0, 0 } },     .{ 80, 42, .{ 0, 128, 128, 255 } },
+        .{ 99, 60, .{ 0, 128, 128, 255 } },  .{ 70, 60, .{ 0, 0, 0, 0 } },     .{ 130, 50, .{ 255, 99, 71, 255 } },
+        .{ 150, 69, .{ 255, 99, 71, 255 } },
+    };
+    for (want) |v| for (v[2], try pixel(&s, v[0], v[1])) |a, b| {
+        if (@max(a, b) - @min(a, b) <= 1) continue;
+        std.debug.print("at {d}, {d}: {d} instead of {d}\n", .{ v[0], v[1], b, a });
+        return error.TestUnexpectedResult;
+    };
+    const top = try pixel(&s, 140, 2);
+    const low = try pixel(&s, 140, 37);
+    try t.expect(top[0] > 230 and top[2] < 25 and low[0] < 25 and low[2] > 230);
+}
+
+test "scripts and links in SVG files are never followed" {
+    var s = try new(10, 10, null);
+    defer s.deinit();
+    const w = try openSvg(&s,
+        \\<svg width="20" height="20" onload="alert(1)"><script>alert(2)</script><script href="https://example.com/x.js"/>
+        \\<use href="https://example.com/x.svg#a"/><image href="https://example.com/x.png" width="9" height="9"/>
+        \\<a href="javascript:alert(3)"><rect width="20" height="20" fill="url(https://example.com/#p)" stroke="red"/></a>
+        \\<foreignObject><iframe src="https://example.com"/></foreignObject></svg>
+    );
+    try t.expectEqual(3, w.len);
+    try t.expectEqual(1, cur(&s).nodes.items.len);
+    try t.expectEqual(null, cur(&s).nodes.items[0].source.?.what.shape.fill);
+    var warnings: psd.Warnings = .{};
+    // Entities could make a small file huge, or read other files.
+    try t.expectError(error.Unsupported, svg.load(gpa, "<!DOCTYPE svg [<!ENTITY a SYSTEM \"file:///etc/passwd\">]><svg id=\"&a;\"/>", &warnings));
+    // Links in circles and links that multiply end.
+    try t.expectError(error.Unsupported, svg.load(gpa, "<svg><g id=\"a\"><use href=\"#a\"/></g></svg>", &warnings));
+    var many: std.ArrayList(u8) = .empty;
+    defer many.deinit(gpa);
+    try many.appendSlice(gpa, "<svg><defs><rect id=\"n0\" width=\"1\" height=\"1\"/>");
+    for (1..8) |i| {
+        try many.print(gpa, "<g id=\"n{d}\">", .{i});
+        for (0..10) |_| try many.print(gpa, "<use href=\"#n{d}\"/>", .{i - 1});
+        try many.appendSlice(gpa, "</g>");
+    }
+    try many.appendSlice(gpa, "</defs><use href=\"#n7\"/></svg>");
+    if (svg.load(gpa, many.items, &warnings)) |_| return error.TestUnexpectedResult else |e| try t.expect(e == error.TooLarge or e == error.Unsupported);
+    for ([_][]const u8{ "<svg>", "<svg></g></svg>", "<svg a=1/>", "<svg a=\"1/>", "<svg/><svg/>", "<html/>", "<svg>&", "<svg" }) |bad|
+        try t.expectError(error.BadFile, svg.load(gpa, bad, &warnings));
+}
+
+test "damaged SVG files do not crash" {
+    const text = "<svg width=\"50\" height=\"40\" viewBox=\"0 0 50 40\"><style>.a{fill:red}</style><linearGradient id=\"g\"><stop offset=\".5\"/></linearGradient>" ++
+        "<g transform=\"rotate(10 5 5) skewX(3)\" opacity=\".5\"><path class=\"a\" d=\"M1 1C2 3 4 5 6 7S9 9 1 2Q3 4 5 6T7 7A5 6 7 1 0 9 9Zm3 3l4-4\" stroke=\"#123\" stroke-dasharray=\"1 2\"/></g>" ++
+        "<rect x=\"5%\" width=\"20\" height=\"1e1\" rx=\"3\" ry=\"4\" fill=\"url(#g)\" fill-opacity=\"50%\"/><use href=\"#g\"/></svg>";
+    var rng = std.Random.DefaultPrng.init(3);
+    const some = "<>&;\"'#0123456789.-e%() MmZzAaCc\x00\xff";
+    for (0..1500) |_| {
+        var copy: [text.len]u8 = text.*;
+        for (0..rng.random().uintLessThan(usize, 5) + 1) |_| copy[rng.random().uintLessThan(usize, copy.len)] = some[rng.random().uintLessThan(usize, some.len)];
+        var w: psd.Warnings = .{};
+        var d = svg.load(gpa, &copy, &w) catch |e| {
+            if (e == error.OutOfMemory) return e;
+            continue;
+        };
+        d.deinit(gpa);
+    }
 }
 
 test "damaged fonts are refused without crashing" {

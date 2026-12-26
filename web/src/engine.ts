@@ -257,7 +257,7 @@ export interface Tile {
   ptr: number;
 }
 
-export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native"; width: number; height: number };
+export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg"; width: number; height: number };
 export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7, behind2: 8, behind3: 9 } as const;
 
 export class EngineError extends Error {
@@ -266,7 +266,7 @@ export class EngineError extends Error {
   }
 }
 
-const JOBS = ["png", "rgba", "save", "psd"] as const;
+const JOBS = ["png", "rgba", "save", "psd", "svg"] as const;
 export type Job = (typeof JOBS)[number];
 
 const channel = new MessageChannel();

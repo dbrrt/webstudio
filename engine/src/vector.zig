@@ -432,6 +432,8 @@ fn span(row: []f32, from: f64, to: f64, k: f32) void {
 pub const Position = enum { outside, center, inside };
 pub const Cap = enum { butt, round, square };
 pub const Join = enum { miter, round, bevel };
+/// Longest pointed corner, as a multiple of the line's width.
+pub const miter_limit = 4;
 
 /// How a line is drawn along an outline.
 pub const Pen = struct {
@@ -531,7 +533,7 @@ const Areas = struct {
         const e = Point{ p[0] - v[1] * side, p[1] + v[0] * side };
         // Sharp corners would reach far beyond the shape.
         const long = 2 / (1 + dot_);
-        if (join == .bevel and dot_ < 0.99 or !(long <= 16)) return a.put(&.{ p, s, e });
+        if (join == .bevel and dot_ < 0.99 or !(long <= miter_limit * miter_limit)) return a.put(&.{ p, s, e });
         const k = side / (1 + dot_);
         try a.put(&.{ p, s, .{ p[0] - (u[1] + v[1]) * k, p[1] + (u[0] + v[0]) * k }, e });
     }
@@ -671,9 +673,12 @@ pub const Builder = struct {
     pub fn cubic(b: *Builder, c: Point, d: Point, to: Point) !void {
         if (b.now.items.len == 0) try b.add(b.at[0], b.at[1]);
         const n = &b.now.items[b.now.items.len - 1];
-        n[4..6].* = b.turn(c[0] - b.at[0], c[1] - b.at[1]);
+        // Seen from the points as they are kept, so that handles that were written come back unchanged.
+        const from: [2]f32 = .{ @floatCast(b.at[0]), @floatCast(b.at[1]) };
+        const end_: [2]f32 = .{ @floatCast(to[0]), @floatCast(to[1]) };
+        n[4..6].* = b.turn(c[0] - from[0], c[1] - from[1]);
         try b.add(to[0], to[1]);
-        b.now.items[b.now.items.len - 1][2..4].* = b.turn(d[0] - to[0], d[1] - to[1]);
+        b.now.items[b.now.items.len - 1][2..4].* = b.turn(d[0] - end_[0], d[1] - end_[1]);
     }
 
     pub fn quadratic(b: *Builder, c: Point, to: Point) !void {
@@ -686,19 +691,23 @@ pub const Builder = struct {
     }
 
     pub fn close(b: *Builder) !void {
+        try b.end(true);
+    }
+
+    pub fn end(b: *Builder, closed: bool) !void {
         const n = b.now.items;
-        if (n.len > 1) {
+        if (closed and n.len > 1) {
             // The end is often the start again.
-            const end = n[n.len - 1];
-            if (@abs(end[0] - n[0][0]) < 1e-4 and @abs(end[1] - n[0][1]) < 1e-4) {
-                n[0][2..4].* = end[2..4].*;
+            const last = n[n.len - 1];
+            if (@abs(last[0] - n[0][0]) < 1e-4 and @abs(last[1] - n[0][1]) < 1e-4) {
+                n[0][2..4].* = last[2..4].*;
                 b.now.items.len -= 1;
             }
         }
         if (b.now.items.len > 1) {
             const own = try b.gpa.dupe(Node, b.now.items);
             errdefer b.gpa.free(own);
-            try b.all.append(b.gpa, .{ .op = if (b.all.items.len == 0) .add else .same, .nodes = own });
+            try b.all.append(b.gpa, .{ .op = if (b.all.items.len == 0) .add else .same, .closed = closed, .nodes = own });
         }
         b.now.clearRetainingCapacity();
     }
