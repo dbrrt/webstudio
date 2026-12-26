@@ -31,14 +31,34 @@ export type Settings =
   /** The colors are in the plane `table`. */
   | { lookup: { size: number; low: number[]; high: number[] } };
 
+/** A point with where its two handles are from there: x, y, before x, before y, after x, after y. */
+export type PathNode = [number, number, number, number, number, number];
+export type ShapeOp = "add" | "subtract" | "intersect" | "exclude";
+export interface Outline {
+  /** What the outline does to those before it. With `same`, it belongs to the one before, as a hole does. */
+  op: ShapeOp | "same";
+  closed: boolean;
+  nodes: PathNode[];
+}
+
+/** See `Shape` in the engine for what the settings mean. */
 export interface Shape {
-  kind: "rectangle" | "ellipse" | "line";
+  kind: "rectangle" | "ellipse" | "line" | "polygon" | "star" | "arrow" | "path";
   width: number;
   height: number;
   radius?: number;
+  sides?: number;
+  inner?: number;
+  head?: number;
+  outlines?: Outline[];
   fill?: number[] | null;
+  fade?: { end: number[]; opacity: number; end_opacity: number; angle: number; radial: boolean } | null;
   stroke?: number[] | null;
   stroke_width?: number;
+  position?: "outside" | "center" | "inside";
+  dash?: [number, number];
+  cap?: "butt" | "round" | "square";
+  join?: "miter" | "round" | "bevel";
 }
 
 /** Fills the canvas, whatever its size. Points and colors besides the first are for gradients. */
@@ -115,6 +135,8 @@ export interface Layer {
   adjustment: Settings | null;
   /** What the pixels are drawn from, for layers that hold a shape or text. */
   shape: Required<Shape> | null;
+  /** From the coordinates of the shape to those of the layer. */
+  matrix: { a: number; b: number; c: number; d: number; e: number; f: number } | null;
   text: Text | null;
   cover: Cover | null;
   style: Style | null;
@@ -299,7 +321,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 10) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 11) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 

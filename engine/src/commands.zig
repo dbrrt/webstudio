@@ -18,6 +18,7 @@ const paint = @import("paint.zig");
 const select = @import("select.zig");
 const find = @import("find.zig");
 const source = @import("source.zig");
+const vector = @import("vector.zig");
 const tips = @import("tips.zig");
 const reshape = @import("reshape.zig");
 const style = @import("style.zig");
@@ -118,6 +119,8 @@ const StrokeParams = struct { brush: paint.Brush, points: []const [3]f32 };
 const AddFill = struct { fill: source.Cover, pattern: u32 = 0 };
 const SetFill = struct { id: u32, fill: source.Cover, pattern: u32 = 0 };
 const AddShape = struct { x: f64 = 0, y: f64 = 0, shape: source.Shape };
+/// `also` are put onto `id` in the order of the layers.
+const CombineShapes = struct { id: u32, also: []const u32, op: vector.Op };
 const SetShape = struct { id: u32, shape: source.Shape };
 const AddText = struct { x: f64 = 0, y: f64 = 0, text: source.Text };
 const SetText = struct { id: u32, text: source.Text };
@@ -201,6 +204,8 @@ const registry = .{
     command("layer.set_fill", "Fill layer", setFill),
     command("layer.add_shape", "Add shape", addShape),
     command("layer.set_shape", "Change shape", setShape),
+    command("shape.to_path", "Turn shape into path", toPath),
+    command("shape.combine", "Combine shapes", combineShapes),
     command("layer.add_text", "Add text", addText),
     command("layer.set_text", "Change text", setText),
     command("layer.copy_style", "Copy layer style", copyStyle),
@@ -1236,11 +1241,94 @@ fn addShape(gpa: Allocator, d: *Document, p: AddShape) doc.Error!void {
         .rectangle => "Box",
         .ellipse => "Oval",
         .line => "Line",
+        .polygon => "Polygon",
+        .star => "Star",
+        .arrow => "Arrow",
+        .path => "Path",
     }, p.x, p.y, .{ .shape = p.shape });
 }
 
 fn setShape(gpa: Allocator, d: *Document, p: SetShape) doc.Error!void {
     try setSource(gpa, d, p.id, .{ .shape = p.shape });
+}
+
+/// The same shape with points that can be moved.
+fn toPath(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    var shape = try shapeOf(d, p.id);
+    if (shape.kind == .path) return error.InvalidParams;
+    const outlines = try shape.points(gpa);
+    defer vector.free(gpa, outlines);
+    if (shape.kind == .arrow) {
+        shape.fill = shape.stroke;
+        shape.stroke = null;
+    }
+    shape.kind = .path;
+    shape.outlines = outlines;
+    try setSource(gpa, d, p.id, .{ .shape = shape });
+}
+
+fn shapeOf(d: *const Document, id: u32) doc.Error!source.Shape {
+    const s = (try d.node(id)).source orelse return error.InvalidParams;
+    return if (s.what == .shape) s.what.shape else error.InvalidParams;
+}
+
+/// The outlines of a layer's shape on the canvas.
+fn placed(gpa: Allocator, d: *const Document, id: u32) doc.Error![]const vector.Outline {
+    const n = try d.node(id);
+    const own = try (try shapeOf(d, id)).points(gpa);
+    defer vector.free(gpa, own);
+    return vector.mapped(gpa, own, n.source.?.matrix.then(.{ .e = @floatFromInt(n.x), .f = @floatFromInt(n.y) }));
+}
+
+/// The first shape keeps its colors. The others become outlines of it, and can still be changed there.
+fn combineShapes(gpa: Allocator, d: *Document, p: CombineShapes) doc.Error!void {
+    if (p.also.len == 0 or p.op == .same) return error.InvalidParams;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var shape = try shapeOf(d, p.id);
+    const n = try d.node(p.id);
+    const back = n.source.?.matrix.then(.{ .e = @floatFromInt(n.x), .f = @floatFromInt(n.y) }).inverse() orelse return error.InvalidParams;
+    var all: std.ArrayList(vector.Outline) = .empty;
+    try all.appendSlice(arena, try shape.points(arena));
+    for (p.also, 0..) |id, i| {
+        try editable(d, id);
+        for (p.also[0..i]) |o| if (o == id) return error.InvalidParams;
+        if (id == p.id) return error.InvalidParams;
+        var more = try vector.mapped(arena, try placed(arena, d, id), back);
+        // What was combined before is kept only as its result, unless everything is joined anyway.
+        const joined = for (more[1..]) |o| {
+            if (o.op != .same and !(o.op == .add and p.op == .add)) break false;
+        } else true;
+        if (!joined) {
+            var lines: vector.Lines = try .init(arena, more, 1);
+            const result = try lines.result();
+            const plain = try arena.alloc(vector.Outline, result.len);
+            for (plain, result) |*o, l| {
+                const nodes = try arena.alloc(vector.Node, l.points.len);
+                for (nodes, l.points) |*q, v| q.* = vector.corner(v[0], v[1]);
+                o.* = .{ .op = .same, .nodes = nodes };
+            }
+            more = plain;
+        }
+        for (more, 0..) |o, j| {
+            var c = o;
+            if (j == 0) c.op = p.op;
+            try all.append(arena, c);
+        }
+    }
+    for (all.items) |*o| {
+        if (!o.closed) return error.OpenPath;
+    }
+    if (shape.kind == .arrow) {
+        shape.fill = shape.stroke;
+        shape.stroke = null;
+    }
+    shape.kind = .path;
+    shape.outlines = all.items;
+    try setSource(gpa, d, p.id, .{ .shape = shape });
+    for (p.also) |id| d.remove(gpa, id);
+    d.active = p.id;
 }
 
 fn addText(gpa: Allocator, d: *Document, p: AddText) doc.Error!void {

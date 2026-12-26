@@ -36,6 +36,10 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "box", label: "Draw box", key: "u", icon: "box" },
   { name: "oval", label: "Draw oval", key: "y", icon: "oval" },
   { name: "line", label: "Draw line", key: "n", icon: "line" },
+  { name: "sided", label: "Draw polygon", icon: "sided" },
+  { name: "star", label: "Draw star", icon: "star" },
+  { name: "arrow", label: "Draw arrow", icon: "arrow" },
+  { name: "pen", label: "Draw path", icon: "pen" },
   { name: "hand", label: "Pan", key: "h", icon: "hand", apart: true },
 ];
 
@@ -46,13 +50,16 @@ export const STROKES: Partial<Record<ToolName, Effect>> = {
 };
 /** Smudging keeps every pixel under the brush in memory, so the engine limits its size. */
 const MAX_SMUDGE = 500;
-const SHAPES = { box: "rectangle", oval: "ellipse", line: "line" } as const;
+const SHAPES = { box: "rectangle", oval: "ellipse", line: "line", sided: "polygon", star: "star", arrow: "arrow" } as const;
+const isShape = (tool: ToolName): tool is keyof typeof SHAPES => tool in SHAPES;
+/** These run from one corner to the opposite one, and have the color of a line. */
+const lineLike = (kind: Shape["kind"]) => kind === "line" || kind === "arrow";
 
 /** The settings of a new shape with the current colors and options. */
 export function newShape(app: App, kind: Shape["kind"], width: number, height: number): Shape {
-  const { color, back, filled, outlined, outline, radius } = app.options;
-  const line = kind === "line";
-  return { kind, width, height, radius: kind === "rectangle" ? radius : 0, fill: line || !filled ? null : color, stroke: line ? color : outlined ? back : null, stroke_width: outline };
+  const { color, back, filled, outlined, outline, radius, sides } = app.options;
+  const line = lineLike(kind);
+  return { kind, width, height, radius: kind === "rectangle" ? radius : 0, fill: line || !filled ? null : color, stroke: line ? color : outlined ? back : null, stroke_width: outline, sides };
 }
 
 export async function addText(app: App, x: number, y: number): Promise<void> {
@@ -323,7 +330,11 @@ export class Tools {
     if (tool === "hand") this.#drag = this.#pan(e);
     else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
-    else if (tool === "quick") this.#drag = this.#quick(e, start);
+    else if (tool === "pen") {
+      const d = app.pen.down([start.x, start.y]);
+      const at = (m: PointerEvent) => { const p = this.#at(m); return [p.x, p.y] as [number, number]; };
+      this.#drag = { move: (m) => d.move(at(m)), end: d.end, cancel: d.cancel };
+    } else if (tool === "quick") this.#drag = this.#quick(e, start);
     else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
     else if (tool === "transform") {
       if (!app.layer) app.notice("Choose a layer first.");
@@ -331,7 +342,7 @@ export class Tools {
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
     else if (tool === "gradient") this.#drag = this.#gradient(start);
-    else if (tool === "box" || tool === "oval" || tool === "line") this.#drag = this.#shape(start, SHAPES[tool]);
+    else if (isShape(tool)) this.#drag = this.#shape(start, SHAPES[tool]);
     else if (tool === "text") {
       // The browser gives the focus to the canvas after this event, and the text field needs it.
       e.preventDefault();
@@ -440,19 +451,19 @@ export class Tools {
         if (e.shiftKey) {
           // Equal sides, or a line in steps of 45°.
           const most = Math.max(Math.abs(w), Math.abs(h));
-          const flat = kind === "line" && Math.min(Math.abs(w), Math.abs(h)) < most * 0.414;
+          const flat = lineLike(kind) && Math.min(Math.abs(w), Math.abs(h)) < most * 0.414;
           if (!flat) [w, h] = [Math.sign(w || 1) * most, Math.sign(h || 1) * most];
           else if (Math.abs(w) > Math.abs(h)) h = 0;
           else w = 0;
         }
         b = { x: a.x + w, y: a.y + h };
-        this.#outline(kind === "line" ? [a, b] : [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], kind === "ellipse");
+        this.#outline(lineLike(kind) ? [a, b] : [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], kind === "ellipse");
       },
       end: () => {
         this.overlay.replaceChildren();
         const [w, h] = [b.x - a.x, b.y - a.y];
-        if (kind === "line" ? !w && !h : !w || !h) return app.notice("Drag to draw. To use numbers instead, choose “Add shape by numbers” in the Layer menu.");
-        if (kind === "line") app.run("layer.add_shape", { ...a, shape: newShape(app, kind, w, h) });
+        if (lineLike(kind) ? !w && !h : !w || !h) return app.notice("Drag to draw. To use numbers instead, choose “Add shape by numbers” in the Layer menu.");
+        if (lineLike(kind)) app.run("layer.add_shape", { ...a, shape: newShape(app, kind, w, h) });
         else app.run("layer.add_shape", { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), shape: newShape(app, kind, Math.abs(w), Math.abs(h)) });
       },
       cancel: () => {},

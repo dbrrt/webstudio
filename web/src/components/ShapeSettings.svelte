@@ -1,34 +1,117 @@
 <script lang="ts">
   import type { App } from "../app.svelte.ts";
   import { fromHex, toHex, type Color } from "../color.ts";
-  import type { Shape } from "../engine.ts";
+  import type { PathNode, Shape } from "../engine.ts";
+  import type { Point } from "../handles.ts";
+  import { curved } from "../path.ts";
   import Slider from "./Slider.svelte";
   let { app, id, shape }: { app: App; id: number; shape: Required<Shape> } = $props();
 
-  const set = (change: Partial<Shape>, key = "") => app.run("layer.set_shape", { id, shape: { ...shape, ...change } }, key);
-  const line = $derived(shape.kind === "line");
+  /** What the controls show while the engine still draws an earlier value. */
+  let draft: Partial<Shape> = $state.raw({});
+  let latest = 0;
+  const now = $derived({ ...shape, ...draft });
+  async function set(change: Partial<Shape>, key = "") {
+    draft = { ...draft, ...change };
+    const mine = ++latest;
+    await app.follow("layer.set_shape", { id, shape: { ...shape, ...draft } }, key);
+    if (mine === latest) draft = {};
+  }
+  const line = $derived(shape.kind === "line" || shape.kind === "arrow");
+  const path = $derived(shape.kind === "path");
+  const open = $derived(shape.kind === "line" || (path && now.outlines.some((o) => !o.closed)));
+  const dashed = $derived(now.dash[0] > 0 && now.dash[1] > 0);
+  const percent = (v: number) => `${Math.round(v * 100)}%`;
   function size(field: "width" | "height", e: Event & { currentTarget: HTMLInputElement }) {
     const v = e.currentTarget.valueAsNumber;
-    if (!e.currentTarget.checkValidity() || Number.isNaN(v) || !set({ [field]: v })) e.currentTarget.value = String(shape[field]);
+    const other = shape[field === "width" ? "height" : "width"];
+    if (!e.currentTarget.checkValidity() || Number.isNaN(v) || (line && !v && !other)) e.currentTarget.value = String(shape[field]);
+    else void set({ [field]: v });
+  }
+
+  const { pen } = $derived(app);
+  const spots = $derived(path ? shape.outlines.flatMap((o, outline) => o.nodes.map((_, node) => ({ outline, node }))) : []);
+  const spot = $derived(pen.node && pen.spot ? pen.spot : null);
+  const place = $derived(pen.node ? pen.place([pen.node[0], pen.node[1]]).map((v) => Number(v.toFixed(2))) as Point : null);
+  function move(axis: 0 | 1, e: Event & { currentTarget: HTMLInputElement }) {
+    const v = e.currentTarget.valueAsNumber;
+    if (!e.currentTarget.checkValidity() || Number.isNaN(v)) return void (e.currentTarget.value = String(place![axis]));
+    const n = pen.node!;
+    const [x, y] = pen.back(place!.with(axis, v) as Point);
+    void pen.change(spot!, [x, y, n[2], n[3], n[4], n[5]] as PathNode);
   }
 </script>
 
-{#each [["width", "Width (px)"], ["height", "Height (px)"]] as const as [field, label] (field)}
-  <label class="row"><span>{label}</span><input type="number" min={line ? -16384 : 1} max="16384" step="any" value={shape[field]} onchange={(e) => size(field, e)} /></label>
-{/each}
+{#if path}
+  <label class="row"><span>Point</span>
+    <select aria-label="Point of the path" value={spot ? `${spot.outline} ${spot.node}` : ""} onchange={(e) => { const [outline, node] = e.currentTarget.value.split(" ").map(Number); pen.spot = e.currentTarget.value ? { outline: outline!, node: node! } : null; }}>
+      <option value="">None</option>
+      {#each spots as s (`${s.outline} ${s.node}`)}<option value={`${s.outline} ${s.node}`}>{shape.outlines.length > 1 ? `Outline ${s.outline + 1}, point ${s.node + 1}` : `Point ${s.node + 1}`}</option>{/each}
+    </select>
+  </label>
+  {#if spot && place}
+    {#each ["From the left (px)", "From the top (px)"] as label, axis (label)}
+      <label class="row"><span>{label}</span><input type="number" min="-16384" max="16384" step="any" value={place[axis]} onchange={(e) => move(axis as 0 | 1, e)} /></label>
+    {/each}
+    <div class="row">
+      <label class="check"><input type="checkbox" checked={curved(pen.node!)} onchange={() => pen.toggle(spot)} />Round</label>
+      <button type="button" onclick={() => pen.remove()}>Remove point</button>
+    </div>
+  {/if}
+{:else}
+  {#each [["width", "Width (px)"], ["height", "Height (px)"]] as const as [field, label] (field)}
+    <label class="row"><span>{label}</span><input type="number" min={line ? -16384 : 1} max="16384" step="any" value={shape[field]} onchange={(e) => size(field, e)} /></label>
+  {/each}
+{/if}
 {#if shape.kind === "rectangle"}
-  <Slider label="Corner radius" value={shape.radius} min={0} max={200} step={1} set={(radius, key) => set({ radius }, key)} />
+  <Slider label="Corner radius" value={now.radius} min={0} max={200} step={1} set={(radius, key) => set({ radius }, key)} />
+{:else if shape.kind === "polygon" || shape.kind === "star"}
+  <Slider label={shape.kind === "star" ? "Tips" : "Corners"} value={now.sides} min={3} max={Math.max(30, shape.sides)} step={1} set={(sides, key) => set({ sides }, key)} />
+  {#if shape.kind === "star"}<Slider label="Depth of the tips" value={1 - now.inner} min={0} max={0.95} step={0.01} show={percent} set={(v, key) => set({ inner: 1 - v }, key)} />{/if}
+{:else if shape.kind === "arrow"}
+  <Slider label="Size of the head" value={now.head} min={1} max={12} step={0.1} set={(head, key) => set({ head }, key)} />
 {/if}
 {#each line ? [["stroke", "Color"]] as const : [["fill", "Fill"], ["stroke", "Outline"]] as const as [part, label] (part)}
   <div class="row">
     {#if line}<span>{label}</span>{:else}
-      <label class="check"><input type="checkbox" checked={!!shape[part]} onchange={(e) => set({ [part]: e.currentTarget.checked ? app.options[part === "fill" ? "color" : "back"] : null })} />{label}</label>
+      <label class="check"><input type="checkbox" checked={!!now[part]} onchange={(e) => set({ [part]: e.currentTarget.checked ? app.options[part === "fill" ? "color" : "back"] : null })} />{label}</label>
     {/if}
-    {#if shape[part]}
-      <input type="color" aria-label={`${label} color`} value={toHex(shape[part] as Color)} oninput={(e) => set({ [part]: fromHex(e.currentTarget.value) }, `shape-${part}-${id}`)} />
+    {#if now[part]}
+      <input type="color" aria-label={`${label} color`} value={toHex(now[part] as Color)} oninput={(e) => set({ [part]: fromHex(e.currentTarget.value) }, `shape-${part}-${id}`)} />
     {/if}
   </div>
 {/each}
-{#if shape.stroke}
-  <Slider label="Line width" value={shape.stroke_width} min={1} max={100} step={1} set={(stroke_width, key) => set({ stroke_width }, key)} />
+{#if now.fill && !line}
+  <div class="row">
+    <label class="check"><input type="checkbox" checked={!!now.fade} onchange={(e) => set({ fade: e.currentTarget.checked ? { end: [...app.options.back], opacity: 1, end_opacity: 1, angle: 90, radial: false } : null })} />Fill with a gradient</label>
+    {#if now.fade}<input type="color" aria-label="Last color of the gradient" value={toHex(now.fade.end as Color)} oninput={(e) => set({ fade: { ...now.fade!, end: fromHex(e.currentTarget.value) } }, `shape-fade-${id}`)} />{/if}
+  </div>
+  {#if now.fade}
+    {@render fading(now.fade)}
+  {/if}
 {/if}
+{#if now.stroke}
+  <Slider label="Line width" value={now.stroke_width} min={1} max={100} step={1} set={(stroke_width, key) => set({ stroke_width }, key)} />
+  {#if shape.kind !== "arrow"}
+    {#if !open}
+      <label class="row"><span>Line position</span><select value={now.position} onchange={(e) => set({ position: e.currentTarget.value as Shape["position"] })}><option value="inside">Inside</option><option value="center">Centered</option><option value="outside">Outside</option></select></label>
+    {/if}
+    <label class="check"><input type="checkbox" checked={dashed} onchange={(e) => set({ dash: e.currentTarget.checked ? [now.stroke_width * 3, now.stroke_width * 2] : [0, 0] })} />Dashes</label>
+    {#if dashed}
+      <Slider label="Dash length" value={now.dash[0]} min={1} max={Math.max(200, shape.dash[0])} step={1} set={(v, key) => set({ dash: [v, now.dash[1]] }, key)} />
+      <Slider label="Gap length" value={now.dash[1]} min={1} max={Math.max(200, shape.dash[1])} step={1} set={(v, key) => set({ dash: [now.dash[0], v] }, key)} />
+    {/if}
+    {#if open || dashed}
+      <label class="row"><span>Line ends</span><select value={now.cap} onchange={(e) => set({ cap: e.currentTarget.value as Shape["cap"] })}><option value="butt">Flat</option><option value="round">Round</option><option value="square">Square</option></select></label>
+    {/if}
+    {#if shape.kind !== "line" && shape.kind !== "ellipse"}
+      <label class="row"><span>Line corners</span><select value={now.join} onchange={(e) => set({ join: e.currentTarget.value as Shape["join"] })}><option value="miter">Pointed</option><option value="round">Round</option><option value="bevel">Cut off</option></select></label>
+    {/if}
+  {/if}
+{/if}
+{#snippet fading(fade: NonNullable<Shape["fade"]>)}
+  <Slider label="First opacity" value={fade.opacity} min={0} max={1} step={0.01} show={percent} set={(opacity, key) => set({ fade: { ...fade, opacity } }, key)} />
+  <Slider label="Last opacity" value={fade.end_opacity} min={0} max={1} step={0.01} show={percent} set={(end_opacity, key) => set({ fade: { ...fade, end_opacity } }, key)} />
+  {#if !fade.radial}<Slider label="Direction (°)" value={fade.angle} min={-180} max={180} step={1} set={(angle, key) => set({ fade: { ...fade, angle } }, key)} />{/if}
+  <label class="check"><input type="checkbox" checked={fade.radial} onchange={(e) => set({ fade: { ...fade, radial: e.currentTarget.checked } })} />From the middle outward</label>
+{/snippet}

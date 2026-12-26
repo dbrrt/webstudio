@@ -73,6 +73,7 @@ fn message(e: doc.Error) []const u8 {
         error.TooManyVersions => "A document can keep 64 versions. Delete one first.",
         error.NoSuchVersion => "There is no version with that name.",
         error.NoSuchPattern => "This pattern is not available any more. Choose another one.",
+        error.OpenPath => "Only shapes with a closed outline can be combined.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -91,7 +92,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 10;
+    return 11;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -164,6 +165,8 @@ const LayerState = struct {
     adjustment: ?commands.Settings,
     shape: ?source.Shape,
     text: ?source.Text,
+    /// From the coordinates of a shape to those of its layer.
+    matrix: ?transform.Matrix,
     cover: ?source.Cover,
     style: ?Style,
     /// The modes of the planes of effects behind the pixels, and whether effects on the pixels replace them.
@@ -212,6 +215,7 @@ fn state() doc.Error!void {
         .link = n.link,
         .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
         .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
+        .matrix = if (n.source) |s| s.matrix else null,
         .cover = if (n.source) |s| (if (s.what == .cover) s.what.cover else null) else null,
         .text = if (n.source) |s| (if (s.what == .text) s.what.text else null) else null,
         .style = n.style,

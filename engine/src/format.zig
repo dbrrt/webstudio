@@ -305,7 +305,7 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         if (@as(u8, @intFromBool(n.shape != null)) + @intFromBool(n.text != null) + @intFromBool(n.cover != null) > 1) return error.BadFile;
         const matrix = n.matrix orelse transform.Matrix{};
         if (n.cover) |s| o.source = .{ .matrix = matrix, .what = .{ .cover = s } };
-        if (n.shape) |s| o.source = .{ .matrix = matrix, .what = .{ .shape = s } };
+        if (n.shape) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .shape = s } }).clone(gpa);
         if (n.text) |s| o.source = try (source.Source{ .matrix = matrix, .what = .{ .text = s } }).clone(gpa);
     }
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);

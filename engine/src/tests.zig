@@ -2050,6 +2050,161 @@ test "a bevel on a soft shape has slopes at its edge and no dots inside" {
     try t.expect(lit > 150 and shaded < 100);
 }
 
+/// How much a layer covers, in whole pixels.
+fn coveredBy(s: *Session, id: u32) !f64 {
+    var sum: f64 = 0;
+    var it = (try cur(s).node(id)).pixels.tiles.valueIterator();
+    while (it.next()) |p| for (std.mem.bytesAsSlice([4]u8, p.*.data)) |c| {
+        sum += @floatFromInt(c[3]);
+    };
+    return sum / 255;
+}
+
+fn addBox(s: *Session, x: f32, y: f32, size: f32) !void {
+    try run(s, "layer.add_shape", .{ .x = x, .y = y, .shape = .{ .kind = "rectangle", .width = size, .height = size, .fill = .{ 200, 30, 40 } } });
+}
+
+test "curved paths have exact edges, and are the same after loading" {
+    var s = try new(200, 200, null);
+    defer s.deinit();
+    // A box that ends inside pixels.
+    const box = .{.{ .nodes = .{ .{ 10.25, 20.5, 0, 0, 0, 0 }, .{ 30.5, 20.5, 0, 0, 0, 0 }, .{ 30.5, 40, 0, 0, 0, 0 }, .{ 10.25, 40, 0, 0, 0, 0 } } }};
+    try run(&s, "layer.add_shape", .{ .shape = .{ .kind = "path", .outlines = box, .fill = .{ 0, 0, 0 } } });
+    const n = try cur(&s).node(2);
+    try t.expectEqual(255, n.pixels.rgba(20, 30)[3]);
+    try t.expectEqual(191, n.pixels.rgba(10, 30)[3]);
+    try t.expectEqual(128, n.pixels.rgba(20, 20)[3]);
+    try t.expectEqual(96, n.pixels.rgba(10, 20)[3]);
+    try t.expectEqual(0, n.pixels.rgba(20, 40)[3]);
+    // A circle from four curves, and the same with a hole that turns the other way.
+    const k = 50 * 0.5522847;
+    const round = .{ .nodes = .{ .{ 150, 100, 0, -k, 0, k }, .{ 100, 150, k, 0, -k, 0 }, .{ 50, 100, 0, k, 0, -k }, .{ 100, 50, -k, 0, k, 0 } } };
+    try run(&s, "layer.set_shape", .{ .id = 2, .shape = .{ .kind = "path", .outlines = .{round}, .fill = .{ 0, 0, 0 } } });
+    try t.expectApproxEqAbs(std.math.pi * 2500.0, try coveredBy(&s, 2), 8);
+    const hole = .{ .op = "same", .nodes = .{ .{ 90, 90, 0, 0, 0, 0 }, .{ 90, 110, 0, 0, 0, 0 }, .{ 110, 110, 0, 0, 0, 0 }, .{ 110, 90, 0, 0, 0, 0 } } };
+    try run(&s, "layer.set_shape", .{ .id = 2, .shape = .{ .kind = "path", .outlines = .{ round, hole }, .fill = .{ 0, 0, 0 } } });
+    try t.expectEqual(0, n.pixels.rgba(100, 100)[3]);
+    try t.expectApproxEqAbs(std.math.pi * 2500.0 - 400, try coveredBy(&s, 2), 8);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var back = try format.load(gpa, bytes);
+    defer back.deinit(gpa);
+    const o = (try back.node(2)).source.?.what.shape;
+    try t.expectEqual(2, o.outlines.len);
+    try t.expectEqual([6]f32{ 110, 90, 0, 0, 0, 0 }, o.outlines[1].nodes[3]);
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_shape", .{ .id = 2, .shape = .{ .kind = "path", .fill = .{ 0, 0, 0 } } }));
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_shape", .{ .id = 2, .shape = .{ .kind = "path", .outlines = .{.{ .nodes = .{.{ 1e9, 0, 0, 0, 0, 0 }} }} } }));
+}
+
+test "shapes are joined, cut and intersected without losing their curves" {
+    var s = try new(200, 200, null);
+    defer s.deinit();
+    for ([_]struct { []const u8, f64 }{ .{ "add", 2800 }, .{ "subtract", 1200 }, .{ "intersect", 400 }, .{ "exclude", 2400 } }) |c| {
+        const serial = cur(&s).nodes.items.len;
+        try addBox(&s, 20, 20, 40);
+        const first = cur(&s).active;
+        try addBox(&s, 40, 40, 40);
+        const second = cur(&s).active;
+        try run(&s, "shape.combine", .{ .id = first, .also = .{second}, .op = c[0] });
+        try t.expectEqual(serial + 1, cur(&s).nodes.items.len);
+        try t.expectEqual(first, cur(&s).active);
+        try t.expectApproxEqAbs(c[1], try coveredBy(&s, first), 0.01);
+        try t.expectEqual(2, (try cur(&s).node(first)).source.?.what.shape.outlines.len);
+    }
+    // The outline goes around the result, and not along the edges inside it.
+    const first = cur(&s).nodes.items[1].id;
+    var shape = (try cur(&s).node(first)).source.?.what.shape;
+    shape.stroke = .{ 0, 255, 0 };
+    shape.stroke_width = 2;
+    shape.position = .center;
+    try run(&s, "layer.set_shape", .{ .id = first, .shape = shape });
+    const n = try cur(&s).node(first);
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, n.pixels.rgba(30, 20));
+    try t.expectEqual([4]u8{ 0, 255, 0, 255 }, n.pixels.rgba(60, 30));
+    try t.expectEqual([4]u8{ 200, 30, 40, 255 }, n.pixels.rgba(60, 50));
+    try t.expectEqual([4]u8{ 200, 30, 40, 255 }, n.pixels.rgba(40, 50));
+    // A result can be combined again, also where it was moved and scaled.
+    const cut = cur(&s).nodes.items[2].id;
+    try run(&s, "layer.move", .{ .id = cut, .dx = 100, .dy = 0 });
+    try addBox(&s, 110, 10, 80);
+    const around = cur(&s).active;
+    try run(&s, "shape.combine", .{ .id = around, .also = .{cut}, .op = "subtract" });
+    try t.expectApproxEqAbs(6400 - 1200, try coveredBy(&s, around), 0.5);
+    try t.expectError(error.InvalidParams, run(&s, "shape.combine", .{ .id = around, .also = .{1}, .op = "add" }));
+}
+
+test "polygons, stars and arrows have the right points" {
+    var s = try new(300, 200, null);
+    defer s.deinit();
+    const black = .{ 0, 0, 0 };
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 10, .shape = .{ .kind = "polygon", .sides = 6, .width = 100, .height = 100, .fill = black } });
+    try t.expectApproxEqAbs(3.0 * @sqrt(3.0) / 2.0 * 2500.0, try coveredBy(&s, 2), 2);
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 10, .shape = .{ .kind = "star", .sides = 5, .inner = 0.5, .width = 100, .height = 100, .fill = black } });
+    try t.expectApproxEqAbs(5.0 * 2500.0 * 0.5 * @sin(std.math.pi / 5.0), try coveredBy(&s, 3), 2);
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 100, .shape = .{ .kind = "arrow", .width = 100, .height = 0, .stroke = black, .stroke_width = 10, .head = 3 } });
+    try t.expectApproxEqAbs(70 * 10 + 30 * 30 / 2, try coveredBy(&s, 4), 1);
+    try run(&s, "layer.add_shape", .{ .x = 150, .y = 20, .shape = .{ .kind = "ellipse", .width = 90, .height = 60, .fill = black } });
+    for ([_]usize{ 6, 10, 7, 4 }, 2..) |count, id| {
+        const before = try coveredBy(&s, @intCast(id));
+        try run(&s, "shape.to_path", .{ .id = id });
+        const o = (try cur(&s).node(@intCast(id))).source.?.what.shape;
+        try t.expectEqual(count, o.outlines[0].nodes.len);
+        try t.expectApproxEqAbs(before, try coveredBy(&s, @intCast(id)), before / 500);
+    }
+    try t.expectError(error.InvalidParams, run(&s, "layer.add_shape", .{ .shape = .{ .kind = "polygon", .sides = 2, .width = 9, .height = 9 } }));
+}
+
+test "dashes, line ends and corners have known sizes" {
+    var s = try new(300, 200, null);
+    defer s.deinit();
+    const line = struct {
+        fn f(e: *Session, dash: [2]f32, cap: []const u8) !f64 {
+            try run(e, "layer.add_shape", .{ .x = 50, .y = 50, .shape = .{ .kind = "line", .width = 100, .height = 0, .stroke = .{ 0, 0, 0 }, .stroke_width = 4, .dash = dash, .cap = cap } });
+            return coveredBy(e, cur(e).active);
+        }
+    }.f;
+    // Seven dashes of 10 with gaps of 5.
+    try t.expectApproxEqAbs(400, try line(&s, .{ 0, 0 }, "butt"), 0.1);
+    try t.expectApproxEqAbs(280, try line(&s, .{ 10, 5 }, "butt"), 0.1);
+    try t.expectApproxEqAbs(7 * 14 * 4, try line(&s, .{ 10, 5 }, "square"), 0.1);
+    try t.expectApproxEqAbs(7 * (40 + std.math.pi * 4.0), try line(&s, .{ 10, 5 }, "round"), 1.5);
+    const corner = struct {
+        fn f(e: *Session, join: []const u8) !f64 {
+            const nodes = .{ .{ 20, 60, 0, 0, 0, 0 }, .{ 60, 60, 0, 0, 0, 0 }, .{ 60, 20, 0, 0, 0, 0 } };
+            try run(e, "layer.add_shape", .{ .shape = .{ .kind = "path", .outlines = .{.{ .closed = false, .nodes = nodes }}, .stroke = .{ 0, 0, 0 }, .stroke_width = 20, .join = join } });
+            return coveredBy(e, cur(e).active);
+        }
+    }.f;
+    // Two arms of 40 by 20 that share a quarter, and the corner outside.
+    const arms = 1600 - 100;
+    try t.expectApproxEqAbs(arms + 100, try corner(&s, "miter"), 0.1);
+    try t.expectApproxEqAbs(arms + 50, try corner(&s, "bevel"), 0.5);
+    try t.expectApproxEqAbs(arms + std.math.pi * 25.0, try corner(&s, "round"), 1);
+    // The position is exact: 40 by 40 with a line of 4 around, on or in the edge.
+    for ([_][]const u8{ "outside", "center", "inside" }, [_]f64{ 48 * 48, 44 * 44, 40 * 40 }) |position, size| {
+        const nodes = .{ .{ 100, 100, 0, 0, 0, 0 }, .{ 140, 100, 0, 0, 0, 0 }, .{ 140, 140, 0, 0, 0, 0 }, .{ 100, 140, 0, 0, 0, 0 } };
+        try run(&s, "layer.add_shape", .{ .shape = .{ .kind = "path", .outlines = .{.{ .nodes = nodes }}, .fill = .{ 9, 9, 9 }, .stroke = .{ 0, 0, 0 }, .stroke_width = 4, .position = position } });
+        try t.expectApproxEqAbs(size, try coveredBy(&s, cur(&s).active), 0.1);
+    }
+}
+
+test "a gradient fill follows the shape" {
+    var s = try new(300, 200, null);
+    defer s.deinit();
+    try run(&s, "layer.add_shape", .{ .x = 20, .y = 20, .shape = .{ .kind = "rectangle", .width = 100, .height = 50, .fill = .{ 0, 0, 0 }, .fade = .{ .end = .{ 200, 100, 0 }, .angle = 0 } } });
+    const n = try cur(&s).node(2);
+    const ends = [2][4]u8{ n.pixels.rgba(20, 40), n.pixels.rgba(119, 40) };
+    try t.expect(ends[0][0] <= 1 and ends[0][3] == 255);
+    try t.expect(ends[1][0] >= 199 and ends[1][1] >= 99);
+    try t.expectApproxEqAbs(100, @as(f32, @floatFromInt(n.pixels.rgba(70, 40)[0])), 1);
+    try run(&s, "layer.transform", .{ .id = 2, .scale_x = 2, .scale_y = 2 });
+    const r = @import("transform.zig").content(&(try cur(&s).node(2)).pixels).?;
+    try t.expectEqual(200, r.w);
+    const m = try cur(&s).node(2);
+    try t.expectApproxEqAbs(100, @as(f32, @floatFromInt(m.pixels.rgba(r.x + 100, r.y + 50)[0])), 1);
+    try t.expect(m.pixels.rgba(r.x + 199, r.y + 50)[0] >= 199);
+}
+
 test "opacity, visibility and groups" {
     var s = try new(4, 4, .{ 0, 0, 0 });
     defer s.deinit();

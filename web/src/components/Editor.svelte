@@ -9,6 +9,7 @@
   import ExportDialog from "./ExportDialog.svelte";
   import Finder from "./Finder.svelte";
   import Handles from "./Handles.svelte";
+  import PathEditor from "./PathEditor.svelte";
   import Panels from "./Panels.svelte";
   import StatusBar from "./StatusBar.svelte";
   import Tabs from "./Tabs.svelte";
@@ -108,6 +109,7 @@
   <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
   {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
+  {#if app.doc && app.tool === "pen"}{#key app.doc.id}<PathEditor {app} />{/key}{/if}
   {#if !app.doc}
     <section id="start">
       <h1>Open an image to start</h1>

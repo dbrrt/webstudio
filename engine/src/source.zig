@@ -11,27 +11,83 @@ const font = @import("font.zig");
 const paintbrush = @import("paint.zig");
 const raster = @import("raster.zig");
 const Matrix = @import("transform.zig").Matrix;
+const vector = @import("vector.zig");
 
-/// Drawn from the layer's origin to `width` and `height`. The outline lies inside the edge. A line runs
-/// between two opposite corners, in the outline's color and width.
+/// Drawn from the layer's origin to `width` and `height`. A line and an arrow run between two opposite corners,
+/// in the outline's color and width. A path has points of its own instead of a size.
 pub const Shape = struct {
-    kind: enum { rectangle, ellipse, line } = .rectangle,
-    width: f32,
-    height: f32,
+    kind: enum { rectangle, ellipse, line, polygon, star, arrow, path } = .rectangle,
+    width: f32 = 100,
+    height: f32 = 100,
     /// Rounds the corners of a rectangle.
     radius: f32 = 0,
+    /// Corners of a polygon, or tips of a star.
+    sides: u16 = 5,
+    /// How far out the points between the tips of a star are.
+    inner: f32 = 0.5,
+    /// Size of an arrow's head, as a multiple of the line's width.
+    head: f32 = 4,
+    /// The points of a path. Owned.
+    outlines: []const vector.Outline = &.{},
     fill: ?Color = null,
+    /// Turns the fill into a gradient that starts with its color, across what the shape covers. `angle` is
+    /// the direction, counterclockwise from the right.
+    fade: ?struct { end: Color = .{ 255, 255, 255 }, opacity: f32 = 1, end_opacity: f32 = 1, angle: f32 = 90, radial: bool = false } = null,
     stroke: ?Color = null,
     stroke_width: f32 = 4,
+    /// Where the line lies along the edge. Along an open path it is always centered.
+    position: vector.Position = .inside,
+    /// Length of a dash and of the gap after it. No dashes when either is 0.
+    dash: [2]f32 = .{ 0, 0 },
+    cap: vector.Cap = .butt,
+    join: vector.Join = .miter,
 
     pub fn valid(s: Shape) bool {
         const most = 32768;
-        const size = if (s.kind == .line)
-            @abs(s.width) <= most and @abs(s.height) <= most and @abs(s.width) + @abs(s.height) > 0
-        else
-            s.width > 0 and s.width <= most and s.height > 0 and s.height <= most;
+        const size = switch (s.kind) {
+            .path => vector.valid(s.outlines),
+            .line, .arrow => @abs(s.width) <= most and @abs(s.height) <= most and @abs(s.width) + @abs(s.height) > 0,
+            else => s.width > 0 and s.width <= most and s.height > 0 and s.height <= most,
+        };
+        if (s.kind != .path and s.outlines.len > 0) return false;
         for ([2]?Color{ s.fill, s.stroke }) |c| if (c) |v| if (!validColor(v)) return false;
-        return size and s.radius >= 0 and s.radius <= most and s.stroke_width > 0 and s.stroke_width <= 2000;
+        if (s.fade) |f| {
+            const shares = f.opacity >= 0 and f.opacity <= 1 and f.end_opacity >= 0 and f.end_opacity <= 1;
+            if (!shares or !validColor(f.end) or !(@abs(f.angle) <= 360)) return false;
+        }
+        for (s.dash) |v| if (!(v >= 0 and v <= most)) return false;
+        return size and s.radius >= 0 and s.radius <= most and s.stroke_width > 0 and s.stroke_width <= 2000 and
+            s.sides >= 3 and s.sides <= 200 and s.inner >= 0.01 and s.inner <= 1 and s.head >= 1 and s.head <= 100;
+    }
+
+    /// The points of any shape, as a path has them. The caller owns them.
+    pub fn points(s: Shape, gpa: Allocator) ![]const vector.Outline {
+        if (s.kind == .path) return vector.clone(gpa, s.outlines);
+        const w: f64 = s.width;
+        const h: f64 = s.height;
+        const r: f64 = std.math.clamp(s.radius, 0, @min(w, h) / 2);
+        const nodes: []const vector.Node = switch (s.kind) {
+            .rectangle => try vector.round(gpa, w, h, r, r),
+            .ellipse => try vector.round(gpa, w, h, w / 2, h / 2),
+            .polygon => try vector.around(gpa, w, h, s.sides, null),
+            .star => try vector.around(gpa, w, h, s.sides, s.inner),
+            .arrow => try vector.arrow(gpa, w, h, s.stroke_width, s.stroke_width * s.head),
+            .line => try gpa.dupe(vector.Node, &.{ vector.corner(0, 0), vector.corner(w, h) }),
+            .path => unreachable,
+        };
+        errdefer gpa.free(nodes);
+        const all = try gpa.alloc(vector.Outline, 1);
+        all[0] = .{ .nodes = nodes, .closed = s.kind != .line };
+        return all;
+    }
+
+    /// Whether the older way to draw, which follows the edges of boxes and ovals exactly, can do it.
+    fn plain(s: Shape) bool {
+        return switch (s.kind) {
+            .rectangle, .ellipse => s.fade == null and (s.stroke == null or s.position == .inside and (s.dash[0] == 0 or s.dash[1] == 0) and s.join == .miter),
+            .line => (s.dash[0] == 0 or s.dash[1] == 0) and s.cap == .butt,
+            else => false,
+        };
     }
 };
 
@@ -180,6 +236,7 @@ pub const Source = struct {
 
     pub fn clone(s: Source, gpa: Allocator) !Source {
         var c = s;
+        if (s.what == .shape) c.what.shape.outlines = try vector.clone(gpa, s.what.shape.outlines);
         if (s.what == .text) {
             const words = try gpa.dupe(u8, s.what.text.text);
             errdefer gpa.free(words);
@@ -190,6 +247,7 @@ pub const Source = struct {
     }
 
     pub fn deinit(s: *Source, gpa: Allocator) void {
+        if (s.what == .shape) vector.free(gpa, s.what.shape.outlines);
         if (s.what != .text) return;
         gpa.free(s.what.text.text);
         gpa.free(s.what.text.font);
@@ -220,6 +278,10 @@ pub fn render(gpa: Allocator, s: Source) doc.Error!Plane {
             try paint(gpa, &out, &path, t.color);
         },
         .shape => |v| {
+            if (!v.plain()) {
+                try drawShape(gpa, &out, v, s.matrix);
+                return out;
+            }
             const w: f64 = v.width;
             const h: f64 = v.height;
             const line: f64 = v.stroke_width;
@@ -296,6 +358,71 @@ fn letters(gpa: Allocator, t: Text, m: Matrix, path: *raster.Path) doc.Error!voi
     }
 }
 
+/// Draws any shape from its points.
+fn drawShape(gpa: Allocator, out: *Plane, v: Shape, m: Matrix) doc.Error!void {
+    const outlines = try v.points(gpa);
+    defer vector.free(gpa, outlines);
+    const scale = @max(@abs(m.a) + @abs(m.c), @abs(m.b) + @abs(m.d));
+    var lines: vector.Lines = try .init(gpa, outlines, scale);
+    defer lines.deinit();
+    const b = lines.box();
+    var edge: raster.Path = .{};
+    defer edge.deinit(gpa);
+    for (lines.lines) |l| for (l.points) |p| try edge.points.append(gpa, m.map(p[0], p[1]));
+    const r = edge.bounds() orelse return error.TooLarge;
+    if (@as(i64, r.w) * r.h > doc.max_pixels) return error.TooLarge;
+    var inside: []f32 = &.{};
+    defer gpa.free(inside);
+    if (!r.empty()) inside = try lines.cover(gpa, m, r);
+    // An arrow has the color of a line, and a line has no inside.
+    const fill = if (v.kind == .arrow) v.stroke else if (v.kind == .line) null else v.fill;
+    if (fill) |c| if (inside.len > 0) {
+        const fade: ?Fade = if (v.fade) |f| .of(c, f, b, m) else null;
+        try put(gpa, out, inside, r, c, if (fade) |*f| f else null);
+    };
+    if (v.kind == .arrow) return;
+    const color = v.stroke orelse return;
+    const position = if (lines.closed()) v.position else .center;
+    const pen: vector.Pen = .{ .width = if (position == .center) v.stroke_width else v.stroke_width * 2, .cap = v.cap, .join = v.join, .dash = .{ v.dash[0], v.dash[1] } };
+    const line = try vector.stroke(gpa, try lines.result(), pen, m, scale) orelse return;
+    defer gpa.free(line.cover);
+    if (position != .center) for (0..@intCast(line.area.h)) |y| for (0..@intCast(line.area.w)) |x| {
+        const px = line.area.x + @as(i32, @intCast(x)) - r.x;
+        const py = line.area.y + @as(i32, @intCast(y)) - r.y;
+        const in = if (px < 0 or py < 0 or px >= r.w or py >= r.h) 0 else inside[@intCast(py * r.w + px)];
+        line.cover[y * @as(usize, @intCast(line.area.w)) + x] *= if (position == .inside) in else 1 - in;
+    };
+    try put(gpa, out, line.cover, line.area, color, null);
+}
+
+/// A gradient across a shape.
+const Fade = struct {
+    g: paintbrush.Gradient,
+    opacity: [2]f32,
+    back: Matrix,
+
+    /// `b` is what the shape covers: left, top, right, bottom.
+    fn of(from: Color, f: anytype, b: [4]f64, m: Matrix) Fade {
+        const angle = std.math.degreesToRadians(@as(f64, f.angle));
+        const along = [2]f64{ @cos(angle), -@sin(angle) };
+        const size = [2]f64{ b[2] - b[0], b[3] - b[1] };
+        const mid = [2]f64{ (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 };
+        const far = @max(1e-3, if (f.radial) @max(size[0], size[1]) / 2 else (@abs(along[0]) * size[0] + @abs(along[1]) * size[1]) / 2);
+        const start = if (f.radial) mid else [2]f64{ mid[0] - along[0] * far, mid[1] - along[1] * far };
+        return .{
+            .g = .{
+                .brush = .{ .layer = 0, .color = bytes(from) },
+                .kind = if (f.radial) .radial else .linear,
+                .from = .{ @floatCast(start[0]), @floatCast(start[1]) },
+                .to = .{ @floatCast(mid[0] + along[0] * far), @floatCast(mid[1] + along[1] * far) },
+                .end = bytes(f.end),
+            },
+            .opacity = .{ f.opacity, f.end_opacity },
+            .back = m.inverse() orelse .{},
+        };
+    }
+};
+
 /// Puts one color over what is there, through the area of a path.
 fn paint(gpa: Allocator, out: *Plane, path: *const raster.Path, color: Color) doc.Error!void {
     if (path.points.items.len == 0) return;
@@ -304,6 +431,11 @@ fn paint(gpa: Allocator, out: *Plane, path: *const raster.Path, color: Color) do
     if (@as(i64, r.w) * r.h > doc.max_pixels) return error.TooLarge;
     const cover = try raster.fill(gpa, path, r);
     defer gpa.free(cover);
+    try put(gpa, out, cover, r, color, null);
+}
+
+/// Puts a color or a gradient over what is there. `cover` has a value for every pixel of `r`.
+fn put(gpa: Allocator, out: *Plane, cover: []const f32, r: Rect, color: Color, fade: ?*const Fade) doc.Error!void {
     const w: usize = @intCast(r.w);
     var ty = @divFloor(r.y, tile.size);
     while (ty * tile.size < r.y + r.h) : (ty += 1) {
@@ -312,13 +444,20 @@ fn paint(gpa: Allocator, out: *Plane, path: *const raster.Path, color: Color) do
             const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
             var t: ?*tile.Tile = null;
             for (0..@intCast(c.h)) |y| for (0..@intCast(c.w)) |x| {
-                const k = cover[(@as(usize, @intCast(c.y - r.y)) + y) * w + @as(usize, @intCast(c.x - r.x)) + x];
+                var k = cover[(@as(usize, @intCast(c.y - r.y)) + y) * w + @as(usize, @intCast(c.x - r.x)) + x];
+                var mix = color;
+                if (fade) |f| {
+                    const p = f.back.map(@as(f64, @floatFromInt(c.x + @as(i32, @intCast(x)))) + 0.5, @as(f64, @floatFromInt(c.y + @as(i32, @intCast(y)))) + 0.5);
+                    const q = f.g.part(.{ @floatCast(p[0]), @floatCast(p[1]) });
+                    for (&mix, f.g.mix(q)) |*o, b| o.* = b;
+                    k *= f.opacity[0] + (f.opacity[1] - f.opacity[0]) * q;
+                }
                 if (k < 1.0 / 512.0) continue;
                 if (t == null) t = try out.writable(gpa, .{ .x = tx, .y = ty });
                 const px = t.?.data[((@as(usize, @intCast(c.y - ty * tile.size)) + y) * tile.size + @as(usize, @intCast(c.x - tx * tile.size)) + x) * 4 ..][0..4];
                 const below = @as(f32, @floatFromInt(px[3])) / 255 * (1 - k);
                 const a = k + below;
-                for (px[0..3], color) |*o, v| o.* = @intFromFloat(@round((@as(f32, @floatFromInt(v)) * k + @as(f32, @floatFromInt(o.*)) * below) / a));
+                for (px[0..3], mix) |*o, v| o.* = @intFromFloat(@round((@as(f32, @floatFromInt(v)) * k + @as(f32, @floatFromInt(o.*)) * below) / a));
                 px[3] = @intFromFloat(@round(@min(1, a) * 255));
             };
         }

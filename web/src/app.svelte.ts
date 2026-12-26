@@ -5,6 +5,7 @@ import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
+import { Pen } from "./pen.svelte.ts";
 import { Styles } from "./styles.svelte.ts";
 import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
@@ -15,7 +16,7 @@ const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
 export type ToolName = "hand" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
-  | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "text";
+  | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text";
 
 /** What can be saved as a brush. */
 export interface BrushOptions {
@@ -60,6 +61,8 @@ export interface Options extends BrushOptions {
   filled: boolean;
   outlined: boolean;
   outline: number;
+  /** Corners of a polygon, or tips of a star. */
+  sides: number;
   textSize: number;
   radius: number;
 }
@@ -98,7 +101,7 @@ export class App {
   options: Options = $state({
     color: [38, 92, 140], back: [255, 255, 255], ...START, mirror: "none", turns: 6, past: 0, pattern: 0, filling: "color",
     shaping: "scale", tolerance: 24, contiguous: true, combine: "replace",
-    gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, textSize: 72, radius: 0,
+    gradient: "linear", fade: false, filled: true, outlined: false, outline: 6, sides: 5, textSize: 72, radius: 0,
   });
   /** The filter used last, with its settings. */
   lastFilter: { id: string; settings: object } | null = null;
@@ -140,6 +143,7 @@ export class App {
   readonly recorder: Recorder;
   readonly brushes: Brushes;
   readonly styles: Styles;
+  readonly pen = new Pen(this);
   readonly thumbs = new Thumbs(this);
   /** Layers chosen together with the active one. */
   also: number[] = $state.raw([]);

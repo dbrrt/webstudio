@@ -51,6 +51,7 @@ pub const Error = error{
     TooManyVersions,
     NoSuchVersion,
     NoSuchPattern,
+    OpenPath,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {

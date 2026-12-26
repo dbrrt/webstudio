@@ -11,7 +11,8 @@
   const t = $derived(app.tool);
   const brush = $derived(!!STROKES[t]);
   const selects = $derived(["rectangle", "ellipse", "lasso", "polygon", "magnetic", "quick", "similar"].includes(t));
-  const shape = $derived(t === "box" || t === "oval" || t === "line");
+  const shape = $derived(["box", "oval", "line", "sided", "star", "arrow", "pen"].includes(t));
+  const line = $derived(t === "line" || t === "arrow");
   const copies = $derived(t === "clone" || t === "heal");
   const states = $derived(app.doc?.states ?? []);
   const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -24,8 +25,8 @@
     <label class="swatch"><span>Color</span><input type="color" value={toHex(o.color)} aria-label="Color" oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
   {/if}
   {#if t === "gradient" || shape}
-    <label class="swatch"><span>{t === "gradient" ? "From" : t === "line" ? "Color" : "Fill"}</span><input type="color" value={toHex(o.color)} aria-label="Main color" oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
-    {#if t !== "line"}
+    <label class="swatch"><span>{t === "gradient" ? "From" : line ? "Color" : "Fill"}</span><input type="color" value={toHex(o.color)} aria-label="Main color" oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
+    {#if !line}
       <label class="swatch"><span>{t === "gradient" ? "To" : "Outline"}</span><input type="color" value={toHex(o.back)} aria-label="Second color" oninput={(e) => (app.options.back = fromHex(e.currentTarget.value))} /></label>
     {/if}
   {/if}
@@ -37,16 +38,21 @@
     <select aria-label="Gradient shape" bind:value={app.options.gradient}><option value="linear">Straight</option><option value="radial">Round</option></select>
     <label class="check"><input type="checkbox" bind:checked={app.options.fade} />End transparent</label>
   {/if}
-  {#if t === "box" || t === "oval"}
+  {#if shape && !line}
     <label class="check"><input type="checkbox" bind:checked={app.options.filled} />Filled</label>
     <label class="check"><input type="checkbox" bind:checked={app.options.outlined} />Outlined</label>
   {/if}
-  {#if t === "line" || (shape && o.outlined)}
+  {#if line || (shape && o.outlined)}
     <Slider label="Line width" value={o.outline} min={1} max={100} step={1} show={(v) => `${v} px`} set={(v) => (app.options.outline = v)} />
   {/if}
   {#if t === "box"}
     <Slider label="Corner radius" value={o.radius} min={0} max={200} step={1} show={(v) => `${v} px`} set={(v) => (app.options.radius = v)} />
   {/if}
+  {#if t === "sided" || t === "star"}
+    <Slider label={t === "star" ? "Tips" : "Corners"} value={o.sides} min={3} max={30} step={1} set={(v) => (app.options.sides = v)} />
+  {/if}
+  {#if t === "pen"}<span>{app.pen.draft.length ? "Click the first point to close, or press Enter to leave it open." : app.pen.layer ? "Drag points. Click the line to add one, double-click one to round it." : app.layer?.shape ? "Click to start a path. To move the points of this shape, turn it into a path." : "Click for a corner. Drag for a curve."}</span>{/if}
+  {#if t === "pen" && app.layer?.shape && !app.pen.layer && !app.pen.draft.length}<ActionButton {app} action={action("shape-path")} text="Turn into path" />{/if}
   {#if t === "text"}
     <Slider label="Size" value={o.textSize} min={8} max={400} step={1} show={(v) => `${v} px`} set={(v) => (app.options.textSize = v)} />
     <span>Click where the text starts.</span>

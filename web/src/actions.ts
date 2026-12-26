@@ -12,7 +12,7 @@ export interface Action {
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "below" | "group" | "filters" | "filter-mask";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "shape" | "below" | "group" | "filters" | "filter-mask";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -48,6 +48,7 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "below") return !!app.layer && app.doc.layers.find((l) => l.parent === app.layer!.parent) !== app.layer;
   if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
   if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text || app.layer?.cover);
+  if (a.needs === "shape") return !!app.layer?.shape && app.layer.shape.kind !== "path";
   if (a.needs === "mask") return !!app.layer?.mask;
   if (a.needs === "filters") return !!app.layer?.filters.length;
   if (a.needs === "filter-mask") return !!app.layer?.filter_mask;
@@ -305,7 +306,8 @@ async function shapeExact(app: App): Promise<void> {
   const d = app.doc!;
   const o = app.options;
   const v = await app.ask({ title: "Add shape by numbers", submit: "Add", fields: [
-    { key: "kind", label: "Shape", value: "rectangle", options: [["rectangle", "Box"], ["ellipse", "Oval"], ["line", "Line"]] },
+    { key: "kind", label: "Shape", value: "rectangle", options: [["rectangle", "Box"], ["ellipse", "Oval"], ["line", "Line"], ["polygon", "Polygon"], ["star", "Star"], ["arrow", "Arrow"]] },
+    { key: "sides", label: "Corners of a polygon, or tips of a star", value: o.sides, min: 3, max: 200 },
     { key: "x", label: "Left (px)", value: Math.round(d.width / 4), min: -16384, max: 16384 },
     { key: "y", label: "Top (px)", value: Math.round(d.height / 4), min: -16384, max: 16384 },
     { key: "width", label: "Width (px)", value: Math.round(d.width / 2), min: 0, max: 16384 },
@@ -314,9 +316,11 @@ async function shapeExact(app: App): Promise<void> {
     { key: "stroke", label: "Outline with the second color", value: o.outlined },
   ] });
   if (!v) return;
-  if (v.kind === "line" ? !v.width && !v.height : !v.width || !v.height) return app.notice("A shape needs a width and a height. Nothing was added.", "error");
+  const line = v.kind === "line" || v.kind === "arrow";
+  if (line ? !v.width && !v.height : !v.width || !v.height) return app.notice("A shape needs a width and a height. Nothing was added.", "error");
   const shape = newShape(app, v.kind as Shape["kind"], Number(v.width), Number(v.height));
-  if (v.kind !== "line") Object.assign(shape, { fill: v.fill ? o.color : null, stroke: v.stroke ? o.back : null });
+  shape.sides = Number(v.sides);
+  if (!line) Object.assign(shape, { fill: v.fill ? o.color : null, stroke: v.stroke ? o.back : null });
   app.run("layer.add_shape", { x: v.x, y: v.y, shape });
 }
 
@@ -615,6 +619,14 @@ export function actions(app: App): Action[] {
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
+    { id: "shape-path", title: "Turn shape into path", needs: "shape", run: run("shape.to_path", () => ({ id: id() })) },
+    ...([["join", "Join shapes"], ["subtract", "Cut upper shapes out of the lowest"], ["intersect", "Keep where shapes overlap"], ["exclude", "Keep where shapes do not overlap"]] as const).map(([op, title]): Action => ({
+      id: `shape-${op}`, title, needs: "layer", run: () => {
+        const [first, ...also] = app.chosen.filter((l) => l.shape).map((l) => l.id);
+        if (!also.length) return app.notice("Choose two or more layers with shapes first. Ctrl+click or Shift+click in the Layers panel adds a layer.");
+        app.run("shape.combine", { id: first, also, op: op === "join" ? "add" : op });
+      },
+    })),
     { id: "rasterize", title: "Turn shape, text or fill into pixels", needs: "generated", run: run("layer.rasterize", () => ({ id: id() })) },
     ...(Object.keys(EFFECTS) as (keyof Style)[]).map((k): Action => ({
       id: `style-${k}`, title: `Layer style: ${EFFECTS[k].title}`, needs: "looks", on: () => !!app.layer?.style?.[k], run: () => toggleEffect(app, k),
