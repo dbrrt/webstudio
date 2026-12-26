@@ -16,18 +16,18 @@ const max_pixels = 40_000_000;
 const Image = struct {
     w: usize,
     h: usize,
-    px: [][4]u8,
+    px: [][4]u16,
     guard: []u8,
-    masks: [2]?[]u8,
+    masks: [2]?[]u16,
 
     fn init(gpa: Allocator, w: usize, h: usize, masks: [2]bool) !Image {
-        const px = try gpa.alloc([4]u8, w * h);
+        const px = try gpa.alloc([4]u16, w * h);
         errdefer gpa.free(px);
         const guard = try gpa.alloc(u8, w * h);
         errdefer gpa.free(guard);
-        const a = if (masks[0]) try gpa.alloc(u8, w * h) else null;
+        const a = if (masks[0]) try gpa.alloc(u16, w * h) else null;
         errdefer if (a) |v| gpa.free(v);
-        return .{ .w = w, .h = h, .px = px, .guard = guard, .masks = .{ a, if (masks[1]) try gpa.alloc(u8, w * h) else null } };
+        return .{ .w = w, .h = h, .px = px, .guard = guard, .masks = .{ a, if (masks[1]) try gpa.alloc(u16, w * h) else null } };
     }
 
     fn deinit(m: *Image, gpa: Allocator) void {
@@ -80,7 +80,8 @@ const Paths = struct {
         errdefer gpa.free(cost);
         const gone = try gpa.alloc(bool, n);
         @memset(gone, false);
-        for (column, light, m.px, 0..) |*c, *l, p, i| {
+        for (column, light, m.px, 0..) |*c, *l, q, i| {
+            const p = tile.narrowed(q);
             c.* = @intCast(i % m.w);
             const v = (@as(u32, p[0]) * 299 + @as(u32, p[1]) * 587 + @as(u32, p[2]) * 114) / 1000;
             // Edges to transparency count as well.
@@ -169,9 +170,9 @@ pub const Carve = struct {
         if (most > max_pixels) return error.TooLarge;
         if (@max(width, height, from.w, from.h) > std.math.maxInt(u16)) return error.TooLarge;
         const m: Image = try .init(gpa, @intCast(from.w), @intCast(from.h), .{ n.mask != null, n.filter_mask != null });
-        n.pixels.read(from, std.mem.sliceAsBytes(m.px));
-        if (n.mask) |*p| p.read(from, m.masks[0].?);
-        if (n.filter_mask) |*p| p.read(from, m.masks[1].?);
+        n.pixels.readWide(from, @ptrCast(m.px));
+        if (n.mask) |*p| p.readWide(from, m.masks[0].?);
+        if (n.filter_mask) |*p| p.readWide(from, m.masks[1].?);
         if (d.selection) |*s| s.read(.{ .x = from.x + n.x, .y = from.y + n.y, .w = from.w, .h = from.h }, m.guard) else @memset(m.guard, 0);
         return .{
             .id = id,
@@ -249,7 +250,7 @@ pub const Carve = struct {
                 if (less or !p.gone[i]) continue;
                 out.copy(o, m, i);
                 const q = m.px[if (x + 1 < m.w) i + 1 else i];
-                const a = [2]u32{ m.px[i][3], q[3] };
+                const a = [2]u64{ m.px[i][3], q[3] };
                 if (a[0] + a[1] > 0) {
                     for (0..3) |k| out.px[o][k] = @intCast((m.px[i][k] * a[0] + q[k] * a[1] + (a[0] + a[1]) / 2) / (a[0] + a[1]));
                     out.px[o][3] = @intCast((a[0] + a[1] + 1) / 2);
@@ -264,12 +265,12 @@ pub const Carve = struct {
     fn finish(c: *Carve, gpa: Allocator, d: *Document) doc.Error!bool {
         const n = try d.node(c.id);
         const r: Rect = .{ .x = c.from.x, .y = c.from.y, .w = @intCast(c.image.w), .h = @intCast(c.image.h) };
-        var out: Plane = .{ .bpp = 4 };
+        var out: Plane = .{ .bpp = 4, .deep = d.deep };
         errdefer out.deinit(gpa);
-        try out.write(gpa, r, std.mem.sliceAsBytes(c.image.px));
+        try out.writeWide(gpa, r, @ptrCast(c.image.px));
         out.trim(gpa);
         for ([2]*?Plane{ &n.mask, &n.filter_mask }, c.image.masks) |place, bytes| if (place.*) |*p| {
-            try p.write(gpa, r, bytes.?);
+            try p.writeWide(gpa, r, bytes.?);
         };
         n.pixels.deinit(gpa);
         n.pixels = out;

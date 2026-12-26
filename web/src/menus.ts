@@ -41,6 +41,7 @@ export const MENUS: Menu[] = [
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "shortcuts", "typed-keys"),
   ] },
   { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),
+    { title: "Color depth", items: list("bits-8", "bits-16") },
     { title: "Slices", items: list("slice-selection", "slices-guides", "slice-change", "-", "slices-clear") },
     { title: "Turn image", items: list("rotate-right", "rotate-left", "rotate-half", "-", "flip-image-h", "flip-image-v") }] },
   { title: "Layer", items: [

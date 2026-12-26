@@ -26,24 +26,26 @@ pub fn apply(gpa: Allocator, d: *doc.Document, s: *const paint.Stroke) doc.Error
     const h: usize = @intCast(r.h);
     const cells = try gpa.alloc(Cell, w * h);
     defer gpa.free(cells);
-    const row = try gpa.alloc(u8, w * 10);
+    const both = try gpa.alloc(u16, w * 8);
+    defer gpa.free(both);
+    const old = both[0 .. w * 4];
+    const new = both[w * 4 ..];
+    const row = try gpa.alloc(u8, w * 2);
     defer gpa.free(row);
-    const old = row[0 .. w * 4];
-    const new = row[w * 4 ..][0 .. w * 4];
-    const cover = row[w * 8 ..][0..w];
-    const selected = row[w * 9 ..][0..w];
+    const cover = row[0..w];
+    const selected = row[w..];
     for (0..h) |y| {
         const line: Rect = .{ .x = r.x, .y = r.y + @as(i32, @intCast(y)), .w = r.w, .h = 1 };
-        s.base.read(.{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
-        s.base.read(.{ .x = line.x - n.x + b.offset[0], .y = line.y - n.y + b.offset[1], .w = r.w, .h = 1 }, new);
+        s.base.readWide(.{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
+        s.base.readWide(.{ .x = line.x - n.x + b.offset[0], .y = line.y - n.y + b.offset[1], .w = r.w, .h = 1 }, new);
         s.coverage.read(line, cover);
         for (cells[y * w ..][0..w], 0..) |*c, x| {
             const a = old[x * 4 ..][0..4];
             const q = new[x * 4 ..][0..4];
             c.* = if (cover[x] > 0 or a[3] == 0 or q[3] == 0) @splat(0) else .{
-                @as(f32, @floatFromInt(a[0])) - @as(f32, @floatFromInt(q[0])),
-                @as(f32, @floatFromInt(a[1])) - @as(f32, @floatFromInt(q[1])),
-                @as(f32, @floatFromInt(a[2])) - @as(f32, @floatFromInt(q[2])),
+                tile.value(a[0]) - tile.value(q[0]),
+                tile.value(a[1]) - tile.value(q[1]),
+                tile.value(a[2]) - tile.value(q[2]),
                 1,
             };
         }
@@ -53,8 +55,8 @@ pub fn apply(gpa: Allocator, d: *doc.Document, s: *const paint.Stroke) doc.Error
         const line: Rect = .{ .x = r.x, .y = r.y + @as(i32, @intCast(y)), .w = r.w, .h = 1 };
         s.coverage.read(line, cover);
         if (std.mem.allEqual(u8, cover, 0)) continue;
-        s.base.read(.{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
-        s.base.read(.{ .x = line.x - n.x + b.offset[0], .y = line.y - n.y + b.offset[1], .w = r.w, .h = 1 }, new);
+        s.base.readWide(.{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
+        s.base.readWide(.{ .x = line.x - n.x + b.offset[0], .y = line.y - n.y + b.offset[1], .w = r.w, .h = 1 }, new);
         if (d.selection) |*q| q.read(line, selected) else @memset(selected, 255);
         for (0..w) |x| {
             const k = @as(f32, @floatFromInt(@as(u32, cover[x]) * selected[x])) / 255 * b.opacity;
@@ -64,11 +66,11 @@ pub fn apply(gpa: Allocator, d: *doc.Document, s: *const paint.Stroke) doc.Error
             // Without anything to copy, or anything there, the pixel stays as it is.
             if (a[3] == 0 or q[3] == 0) continue;
             const shift: [4]f32 = cells[y * w + x];
-            for (q[0..3], shift[0..3]) |*o, v| o.* = @intFromFloat(@round(std.math.clamp(@as(f32, @floatFromInt(o.*)) + v, 0, 255)));
+            for (q[0..3], shift[0..3]) |*o, v| o.* = tile.stored(tile.value(o.*) + v);
             q[3] = a[3];
-            a.* = filter.mix(filter.load(a.*), filter.load(q.*), @intFromFloat(@round(k)));
+            a.* = filter.mixWide(filter.loadWide(a.*), filter.loadWide(q.*), @intFromFloat(@round(k)));
         }
-        try p.write(gpa, .{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
+        try p.writeWide(gpa, .{ .x = line.x - n.x, .y = line.y - n.y, .w = r.w, .h = 1 }, old);
     }
 }
 

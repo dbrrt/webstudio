@@ -171,6 +171,8 @@ fn in(v: f32, lo: f32, hi: f32) bool {
 
 /// Red, green and blue tables.
 pub const Table = [3][256]u8;
+/// The same without rounding, in 0..255.
+pub const Fine = [3][256]f32;
 
 pub const Kind = enum {
     levels,
@@ -239,6 +241,14 @@ pub const Adjustment = union(Kind) {
     /// The tone tables. Adjustments that work on whole colors get the identity.
     pub fn table(a: Adjustment) Table {
         var out: Table = undefined;
+        for (&out, a.fine()) |*o, f| for (o, f) |*q, v| {
+            q.* = @intFromFloat(@round(v));
+        };
+        return out;
+    }
+
+    pub fn fine(a: Adjustment) Fine {
+        var out: Fine = undefined;
         for (0..256) |i| {
             const x: f32 = @floatFromInt(i);
             const y: [3]f32 = switch (a) {
@@ -288,13 +298,13 @@ pub const Adjustment = union(Kind) {
                 .gradient_map => |v| v.color(x),
                 .hue_saturation, .vibrance, .black_white, .channel_mixer, .photo_filter, .lookup => @splat(x),
             };
-            for (&out, y) |*o, v| o[i] = @intFromFloat(@round(std.math.clamp(v, 0, 255)));
+            for (&out, y) |*o, v| o[i] = std.math.clamp(v, 0, 255);
         }
         return out;
     }
 
     /// For everything but lookup tables, whose colors are not part of the settings; see `lookup.Cube.at`.
-    pub fn apply(a: Adjustment, tables: *const Table, c: Rgb) Rgb {
+    pub fn apply(a: Adjustment, tables: *const Fine, c: Rgb) Rgb {
         // Tables with jumps are read at the nearest entry. Between entries, a jump would become a slope.
         const stepped = a == .threshold or a == .posterize;
         const gray: f32 = switch (a) {
@@ -321,12 +331,12 @@ pub const Adjustment = union(Kind) {
     }
 };
 
-fn look(lut: *const [256]u8, v: f32, stepped: bool) f32 {
+fn look(lut: *const [256]f32, v: f32, stepped: bool) f32 {
     const f = std.math.clamp(v, 0, 1) * 255;
-    if (stepped) return @as(f32, @floatFromInt(lut[@intFromFloat(@floor(f + 0.5))])) / 255;
+    if (stepped) return lut[@intFromFloat(@floor(f + 0.5))] / 255;
     const i: usize = @intFromFloat(f);
-    const lo: f32 = @floatFromInt(lut[i]);
-    const hi: f32 = @floatFromInt(lut[@min(i + 1, 255)]);
+    const lo = lut[i];
+    const hi = lut[@min(i + 1, 255)];
     return (lo + (hi - lo) * (f - @floor(f))) / 255;
 }
 

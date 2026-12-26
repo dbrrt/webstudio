@@ -186,6 +186,8 @@ export interface Doc {
   id: number;
   width: number;
   height: number;
+  /** For each channel. */
+  bits: 8 | 16;
   layer: number;
   layers: Layer[];
   selection: boolean;
@@ -266,6 +268,8 @@ export interface Tile {
   y: number;
   gen: number;
   ptr: number;
+  /** Whether it has values that 8 bits cannot hold. */
+  deep: boolean;
 }
 
 export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg" | "tiff" | "gif" | "avif"; width: number; height: number };
@@ -341,6 +345,7 @@ interface Exports {
   ws_histogram(x: number, y: number, w: number, h: number): number;
   ws_tiles(id: number, plane: number): number;
   ws_coarse(id: number, plane: number, level: number, x: number, y: number): number;
+  ws_wide(id: number, plane: number, level: number, x: number, y: number): number;
   ws_lut(id: number): number;
   ws_add_font(ptr: number, len: number): number;
   ws_thumb(id: number, w: number, h: number): number;
@@ -378,7 +383,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 13) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 14) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -568,7 +573,7 @@ export class Engine {
     this.#check(this.#x.ws_tiles(id, plane));
     const v = new Int32Array(this.#result().slice().buffer);
     const out: Tile[] = [];
-    for (let i = 0; i < v.length; i += 4) out.push({ x: v[i]!, y: v[i + 1]!, gen: v[i + 2]! >>> 0, ptr: v[i + 3]! >>> 0 });
+    for (let i = 0; i < v.length; i += 5) out.push({ x: v[i]!, y: v[i + 1]!, gen: v[i + 2]! >>> 0, ptr: v[i + 3]! >>> 0, deep: v[i + 4] === 1 });
     return out;
   }
 
@@ -585,10 +590,16 @@ export class Engine {
     return this.#result();
   }
 
-  /** The red, green and blue tables of an adjustment, 256 entries each. */
-  lut(id: number): Uint8Array<ArrayBuffer> {
+  /** The same as numbers in 0..1 that have all 16 bits. Level 0 is the tile with premultiplied colors, and -1 as it is. */
+  wide(id: number, plane: number, level: number, x: number, y: number): Float32Array<ArrayBuffer> {
+    this.#check(this.#x.ws_wide(id, plane, level, x, y));
+    return new Float32Array(this.#result().slice().buffer);
+  }
+
+  /** The red, green and blue tables of an adjustment, 256 entries each, in 0..255. */
+  lut(id: number): Float32Array<ArrayBuffer> {
     this.#check(this.#x.ws_lut(id));
-    return this.#result().slice();
+    return new Float32Array(this.#result().slice().buffer);
   }
 
   /** Makes a TrueType font available to text, and returns its name. */

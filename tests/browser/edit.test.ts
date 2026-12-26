@@ -184,7 +184,7 @@ test("the graph shows the curve that the engine uses, for each channel", async (
       await new Promise((r) => setTimeout(r, 50));
       const drawn = document.querySelector("svg.curve path:not(.grid)")!.getAttribute("d")!.split(/[ML]/).slice(1).map((p) => 255 - Number(p.split(" ")[1]));
       const row = Math.max(0, channel);
-      const table = [...app.engine.lut(app.doc.layer).subarray(row * 256, row * 256 + 256)];
+      const table = [...app.engine.lut(app.doc.layer).subarray(row * 256, row * 256 + 256)].map(Math.round);
       return { count: drawn.length, off: Math.max(...table.map((v: number, i) => Math.abs(v - drawn[i]!))) };
     }, channel);
   };

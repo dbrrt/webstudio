@@ -132,7 +132,8 @@ pub const Sampler = struct {
         };
     }
 
-    pub fn read(s: *const Sampler, r: Rect, out: []u8) void {
+    /// In 8 or 16 bits.
+    pub fn read(s: *const Sampler, comptime T: type, r: Rect, out: []T) void {
         const p = s.p;
         const n = s.n;
         const total: f64 = @floatFromInt(n * n);
@@ -155,14 +156,19 @@ pub const Sampler = struct {
             };
             const o = (yi * @as(usize, @intCast(r.w)) + xi) * p.bpp;
             if (p.bpp == 1) {
-                out[o] = @intFromFloat(@round(sum[0] / total));
+                out[o] = kept(T, sum[0] / total);
             } else {
-                for (0..3) |i| out[o + i] = if (sum[3] > 0) @intFromFloat(@round(@min(255, sum[i] / sum[3]))) else 0;
-                out[o + 3] = @intFromFloat(@round(sum[3] / total * 255));
+                for (0..3) |i| out[o + i] = if (sum[3] > 0) kept(T, sum[i] / sum[3]) else 0;
+                out[o + 3] = kept(T, sum[3] / total * 255);
             }
         };
     }
 };
+
+/// A value in 0..255 as it is stored.
+pub fn kept(comptime T: type, v: f64) T {
+    return @intFromFloat(@round(std.math.clamp(v, 0, 255) * (std.math.maxInt(T) / 255)));
+}
 
 /// Whether a matrix only turns by right angles, mirrors, or moves by whole pixels.
 pub fn exact(m: Matrix) bool {
@@ -173,9 +179,9 @@ pub fn exact(m: Matrix) bool {
 
 /// Rearranges pixels without changing any.
 pub fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
-    var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
+    var out: Plane = .{ .bpp = p.bpp, .fill = p.fill, .deep = p.deep };
     errdefer out.deinit(gpa);
-    const buf = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
+    const buf = try gpa.alloc(u16, tile.size * tile.size * @as(usize, p.bpp));
     defer gpa.free(buf);
     const step = [4]isize{ @intFromFloat(m.a), @intFromFloat(m.b), @intFromFloat(m.c), @intFromFloat(m.d) };
     var it = p.tiles.iterator();
@@ -188,7 +194,9 @@ pub fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
         // Where the first pixel goes, inside the target.
         const left: isize = if (step[0] + step[2] < 0) tile.size - 1 else 0;
         const top: isize = if (step[1] + step[3] < 0) tile.size - 1 else 0;
-        const data = e.value_ptr.*.data;
+        const data = try gpa.alloc(u16, buf.len);
+        defer gpa.free(data);
+        p.readWide(.{ .x = e.key_ptr.x * tile.size, .y = e.key_ptr.y * tile.size, .w = tile.size, .h = tile.size }, data);
         for (0..tile.size) |j| for (0..tile.size) |i| {
             const px = left + step[0] * @as(isize, @intCast(i)) + step[2] * @as(isize, @intCast(j));
             const py = top + step[1] * @as(isize, @intCast(i)) + step[3] * @as(isize, @intCast(j));
@@ -196,7 +204,7 @@ pub fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
             const from = j * tile.size + i;
             if (p.bpp == 4) buf[o * 4 ..][0..4].* = data[from * 4 ..][0..4].* else buf[o] = data[from];
         };
-        try out.write(gpa, to, buf);
+        try out.writeWide(gpa, to, buf);
     }
     out.trim(gpa);
     return out;
@@ -204,15 +212,18 @@ pub fn rearrange(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
 
 pub fn resample(gpa: Allocator, p: *const Plane, m: Matrix) !Plane {
     if (exact(m)) return rearrange(gpa, p, m);
-    var out: Plane = .{ .bpp = p.bpp, .fill = p.fill };
+    var out: Plane = .{ .bpp = p.bpp, .fill = p.fill, .deep = p.deep };
     errdefer out.deinit(gpa);
+    const buf = try gpa.alloc(u16, tile.size * tile.size * @as(usize, p.bpp));
+    defer gpa.free(buf);
     const s = try Sampler.init(p, m) orelse return out;
     var ty: i32 = @intFromFloat(@floor(s.lo[1] / tile.size));
     while (@as(f64, @floatFromInt(ty * tile.size)) < s.hi[1]) : (ty += 1) {
         var tx: i32 = @intFromFloat(@floor(s.lo[0] / tile.size));
         while (@as(f64, @floatFromInt(tx * tile.size)) < s.hi[0]) : (tx += 1) {
-            const t = try out.writable(gpa, .{ .x = tx, .y = ty });
-            s.read(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size }, t.data);
+            const r: Rect = .{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size };
+            s.read(u16, r, buf);
+            try out.writeWide(gpa, r, buf);
         }
     }
     out.trim(gpa);
@@ -232,12 +243,12 @@ pub fn bilinear(p: *const Plane, x: f64, y: f64) [4]f64 {
         const px = ix + @as(i32, @intCast(i));
         const py = iy + @as(i32, @intCast(j));
         if (p.bpp == 1) {
-            r[0] += w * @as(f64, @floatFromInt(p.byte(px, py)));
+            r[0] += w * @as(f64, @floatFromInt(p.wideByte(px, py))) / 257;
             continue;
         }
-        const c = p.rgba(px, py);
-        const a = @as(f64, @floatFromInt(c[3])) / 255 * w;
-        for (0..3) |k| r[k] += @as(f64, @floatFromInt(c[k])) * a;
+        const c = p.wideRgba(px, py);
+        const a = @as(f64, @floatFromInt(c[3])) / 65535 * w;
+        for (0..3) |k| r[k] += @as(f64, @floatFromInt(c[k])) / 257 * a;
         r[3] += a;
     };
     return r;
@@ -259,7 +270,7 @@ pub fn nodes(gpa: Allocator, d: *Document, id: u32, m: Matrix) !void {
             moved.matrix = s.matrix.then(local);
             drawn = moved.matrix;
             // Fill layers follow when the canvas has its new size.
-            break :blk if (s.what == .cover) try n.pixels.clone(gpa) else try source.render(gpa, moved);
+            break :blk if (s.what == .cover) try n.pixels.clone(gpa) else try source.renderAs(gpa, moved, d.deep);
         } else try resample(gpa, &n.pixels, local);
         for ([2]*?Plane{ &n.mask, &n.filter_mask }) |place| if (place.*) |*mask| {
             const mk = resample(gpa, mask, local) catch |e| {

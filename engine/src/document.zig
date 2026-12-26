@@ -199,6 +199,16 @@ pub const Node = struct {
         return c;
     }
 
+    /// Drops what is drawn from the pixels, so that all of it is drawn again.
+    pub fn forget(n: *Node, gpa: Allocator) void {
+        if (n.result) |*r| r.deinit(gpa);
+        if (n.drawn) |*s| s.deinit(gpa);
+        if (n.flat) |*f| f.deinit(gpa);
+        n.result = null;
+        n.drawn = null;
+        n.flat = null;
+    }
+
     pub fn clearFilters(n: *Node, gpa: Allocator) void {
         gpa.free(n.filters);
         n.filters = &.{};
@@ -293,6 +303,17 @@ pub const Document = struct {
     slices: std.ArrayList(Slice) = .empty,
     /// Photo information, see `exif.zig`. Owned.
     info: []u8 = &.{},
+    /// Whether layers and masks keep 16 bits. Selections always have 8.
+    deep: bool = false,
+
+    /// Gives every layer and mask the document's number of bits.
+    pub fn settle(d: *Document, gpa: Allocator) !void {
+        for (d.nodes.items) |*n| {
+            // `source.refresh` draws fill layers again when this differs.
+            if (n.source == null or n.source.?.what != .cover) try n.pixels.setDeep(gpa, d.deep);
+            for ([2]*?Plane{ &n.mask, &n.filter_mask }) |m| if (m.*) |*p| try p.setDeep(gpa, d.deep);
+        }
+    }
 
     pub fn deinit(d: *Document, gpa: Allocator) void {
         for (d.nodes.items) |*n| n.deinit(gpa);
@@ -482,6 +503,7 @@ pub const Document = struct {
             pos = i + 1;
         }
         var n: Node = .{ .id = d.next_id, .parent = parent, .kind = kind, .name = try gpa.dupe(u8, name) };
+        n.pixels.deep = d.deep;
         errdefer n.deinit(gpa);
         if (d.active != 0) if (d.above(pos - 1)) |j| {
             n.clip = d.nodes.items[j].clip and d.base(j) != null;

@@ -135,7 +135,10 @@ pub const Change = struct {
     /// Returns whether the copy is finished.
     pub fn step(c: *Change, gpa: Allocator) doc.Error!bool {
         if (c.effects) |*e| return e.step(gpa, &c.doc);
-        if (try c.work.step(gpa, &c.doc)) c.effects = .{};
+        if (try c.work.step(gpa, &c.doc)) {
+            try c.doc.settle(gpa);
+            c.effects = .{};
+        }
         return false;
     }
 };

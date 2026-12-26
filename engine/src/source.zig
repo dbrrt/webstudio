@@ -133,16 +133,16 @@ pub fn refresh(gpa: Allocator, d: *doc.Document) doc.Error!void {
         const s = n.source orelse continue;
         if (s.what != .cover) continue;
         const now: Covered = .{ .area = .{ .x = -n.x, .y = -n.y, .w = d.w, .h = d.h }, .matrix = s.matrix, .cover = s.what.cover };
-        if (n.covered) |c| if (std.meta.eql(c, now)) continue;
-        const px = try drawCover(gpa, now, if (n.table) |*p| p else null);
+        if (n.covered) |c| if (std.meta.eql(c, now) and n.pixels.deep == d.deep) continue;
+        const px = try drawCover(gpa, now, if (n.table) |*p| p else null, d.deep);
         n.pixels.deinit(gpa);
         n.pixels = px;
         n.covered = now;
     }
 }
 
-fn drawCover(gpa: Allocator, c: Covered, table: ?*const Plane) doc.Error!Plane {
-    var out: Plane = .{ .bpp = 4 };
+fn drawCover(gpa: Allocator, c: Covered, table: ?*const Plane, deep: bool) doc.Error!Plane {
+    var out: Plane = .{ .bpp = 4, .deep = deep };
     errdefer out.deinit(gpa);
     const v = c.cover;
     const inv = c.matrix.inverse() orelse return error.InvalidParams;
@@ -188,10 +188,12 @@ fn drawCover(gpa: Allocator, c: Covered, table: ?*const Plane) doc.Error!Plane {
                 ways[known] = .{ .part = part, .tile = t };
                 known += 1;
             }
+            if (deep and v.kind == .gradient) try t.deepen(gpa);
             for (0..@intCast(r.h)) |j| for (0..@intCast(r.w)) |i| {
                 const x = r.x + @as(i32, @intCast(i));
                 const y = r.y + @as(i32, @intCast(j));
-                const o = t.data[@as(usize, @intCast((y - all.y) * tile.size + x - all.x)) * 4 ..][0..4];
+                const at = @as(usize, @intCast((y - all.y) * tile.size + x - all.x)) * 4;
+                const o = t.data[at..][0..4];
                 if (v.kind == .solid) {
                     o.* = flat;
                     continue;
@@ -199,9 +201,10 @@ fn drawCover(gpa: Allocator, c: Covered, table: ?*const Plane) doc.Error!Plane {
                 const q = inv.map(@as(f64, @floatFromInt(x)) + 0.5, @as(f64, @floatFromInt(y)) + 0.5);
                 if (v.kind == .gradient) {
                     const k = g.part(.{ @floatCast(q[0]), @floatCast(q[1]) });
-                    o[0..3].* = g.mix(k);
-                    o[3] = @intFromFloat(@round(255 * (v.opacity + (v.end_opacity - v.opacity) * k)));
-                    if (o[3] == 0) o.* = @splat(0);
+                    const a4 = tile.stored(255 * (v.opacity + (v.end_opacity - v.opacity) * k));
+                    const rgb = g.mix(k);
+                    for (0..3) |q3| t.set(at + q3, if (a4 == 0) 0 else tile.stored(rgb[q3]));
+                    t.set(at + 3, a4);
                 } else {
                     const px: i32 = @intFromFloat(@floor(@mod(q[0], @as(f64, @floatFromInt(w)))));
                     const py: i32 = @intFromFloat(@floor(@mod(q[1], @as(f64, @floatFromInt(h)))));
@@ -247,8 +250,13 @@ pub const Source = struct {
 
 /// Draws a description. The caller owns the plane.
 pub fn render(gpa: Allocator, s: Source) doc.Error!Plane {
+    return renderAs(gpa, s, false);
+}
+
+/// The same with 16 bits where `deep` is set.
+pub fn renderAs(gpa: Allocator, s: Source, deep: bool) doc.Error!Plane {
     if (!s.valid()) return error.InvalidParams;
-    var out: Plane = .{ .bpp = 4 };
+    var out: Plane = .{ .bpp = 4, .deep = deep };
     errdefer out.deinit(gpa);
     var path: raster.Path = .{};
     defer path.deinit(gpa);
@@ -431,20 +439,24 @@ fn put(gpa: Allocator, out: *Plane, cover: []const f32, left: ?[]const f32, r: R
             for (0..@intCast(c.h)) |y| for (0..@intCast(c.w)) |x| {
                 const i = (@as(usize, @intCast(c.y - r.y)) + y) * w + @as(usize, @intCast(c.x - r.x)) + x;
                 var k = cover[i];
-                var mix = color;
+                var mix: [3]f32 = undefined;
+                for (&mix, color) |*o, b| o.* = @floatFromInt(b);
                 if (fade) |f| {
                     const p = f.back.map(@as(f64, @floatFromInt(c.x + @as(i32, @intCast(x)))) + 0.5, @as(f64, @floatFromInt(c.y + @as(i32, @intCast(y)))) + 0.5);
                     const q = f.g.part(.{ @floatCast(p[0]), @floatCast(p[1]) });
-                    for (&mix, f.g.mix(q)) |*o, b| o.* = b;
+                    mix = f.g.mix(q);
                     k *= f.opacity[0] + (f.opacity[1] - f.opacity[0]) * q;
                 }
                 if (k < 1.0 / 512.0) continue;
-                if (t == null) t = try out.writable(gpa, .{ .x = tx, .y = ty });
-                const px = t.?.data[((@as(usize, @intCast(c.y - ty * tile.size)) + y) * tile.size + @as(usize, @intCast(c.x - tx * tile.size)) + x) * 4 ..][0..4];
-                const below = @as(f32, @floatFromInt(px[3])) / 255 * if (left) |l| l[i] else 1 - k;
+                if (t == null) {
+                    t = try out.writable(gpa, .{ .x = tx, .y = ty });
+                    if (out.deep) try t.?.deepen(gpa);
+                }
+                const at = ((@as(usize, @intCast(c.y - ty * tile.size)) + y) * tile.size + @as(usize, @intCast(c.x - tx * tile.size)) + x) * 4;
+                const below = tile.value(t.?.wide(at + 3)) / 255 * if (left) |l| l[i] else 1 - k;
                 const a = k + below;
-                for (px[0..3], mix) |*o, v| o.* = @intFromFloat(@round((@as(f32, @floatFromInt(v)) * k + @as(f32, @floatFromInt(o.*)) * below) / a));
-                px[3] = @intFromFloat(@round(@min(1, a) * 255));
+                for (mix, at..) |v, o| t.?.set(o, tile.stored((v * k + tile.value(t.?.wide(o)) * below) / a));
+                t.?.set(at + 3, tile.stored(@min(1, a) * 255));
             };
         }
     }

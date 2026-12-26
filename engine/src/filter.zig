@@ -196,6 +196,35 @@ pub fn load(c: [4]u8) Px {
     return .{ @as(u16, c[0]) * a, @as(u16, c[1]) * a, @as(u16, c[2]) * a, a * 255 };
 }
 
+/// From 16 bits. The steps of a `Px` are nearly as fine, and 8-bit values give the same as in `load`.
+pub fn loadWide(c: [4]u16) Px {
+    const a: u64 = c[3];
+    var o: Px = undefined;
+    for (o[0..3], c[0..3]) |*q, v| q.* = @intCast((v * a + 257 * 257 / 2) / (257 * 257));
+    o[3] = @intCast((a * 255 + 128) / 257);
+    return o;
+}
+
+/// From values in 0..255 with fractions.
+fn loadFine(c: [4]f32) Px {
+    var o: Px = undefined;
+    for (o[0..3], c[0..3]) |*q, v| q.* = @intFromFloat(@round(std.math.clamp(v, 0, 255) * c[3]));
+    o[3] = @intFromFloat(@round(c[3] * 255));
+    return o;
+}
+
+/// The color without its alpha, times 255 like everything else; see `Filter.compares`.
+fn compared(c: [4]u16) Px {
+    if (c[3] == 0) return @splat(0);
+    var o: Px = undefined;
+    for (&o, c) |*q, v| q.* = @intCast((@as(u32, v) * 255 + 128) / 257);
+    return o;
+}
+
+fn fractions(c: [4]u16) [4]f32 {
+    return .{ tile.value(c[0]), tile.value(c[1]), tile.value(c[2]), tile.value(c[3]) };
+}
+
 /// Straight color in 0..255 and alpha in 0..1.
 fn straight(p: Px) [4]f32 {
     if (p[3] == 0) return .{ 0, 0, 0, 0 };
@@ -556,18 +585,15 @@ pub const Run = struct {
         const from = r.src.r;
         const w: usize = @intCast(from.w);
         const bpp: usize = p.bpp;
-        const row = try gpa.alloc(u8, w * bpp);
+        const row = try gpa.alloc(u16, w * bpp);
         defer gpa.free(row);
         const rows = advance(&r.at, @intCast(from.h), w);
         for (rows[0]..rows[1]) |y| {
-            p.read(.{ .x = from.x, .y = from.y + @as(i32, @intCast(y)), .w = from.w, .h = 1 }, row);
+            p.readWide(.{ .x = from.x, .y = from.y + @as(i32, @intCast(y)), .w = from.w, .h = 1 }, row);
             for (r.src.px[y * w ..][0..w], 0..) |*o, x| {
                 const v = row[x * bpp];
-                o.* = load(if (bpp == 1) .{ v, v, v, 255 } else row[x * 4 ..][0..4].*);
-                if (r.f.compares()) {
-                    const c = unload(o.*);
-                    o.* = .{ c[0], c[1], c[2], c[3] };
-                }
+                const c: [4]u16 = if (bpp == 1) .{ v, v, v, 65535 } else row[x * 4 ..][0..4].*;
+                o.* = if (r.f.compares()) compared(c) else loadWide(c);
             }
         }
     }
@@ -645,10 +671,10 @@ const Tap = struct { x: i32, y: i32, offset: isize };
 /// Writes the result in `r`, which lies within one tile.
 fn write(comptime kind: Kind, gpa: Allocator, selection: ?*const Plane, origin: [2]i32, p: *Plane, r: Rect, settings: anytype, src: *const Source, taps: []const Tap, frame: Rect) !void {
     const bpp: usize = p.bpp;
-    const work = try gpa.create(struct { px: [tile.size * tile.size * 4]u8, sel: [tile.size * tile.size]u8 });
+    const work = try gpa.create(struct { px: [tile.size * tile.size * 4]u16, sel: [tile.size * tile.size]u8 });
     defer gpa.destroy(work);
     const count: usize = @intCast(r.w * r.h);
-    p.read(r, work.px[0 .. count * bpp]);
+    p.readWide(r, work.px[0 .. count * bpp]);
     if (selection) |s| {
         s.read(.{ .x = r.x + origin[0], .y = r.y + origin[1], .w = r.w, .h = r.h }, work.sel[0..count]);
         if (std.mem.allEqual(u8, work.sel[0..count], 0)) return;
@@ -662,12 +688,12 @@ fn write(comptime kind: Kind, gpa: Allocator, selection: ?*const Plane, origin: 
         const k = work.sel[i];
         if (k == 0) continue;
         const v = work.px[i * bpp];
-        const old: [4]u8 = if (bpp == 1) .{ v, v, v, 255 } else work.px[i * 4 ..][0..4].*;
-        const new = result(kind, settings, src, taps, &state, old, x, y, origin[0], origin[1], frame);
-        const out = if (k == 255) unload(new) else mix(load(old), new, k);
+        const was: [4]u16 = if (bpp == 1) .{ v, v, v, 65535 } else work.px[i * 4 ..][0..4].*;
+        const new = result(kind, settings, src, taps, &state, fractions(was), x, y, origin[0], origin[1], frame);
+        const out = if (k == 255) unloadWide(new) else mixWide(loadWide(was), new, k);
         if (bpp == 1) work.px[i] = out[0] else work.px[i * 4 ..][0..4].* = out;
     };
-    try p.write(gpa, r, work.px[0 .. count * bpp]);
+    try p.writeWide(gpa, r, work.px[0 .. count * bpp]);
 }
 
 pub fn unload(p: Px) [4]u8 {
@@ -675,19 +701,32 @@ pub fn unload(p: Px) [4]u8 {
     return .{ byte(s[0]), byte(s[1]), byte(s[2]), byte(s[3] * 255) };
 }
 
+pub fn unloadWide(p: Px) [4]u16 {
+    const s = straight(p);
+    return .{ tile.stored(s[0]), tile.stored(s[1]), tile.stored(s[2]), tile.stored(s[3] * 255) };
+}
+
 /// `k` of `b` and the rest of `a`.
 pub fn mix(a: Px, b: Px, k: u8) [4]u8 {
+    return unload(between(a, b, k));
+}
+
+pub fn mixWide(a: Px, b: Px, k: u8) [4]u16 {
+    return unloadWide(between(a, b, k));
+}
+
+fn between(a: Px, b: Px, k: u8) Px {
     var o: Px = undefined;
     for (&o, a, b) |*q, x, y| q.* = @intCast((@as(u32, x) * (255 - k) + @as(u32, y) * k + 127) / 255);
-    return unload(o);
+    return o;
 }
 
 /// A color with the alpha of `old`.
-fn colored(c: [3]f32, old: [4]u8) Px {
-    return load(.{ byte(c[0]), byte(c[1]), byte(c[2]), old[3] });
+fn colored(c: [3]f32, old: [4]f32) Px {
+    return loadFine(.{ c[0], c[1], c[2], old[3] });
 }
 
-inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []const Tap, state: *const State(kind), old: [4]u8, x: i32, y: i32, ox: i32, oy: i32, frame: Rect) Px {
+inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []const Tap, state: *const State(kind), old: [4]f32, x: i32, y: i32, ox: i32, oy: i32, frame: Rect) Px {
     switch (kind) {
         .gaussian_blur, .box_blur, .pixelate => return src.px[src.index(x, y)],
         .motion_blur => {
@@ -703,7 +742,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             const soft = straight(src.at(x, y));
             var c: [3]f32 = undefined;
             for (&c, old[0..3], soft[0..3]) |*o, q, s| {
-                const b: f32 = @floatFromInt(q);
+                const b = q;
                 o.* = if (@abs(b - s) < v.threshold) b else b + (b - s) * v.amount / 100;
             }
             return colored(c, old);
@@ -711,7 +750,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
         .twirl, .pinch, .spherize, .ripple, .polar, .lens, .wave => {
             const fx = @as(f32, @floatFromInt(x)) + 0.5;
             const fy = @as(f32, @floatFromInt(y)) + 0.5;
-            var out = load(old);
+            var out = loadFine(old);
             if ((kind == .wave or inFrame(frame, x, y)) and warp.from(kind, v, frame, fx, fy) != null) {
                 // Several samples, because pixels can come from far apart.
                 var sum: F = @splat(0);
@@ -723,13 +762,13 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             }
             if (kind == .lens and v.vignette != 0) {
                 const k = warp.vignette(v.vignette, frame, fx, fy);
-                const c = unload(out);
-                out = colored(.{ @as(f32, @floatFromInt(c[0])) * k, @as(f32, @floatFromInt(c[1])) * k, @as(f32, @floatFromInt(c[2])) * k }, c);
+                const c = straight(out);
+                out = loadFine(.{ c[0] * k, c[1] * k, c[2] * k, c[3] * 255 });
             }
             return out;
         },
         .offset => {
-            if (!inFrame(frame, x, y)) return load(old);
+            if (!inFrame(frame, x, y)) return loadFine(old);
             return src.at(frame.x + @mod(x - frame.x - v.x, frame.w), frame.y + @mod(y - frame.y - v.y, frame.h));
         },
         .texture => {
@@ -737,12 +776,12 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             const k = if (v.kind == .grain) warp.random(@divFloor(at[0], @as(i32, @intFromFloat(@max(1, v.size / 100)))), @divFloor(at[1], @as(i32, @intFromFloat(@max(1, v.size / 100)))), v.seed) else warp.clouds(@as(f32, @floatFromInt(at[0])) / v.size, @as(f32, @floatFromInt(at[1])) / v.size, v.detail, v.kind == .ridges, v.seed);
             var c: [3]f32 = undefined;
             for (&c, v.from, v.to) |*o, a, b| o.* = @as(f32, @floatFromInt(a)) + (@as(f32, @floatFromInt(b)) - @as(f32, @floatFromInt(a))) * k;
-            return load(.{ byte(c[0]), byte(c[1]), byte(c[2]), 255 });
+            return loadFine(.{ c[0], c[1], c[2], 255 });
         },
         .halftone => {
             const fx = @as(f32, @floatFromInt(x + ox)) + 0.5;
             const fy = @as(f32, @floatFromInt(y + oy)) + 0.5;
-            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            const own: @Vector(3, f32) = old[0..3].*;
             const light: @Vector(3, f32) = if (v.color) own else @splat(@reduce(.Add, own * @Vector(3, f32){ 0.3, 0.59, 0.11 }));
             var c: [3]f32 = undefined;
             for (&c, @as([3]f32, light), 0..) |*o, l, i| {
@@ -760,16 +799,16 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             const k = if (v.way == .pattern) warp.order(x + ox, y + oy) else warp.random(x + ox, y + oy, 1);
             const top: f32 = @floatFromInt(v.levels - 1);
             var c: [3]f32 = undefined;
-            for (&c, old[0..3]) |*o, q| o.* = @min(top, @floor(@as(f32, @floatFromInt(q)) / 255 * top + k)) * 255 / top;
+            for (&c, old[0..3]) |*o, q| o.* = @min(top, @floor(q / 255 * top + k)) * 255 / top;
             return colored(c, old);
         },
-        .oil => return colored(state.common() orelse return load(old), old),
+        .oil => return colored(state.common() orelse return loadFine(old), old),
         .drawn_edges => {
-            var c = state.common() orelse return load(old);
+            var c = state.common() orelse return loadFine(old);
             var g: [2]f32 = .{ 0, 0 };
             for ([_][4]i32{ .{ -1, -1, 1, 1 }, .{ 0, -1, 0, 2 }, .{ 1, -1, -1, 1 }, .{ -1, 0, 2, 0 }, .{ 1, 0, -2, 0 }, .{ -1, 1, 1, -1 }, .{ 0, 1, 0, -2 }, .{ 1, 1, -1, -1 } }) |q| {
                 const p = src.at(x + q[0], y + q[1]);
-                const l = if (p[3] == 0) 0 else gray(p);
+                const l = if (p[3] == 0) 0 else gray(p) / 255;
                 g[0] += l * @as(f32, @floatFromInt(q[2]));
                 g[1] += l * @as(f32, @floatFromInt(q[3]));
             }
@@ -794,7 +833,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             const most: [4]f32 = hi;
             var c: [3]f32 = undefined;
             for (&c, old[0..3], soft[0..3], 0..) |*o, q, s, i| {
-                const b: f32 = @floatFromInt(q);
+                const b = q;
                 o.* = std.math.clamp(b + (b - s) * v.amount / 100, @min(b, least[i] - v.halo), @max(b, most[i] + v.halo));
             }
             return colored(c, old);
@@ -802,7 +841,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
         .high_pass => {
             const soft = straight(src.at(x, y));
             var c: [3]f32 = undefined;
-            for (&c, old[0..3], soft[0..3]) |*o, q, s| o.* = 128 + @as(f32, @floatFromInt(q)) - s;
+            for (&c, old[0..3], soft[0..3]) |*o, q, s| o.* = 128 + q - s;
             return colored(c, old);
         },
         .kernel => {
@@ -811,15 +850,14 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
                 if (w == 0) continue;
                 const q = src.at(x + @as(i32, @intCast(i % 5)) - 2, y + @as(i32, @intCast(i / 5)) - 2);
                 // Nothing has no color, so the pixel's own takes its place.
-                const c: @Vector(3, u16) = if (q[3] == 0) @as(@Vector(3, u8), old[0..3].*) else q[0..3].*;
-                sum += @as(@Vector(3, f32), @floatFromInt(c)) * @as(@Vector(3, f32), @splat(w));
+                sum += (if (q[3] == 0) @as(@Vector(3, f32), old[0..3].*) else plain(q)) * @as(@Vector(3, f32), @splat(w));
             }
             return colored(sum / @as(@Vector(3, f32), @splat(v.divisor)) + @as(@Vector(3, f32), @splat(v.add)), old);
         },
         .reduce_noise => {
             // Lightness is averaged where it is similar, and color over a wider range of lightness.
             const shares: @Vector(3, f32) = .{ 0.3, 0.59, 0.11 };
-            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            const own: @Vector(3, f32) = old[0..3].*;
             const light = @reduce(.Add, own * shares);
             const near = @max(0.01, v.strength);
             var sum: f32 = 0;
@@ -829,7 +867,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             for (0..49) |i| {
                 const q = src.at(x + @as(i32, @intCast(i % 7)) - 3, y + @as(i32, @intCast(i / 7)) - 3);
                 if (q[3] == 0) continue;
-                const c: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u16), q[0..3].*));
+                const c = plain(q);
                 const l = @reduce(.Add, c * shares);
                 const far = @abs(l - light);
                 const k = @max(0, 1 - far / near);
@@ -839,7 +877,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
                 tint += (c - @as(@Vector(3, f32), @splat(l))) * @as(@Vector(3, f32), @splat(m));
                 tints += m;
             }
-            if (total == 0) return load(old);
+            if (total == 0) return loadFine(old);
             const mine = own - @as(@Vector(3, f32), @splat(light));
             const calm = tint / @as(@Vector(3, f32), @splat(tints));
             return colored(@as(@Vector(3, f32), @splat(sum / total)) + mine + (calm - mine) * @as(@Vector(3, f32), @splat(v.color / 100)), old);
@@ -852,10 +890,10 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             // Powers leave black and white as they are, and keep the order of tones.
             const up = 1 / (1 + 1.5 * dark * dark * v.shadows / 100);
             const down = 1 / (1 + 1.5 * bright * bright * v.highlights / 100);
-            if (up == 1 and down == 1) return load(old);
+            if (up == 1 and down == 1) return loadFine(old);
             var c: [3]f32 = undefined;
             for (&c, old[0..3]) |*o, q| {
-                const lifted = std.math.pow(f32, @as(f32, @floatFromInt(q)) / 255, up);
+                const lifted = std.math.pow(f32, q / 255, up);
                 o.* = 255 * (1 - std.math.pow(f32, 1 - lifted, down));
             }
             return colored(c, old);
@@ -866,7 +904,7 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             var c: [3]f32 = undefined;
             for (&c, old[0..3], 0..) |*o, q, i| {
                 const part: u16 = @truncate(bits >> @intCast(if (v.gray) 0 else i * 16));
-                o.* = @as(f32, @floatFromInt(q)) + (@as(f32, @floatFromInt(part)) / 65535 - 0.5) * 5.1 * v.amount;
+                o.* = q + (@as(f32, @floatFromInt(part)) / 65535 - 0.5) * 5.1 * v.amount;
             }
             return colored(c, old);
         },
@@ -876,23 +914,23 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
             const around = @divFloor(v.radius, skip) * skip;
             var sum: @Vector(3, f32) = @splat(0);
             var total: f32 = 0;
-            const own: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), old[0..3].*));
+            const own: @Vector(3, f32) = old[0..3].*;
             var j = -around;
             while (j <= around) : (j += skip) {
                 var i = -around;
                 while (i <= around) : (i += skip) {
                     const q = src.at(x + i, y + j);
                     if (q[3] == 0) continue;
-                    const c: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u16), q[0..3].*));
+                    const c = plain(q);
                     const k = 1 - @reduce(.Max, @abs(c - own)) / v.threshold;
                     if (k <= 0) continue;
                     sum += c * @as(@Vector(3, f32), @splat(k));
                     total += k;
                 }
             }
-            return if (total == 0) load(old) else colored(sum / @as(@Vector(3, f32), @splat(total)), old);
+            return if (total == 0) loadFine(old) else colored(sum / @as(@Vector(3, f32), @splat(total)), old);
         },
-        .median => return if (state.count == 0) load(old) else colored(state.middle(), old),
+        .median => return if (state.count == 0) loadFine(old) else colored(state.middle(), old),
         .lens_blur => return state.mean(),
         .radial_blur => {
             const cx = @as(f32, @floatFromInt(frame.x)) + @as(f32, @floatFromInt(frame.w)) * v.x / 100;
@@ -939,6 +977,11 @@ inline fn result(comptime kind: Kind, v: anytype, src: *const Source, taps: []co
     }
 }
 
+/// The color of a pixel as `Filter.compares` wants it, in 0..255.
+fn plain(p: Px) @Vector(3, f32) {
+    return @as(@Vector(3, f32), @floatFromInt(@as(@Vector(3, u16), p[0..3].*))) / @as(@Vector(3, f32), @splat(255));
+}
+
 fn gray(p: Px) f32 {
     return (0.3 * @as(f32, @floatFromInt(p[0])) + 0.59 * @as(f32, @floatFromInt(p[1])) + 0.11 * @as(f32, @floatFromInt(p[2]))) / 255;
 }
@@ -975,7 +1018,7 @@ const Common = struct {
 
     fn put(s: *Common, q: Px, levels: u32, comptime add: bool) void {
         if (q[3] == 0) return;
-        const l = (@as(u32, q[0]) * 30 + @as(u32, q[1]) * 59 + @as(u32, q[2]) * 11) / 100;
+        const l = (@as(u32, q[0]) * 30 + @as(u32, q[1]) * 59 + @as(u32, q[2]) * 11) / 25500;
         const i = l * levels / 256;
         if (add) s.count[i] += 1 else s.count[i] -= 1;
         for (&s.sum[i], q[0..3]) |*o, c| {
@@ -1007,7 +1050,7 @@ const Common = struct {
         };
         if (s.count[best] == 0) return null;
         var c: [3]f32 = undefined;
-        for (&c, s.sum[best]) |*o, v| o.* = @as(f32, @floatFromInt(v)) / @as(f32, @floatFromInt(s.count[best]));
+        for (&c, s.sum[best]) |*o, v| o.* = @as(f32, @floatFromInt(v)) / @as(f32, @floatFromInt(s.count[best] * 255));
         return c;
     }
 };
@@ -1060,6 +1103,8 @@ const Disc = struct {
 /// do not count.
 const Histogram = struct {
     bins: [3][256]u16 = @splat(@splat(0)),
+    /// What the values in each bin add up to, because they are finer than the bins.
+    sums: [3][256]u32 = @splat(@splat(0)),
     count: u32 = 0,
     /// The last middle of each channel, and how many counts lie below it.
     mid: [3]usize = @splat(0),
@@ -1072,8 +1117,10 @@ const Histogram = struct {
             const c = if (inside) src.px[src.index(x, j)] else src.at(x, j);
             if (c[3] == 0) continue;
             for (0..3) |i| {
-                if (add) h.bins[i][c[i]] += 1 else h.bins[i][c[i]] -= 1;
-                if (c[i] < h.mid[i]) {
+                const bin = (@as(usize, c[i]) + 127) / 255;
+                if (add) h.bins[i][bin] += 1 else h.bins[i][bin] -= 1;
+                if (add) h.sums[i][bin] += c[i] else h.sums[i][bin] -= c[i];
+                if (bin < h.mid[i]) {
                     if (add) h.below[i] += 1 else h.below[i] -= 1;
                 }
             }
@@ -1106,6 +1153,8 @@ const Histogram = struct {
     }
 
     fn middle(h: *const Histogram) [3]f32 {
-        return .{ @floatFromInt(h.mid[0]), @floatFromInt(h.mid[1]), @floatFromInt(h.mid[2]) };
+        var c: [3]f32 = undefined;
+        for (&c, &h.bins, &h.sums, h.mid) |*o, *b, *s, m| o.* = @as(f32, @floatFromInt(s[m])) / @as(f32, @floatFromInt(@as(u32, b[m]) * 255));
+        return c;
     }
 };

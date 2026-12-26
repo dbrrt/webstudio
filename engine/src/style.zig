@@ -350,6 +350,7 @@ pub const Update = struct {
                 } else s;
                 if (half.none()) return u.next(gpa);
                 if (u.part == .face and drawn.face == null) drawn.face = .{ .bpp = 4 };
+                if (u.part == .face) drawn.face.?.deep = n.shown().deep;
                 for ([2][2]*const Plane{ .{ n.shown(), &drawn.from[i] }, .{ &drawn.from[i], n.shown() } }) |p| {
                     var it = p[0].tiles.iterator();
                     while (it.next()) |e| {
@@ -438,15 +439,14 @@ fn difference(a: *const Plane, b: *const Plane, key: tile.Key, colors: bool) ?Re
     const q = b.tiles.get(key);
     var lo: [2]usize = @splat(size);
     var hi: [2]usize = @splat(0);
+    const plain = (p == null or p.?.low.len == 0) and (q == null or q.?.low.len == 0);
     for (0..size) |y| {
         const from = y * size * 4;
-        const u: ?[]const u8 = if (p) |t| t.data[from..][0 .. size * 4] else null;
-        const v: ?[]const u8 = if (q) |t| t.data[from..][0 .. size * 4] else null;
-        if (u != null and v != null and std.mem.eql(u8, u.?, v.?)) continue;
+        if (p != null and q != null and plain and std.mem.eql(u8, p.?.data[from..][0 .. size * 4], q.?.data[from..][0 .. size * 4])) continue;
         for (0..size) |x| {
-            const c: [4]u8 = if (u) |r| r[x * 4 ..][0..4].* else @splat(0);
-            const e: [4]u8 = if (v) |r| r[x * 4 ..][0..4].* else @splat(0);
-            if (if (colors) std.mem.eql(u8, &c, &e) else c[3] == e[3]) continue;
+            const c = pixel(p, from + x * 4);
+            const e = pixel(q, from + x * 4);
+            if (if (colors) std.mem.eql(u16, &c, &e) else c[3] == e[3]) continue;
             lo = .{ @min(lo[0], x), @min(lo[1], y) };
             hi = .{ @max(hi[0], x + 1), y + 1 };
         }
@@ -458,6 +458,11 @@ fn difference(a: *const Plane, b: *const Plane, key: tile.Key, colors: bool) ?Re
         .w = @intCast(hi[0] - lo[0]),
         .h = @intCast(hi[1] - lo[1]),
     };
+}
+
+fn pixel(t: ?*const tile.Tile, i: usize) [4]u16 {
+    const v = t orelse return @splat(0);
+    return .{ v.wide(i), v.wide(i + 1), v.wide(i + 2), v.wide(i + 3) };
 }
 
 const Effect = enum { shadow, glow, inner_glow, inner_shadow, bevel, stroke };
@@ -485,7 +490,8 @@ const Area = struct {
     /// Whether every pixel has the same alpha, which makes most steps trivial.
     even: bool = true,
     alpha: []u8,
-    bytes: []u8,
+    /// In 16 bits, which the planes behind the pixels round to 8.
+    bytes: []u16,
     px: []filter.Px = &.{},
     /// Behind the pixels, colors go up to 255. On them, they go up to 1, as in the compositor.
     outs: [3][][4]f32 = @splat(&.{}),
@@ -502,7 +508,7 @@ const Area = struct {
         const h: usize = @intCast(r.h + 2 * pad);
         const inner: [2]usize = .{ @intCast(r.w), @intCast(r.h) };
         const alpha = try memory.allocator().alloc(u8, w * h);
-        const bytes = try memory.allocator().alloc(u8, inner[0] * inner[1] * 4);
+        const bytes = try memory.allocator().alloc(u16, inner[0] * inner[1] * 4);
         return .{ .memory = memory, .part = part, .r = r, .pad = pad, .w = w, .h = h, .inner = inner, .alpha = alpha, .bytes = bytes };
     }
 
@@ -717,11 +723,12 @@ const Area = struct {
         for (rows[0]..rows[1]) |y| {
             const line = a.bytes[y * width * 4 ..][0 .. width * 4];
             const py = a.r.y + @as(i32, @intCast(y));
-            n.shown().read(.{ .x = a.r.x, .y = py, .w = a.r.w, .h = 1 }, line);
-            for (std.mem.bytesAsSlice([4]u8, line), a.outs[0][y * width ..][0..width], 0..) |p, *o, x| {
+            n.shown().readWide(.{ .x = a.r.x, .y = py, .w = a.r.w, .h = 1 }, line);
+            for (a.outs[0][y * width ..][0..width], 0..) |*o, x| {
+                const p = line[x * 4 ..][0..4];
                 if (p[3] == 0) continue;
                 const px = a.r.x + @as(i32, @intCast(x));
-                const c = unit(.{ p[0], p[1], p[2] });
+                const c = [3]f32{ tile.value(p[0]) / 255, tile.value(p[1]) / 255, tile.value(p[2]) / 255 };
                 o.* = .{ c[0] * n.fill, c[1] * n.fill, c[2] * n.fill, n.fill };
                 if (s.pattern) |v| {
                     const i: usize = @intCast(@mod(py, @as(i32, v.size[1])) * v.size[0] + @mod(px, @as(i32, v.size[0])));
@@ -789,10 +796,11 @@ const Area = struct {
             const i = y * width + x;
             const p = a.outs[a.plane][i];
             const o = a.bytes[i * 4 ..][0..4];
-            const pad: usize = @intCast(a.pad);
-            const own: f32 = if (face) @floatFromInt(a.alpha[(y + pad) * a.w + x + pad]) else 255;
-            for (0..3) |c| o[c] = if (p[3] > 0) @intFromFloat(@round(std.math.clamp(p[c] / p[3] * scale, 0, 255))) else 0;
-            o[3] = @intFromFloat(@round(@min(1, p[3]) * own));
+            // The alpha of the pixels is still there from `plain`.
+            const own: f32 = if (face) tile.value(o[3]) else 255;
+            for (0..3) |c| o[c] = if (p[3] > 0) tile.stored(p[c] / p[3] * scale) else 0;
+            o[3] = tile.stored(@min(1, p[3]) * own);
+            if (!face) o.* = tile.widened(tile.narrowed(o.*));
             if (o[3] == 0) o.* = @splat(0);
         };
     }
@@ -809,12 +817,13 @@ const Area = struct {
                 const from = (@as(usize, @intCast(part.y - r.y)) * a.inner[0] + @as(usize, @intCast(part.x - r.x))) * 4;
                 const n4 = @as(usize, @intCast(part.w)) * 4;
                 var empty = true;
-                for (0..@intCast(part.h)) |y| empty = empty and std.mem.allEqual(u8, a.bytes[from + y * a.inner[0] * 4 ..][0..n4], 0);
+                for (0..@intCast(part.h)) |y| empty = empty and std.mem.allEqual(u16, a.bytes[from + y * a.inner[0] * 4 ..][0..n4], 0);
                 if (empty and !plane.tiles.contains(key)) continue;
                 const t = try plane.writable(gpa, key);
                 const at = (@as(usize, @intCast(part.y - ty * tile.size)) * tile.size + @as(usize, @intCast(part.x - tx * tile.size))) * 4;
-                for (0..@intCast(part.h)) |y| @memcpy(t.data[at + y * tile.size * 4 ..][0..n4], a.bytes[from + y * a.inner[0] * 4 ..][0..n4]);
-                if (empty and std.mem.allEqual(u8, t.data, 0)) drop(gpa, plane, key);
+                if (plane.deep) try t.deepen(gpa);
+                for (0..@intCast(part.h)) |y| t.putWide(at + y * tile.size * 4, a.bytes[from + y * a.inner[0] * 4 ..][0..n4]);
+                if (empty and std.mem.allEqual(u8, t.whole(), 0)) drop(gpa, plane, key);
             }
         }
     }

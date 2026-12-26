@@ -28,6 +28,7 @@ const Session = @import("session.zig").Session;
 test {
     _ = @import("abi.zig");
     _ = @import("psd_tests.zig");
+    _ = @import("deep_tests.zig");
 }
 
 fn run(s: *Session, comptime name: []const u8, params: anytype) !void {
@@ -79,14 +80,14 @@ test "coarse tiles average color by its alpha" {
     defer p.deinit(gpa);
     try p.write(gpa, .{ .x = -512, .y = 256, .w = 2, .h = 1 }, &.{ 200, 100, 0, 255, 0, 0, 255, 0 });
     var out: [tile.size * tile.size * 4]u8 = undefined;
-    p.coarse(.{ .x = -1, .y = 0 }, 1, &out);
+    p.coarse(u8, .{ .x = -1, .y = 0 }, 1, &out);
     try t.expectEqual([4]u8{ 50, 25, 0, 64 }, out[128 * tile.size * 4 ..][0..4].*);
     try t.expectEqual([4]u8{ 0, 0, 0, 0 }, out[0..4].*);
     var m: tile.Plane = .{ .bpp = 1, .fill = 255 };
     defer m.deinit(gpa);
     const zeros: [16 * 16]u8 = @splat(0);
     try m.write(gpa, .{ .x = 256 * 15, .y = 0, .w = 16, .h = 16 }, &zeros);
-    m.coarse(.{ .x = 0, .y = 0 }, 4, out[0 .. tile.size * tile.size]);
+    m.coarse(u8, .{ .x = 0, .y = 0 }, 4, out[0 .. tile.size * tile.size]);
     try t.expectEqual(0, out[240]);
     try t.expectEqual(255, out[241]);
     try t.expectEqual(255, out[0]);
@@ -2864,16 +2865,16 @@ test "adjustments" {
     try t.expectEqual(200, k[128]);
     for (1..256) |i| try t.expect(k[i] >= k[i - 1]);
     const h: adj.Adjustment = .{ .hue_saturation = .{ .hue = 120 } };
-    const g = h.apply(&identity, .{ 1, 0, 0 });
+    const g = h.apply(&(adj.Adjustment{ .levels = .{} }).fine(), .{ 1, 0, 0 });
     try t.expectApproxEqAbs(1, g[1], 1e-5);
     try t.expectApproxEqAbs(0, g[0], 1e-5);
 
     var s = try new(4, 4, .{ 100, 100, 100 });
     defer s.deinit();
-    const before = cur(&s).nodes.items[0].pixels.at(0, 0).?.ptr;
+    const before = cur(&s).nodes.items[0].pixels.tiles.get(.{ .x = 0, .y = 0 }).?.data.ptr;
     try run(&s, "layer.add_adjustment", .{ .settings = .{ .levels = .{ .in_white = 200 } } });
     try t.expectEqual([4]u8{ 128, 128, 128, 255 }, try pixel(&s, 0, 0));
-    try t.expectEqual(before, cur(&s).nodes.items[0].pixels.at(0, 0).?.ptr);
+    try t.expectEqual(before, cur(&s).nodes.items[0].pixels.tiles.get(.{ .x = 0, .y = 0 }).?.data.ptr);
     try run(&s, "layer.delete", .{ .id = 2 });
     try t.expectEqual([4]u8{ 100, 100, 100, 255 }, try pixel(&s, 0, 0));
 }
@@ -3257,7 +3258,7 @@ test "gradient maps can have colors in between" {
 test "warmth and tint change the light" {
     const f: adj.Adjustment = .{ .photo_filter = .{ .color = .{ 236, 138, 0 }, .density = 60 } };
     const c: bl.Rgb = .{ 0.3, 0.5, 0.6 };
-    const colored = f.apply(&tones(f), c);
+    const colored = f.apply(&f.fine(), c);
     try t.expectApproxEqAbs(bl.lum(c), bl.lum(colored), 1e-4);
     try t.expect(colored[0] > c[0] and colored[2] < c[2]);
     try t.expect(!(adj.Adjustment{ .photo_filter = .{ .color = .{ 256, 0, 0 } } }).valid());
@@ -3302,7 +3303,7 @@ test "adjustments that mix channels" {
         .{ .{ .channel_mixer = .{ .red_red = 0, .red_blue = 100, .blue_blue = 0, .blue_red = 100 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.9, 0.5, 0.2 } },
         .{ .{ .channel_mixer = .{ .green_red = 50, .green_add = -10, .blue_blue = 200 } }, .{ 0.2, 0.5, 0.9 }, .{ 0.2, 0.5, 1 } },
     }) |c| {
-        const table = tones(c[0]);
+        const table = c[0].fine();
         const out = c[0].apply(&table, c[1]);
         for (out, c[2]) |a, b| try t.expectApproxEqAbs(b, a, 0.003);
     }

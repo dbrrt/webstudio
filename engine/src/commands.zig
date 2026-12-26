@@ -146,6 +146,7 @@ const FromLayer = struct { id: u32, from: paint.Target = .pixels, combine: selec
 const CopySelection = struct { id: u32, cut: bool = false };
 /// Clockwise, in right angles.
 const Rotate = struct { turns: u32 };
+const Depth = struct { bits: enum(u8) { eight = 8, sixteen = 16 } };
 const Flip = struct { axis: enum { horizontal, vertical } };
 
 fn command(comptime name: []const u8, comptime title: []const u8, comptime func: anytype) type {
@@ -172,6 +173,7 @@ const registry = .{
     command("guides.set", "Change guides", setGuides),
     command("slices.set", "Change slices", setSlices),
     command("slices.add_selection", "Add slice", sliceSelection),
+    command("document.set_depth", "Bits per channel", setDepth),
     command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
@@ -578,6 +580,21 @@ fn flipImage(gpa: Allocator, d: *Document, p: Flip) doc.Error!void {
         .horizontal => .{ .a = -1, .e = @floatFromInt(d.w) },
         .vertical => .{ .d = -1, .f = @floatFromInt(d.h) },
     });
+}
+
+/// With 16 bits, later changes keep finer steps. With 8, what is there is rounded.
+fn setDepth(gpa: Allocator, d: *Document, p: Depth) doc.Error!void {
+    if (d.deep == (p.bits == .sixteen)) return;
+    d.deep = p.bits == .sixteen;
+    for (d.nodes.items) |*n| {
+        // Everything that is drawn from something else is drawn again.
+        if (n.source) |s| if (s.what != .cover) {
+            const px = try source.renderAs(gpa, s, d.deep);
+            n.pixels.deinit(gpa);
+            n.pixels = px;
+        };
+        n.forget(gpa);
+    }
 }
 
 fn flatten(gpa: Allocator, d: *Document, _: None) doc.Error!Work {
@@ -1182,10 +1199,10 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
     const n = try d.node(p.id);
     if (p.cut and n.lock_alpha) return error.AlphaLocked;
     if (n.kind != .pixel) return error.NotPaintable;
-    var out: tile.Plane = .{ .bpp = 4 };
+    var out: tile.Plane = .{ .bpp = 4, .deep = d.deep };
     errdefer out.deinit(gpa);
     const area = tile.size * tile.size;
-    const buf = try gpa.create(struct { px: [area * 4]u8, sel: [area]u8, mask: [area]u8 });
+    const buf = try gpa.create(struct { px: [area * 4]u16, sel: [area]u8, mask: [area]u16 });
     defer gpa.destroy(buf);
     const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
     // Cutting replaces tiles, so their places are listed first.
@@ -1200,20 +1217,23 @@ fn copySelection(gpa: Allocator, d: *Document, p: CopySelection) doc.Error!void 
         const r: tile.Rect = .{ .x = key.x * tile.size, .y = key.y * tile.size, .w = tile.size, .h = tile.size };
         s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, &buf.sel);
         if (std.mem.allEqual(u8, &buf.sel, 0)) continue;
-        n.shown().read(r, &buf.px);
-        if (mask) |m| m.read(r, &buf.mask) else @memset(&buf.mask, 255);
+        n.shown().readWide(r, &buf.px);
+        if (mask) |m| m.readWide(r, &buf.mask) else @memset(&buf.mask, 65535);
         var any = false;
         for (buf.sel, buf.mask, 0..) |v, m, i| {
             const a = &buf.px[i * 4 + 3];
-            a.* = @intCast((@as(u32, a.*) * v * m + 255 * 255 / 2) / (255 * 255));
+            a.* = @intCast((@as(u64, a.*) * v * m + 255 * 65535 / 2) / (255 * 65535));
+            // Without 16 bits, the lowest values become nothing.
+            if (!d.deep) a.* = tile.widen(tile.narrow(a.*));
             if (a.* == 0) buf.px[i * 4 ..][0..4].* = @splat(0) else any = true;
         }
-        if (any) try out.write(gpa, r, &buf.px);
+        if (any) try out.writeWide(gpa, r, &buf.px);
         if (!p.cut or !n.pixels.tiles.contains(key)) continue;
         const t = try n.pixels.writable(gpa, key);
+        if (d.deep) try t.deepen(gpa);
         for (buf.sel, 0..) |v, i| {
-            const a = &t.data[i * 4 + 3];
-            a.* = @intCast((@as(u32, a.*) * (255 - v) + 127) / 255);
+            if (v == 0) continue;
+            t.set(i * 4 + 3, @intCast((@as(u32, t.wide(i * 4 + 3)) * (255 - v) + 127) / 255));
         }
     }
     if (out.tiles.count() == 0) return error.Empty;
@@ -1237,7 +1257,7 @@ fn clearPixels(gpa: Allocator, d: *Document, p: Id) doc.Error!Work {
 /// Adds a layer drawn from a description. `x` and `y` are where its origin goes.
 fn addSource(gpa: Allocator, d: *Document, name: []const u8, x: f64, y: f64, what: @FieldType(source.Source, "what")) doc.Error!void {
     const s: source.Source = .{ .matrix = .{ .e = x, .f = y }, .what = what };
-    var px = try source.render(gpa, s);
+    var px = try source.renderAs(gpa, s, d.deep);
     errdefer px.deinit(gpa);
     var owned = try s.clone(gpa);
     errdefer owned.deinit(gpa);
@@ -1257,7 +1277,7 @@ fn replaceSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.
     const n = try d.node(id);
     const old = &n.source.?;
     const s: source.Source = .{ .matrix = old.matrix, .what = what };
-    var px = try source.render(gpa, s);
+    var px = try source.renderAs(gpa, s, d.deep);
     errdefer px.deinit(gpa);
     const owned = try s.clone(gpa);
     old.deinit(gpa);
@@ -1570,7 +1590,7 @@ fn maskFromSelection(gpa: Allocator, d: *Document, n: *doc.Node) !void {
 /// White where the document is selected, or everywhere without a selection.
 fn selectionMask(gpa: Allocator, d: *const Document, n: *const doc.Node) !tile.Plane {
     // Masks share their layer's offset, so the selection is shifted into layer coordinates.
-    var m: tile.Plane = .{ .bpp = 1, .fill = if (d.selection == null) 255 else 0 };
+    var m: tile.Plane = .{ .bpp = 1, .fill = if (d.selection == null) 255 else 0, .deep = d.deep };
     errdefer m.deinit(gpa);
     if (d.selection != null) {
         const buf = try select.dense(gpa, d);

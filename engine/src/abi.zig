@@ -100,7 +100,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 13;
+    return 14;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -249,6 +249,7 @@ fn state() doc.Error!void {
         .id = o.id,
         .width = d.w,
         .height = d.h,
+        .bits = @as(u8, if (d.deep) 16 else 8),
         .layer = d.active,
         .layers = layers,
         .selection = d.selection != null,
@@ -359,7 +360,7 @@ fn manifestTiles() doc.Error!void {
     defer w.deinit();
     const out = try gpa.alloc(u8, w.tiles.count() * 12);
     for (w.tiles.values(), 0..) |t, i| {
-        for ([3]u32{ t.gen, @truncate(@intFromPtr(t.data.ptr)), @intCast(t.data.len / (tile.size * tile.size)) }, 0..) |v, j|
+        for ([3]u32{ t.gen, @truncate(@intFromPtr(t.data.ptr)), @intCast(t.whole().len / (tile.size * tile.size)) }, 0..) |v, j|
             std.mem.writeInt(u32, out[i * 12 + j * 4 ..][0..4], v, .little);
     }
     setResult(out);
@@ -498,8 +499,32 @@ fn coarse(id: u32, which: u32, level: u32, x: i32, y: i32) doc.Error!void {
     const p = try plane(id, which) orelse return error.InvalidParams;
     if (level < 1 or level > 4 or @abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return error.InvalidParams;
     const out = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp));
-    p.coarse(.{ .x = x, .y = y }, @intCast(level), out);
+    p.coarse(u8, .{ .x = x, .y = y }, @intCast(level), out);
     setResult(out);
+}
+
+/// One tile as 32-bit numbers in 0..1, from all 16 bits. Level 0 has premultiplied colors, as the averages of
+/// higher levels do, and level -1 has the colors as they are stored.
+fn wide(id: u32, which: u32, level: i32, x: i32, y: i32) doc.Error!void {
+    const p = try plane(id, which) orelse return error.InvalidParams;
+    if (level < -1 or level > 4 or @abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20) return error.InvalidParams;
+    const out = try gpa.alloc(u8, tile.size * tile.size * @as(usize, p.bpp) * 4);
+    errdefer gpa.free(out);
+    const numbers = try gpa.alloc(f32, out.len / 4);
+    defer gpa.free(numbers);
+    if (level > 0) p.coarse(f32, .{ .x = x, .y = y }, @intCast(level), numbers) else {
+        const t = p.tiles.get(.{ .x = x, .y = y }) orelse return error.InvalidParams;
+        for (numbers, 0..) |*o, i| {
+            o.* = @as(f32, @floatFromInt(t.wide(i))) / 65535;
+            if (level == 0 and p.bpp == 4 and i % 4 != 3) o.* *= @as(f32, @floatFromInt(t.wide(i | 3))) / 65535;
+        }
+    }
+    @memcpy(out, std.mem.sliceAsBytes(numbers));
+    setResult(out);
+}
+
+export fn ws_wide(id: u32, which: u32, level: i32, x: i32, y: i32) u32 {
+    return finish(wide(id, which, level, x, y));
 }
 
 export fn ws_coarse(id: u32, which: u32, level: u32, x: i32, y: i32) u32 {
@@ -508,13 +533,13 @@ export fn ws_coarse(id: u32, which: u32, level: u32, x: i32, y: i32) u32 {
 
 fn tiles(id: u32, which: u32) doc.Error!void {
     const p = try plane(id, which);
-    const out = try gpa.alloc(u8, if (p) |q| q.tiles.count() * 16 else 0);
+    const out = try gpa.alloc(u8, if (p) |q| q.tiles.count() * 20 else 0);
     if (p) |q| {
         var it = q.tiles.iterator();
         var i: usize = 0;
-        while (it.next()) |e| : (i += 16) {
+        while (it.next()) |e| : (i += 20) {
             const t = e.value_ptr.*;
-            for ([4]u32{ @bitCast(e.key_ptr.x), @bitCast(e.key_ptr.y), t.gen, @truncate(@intFromPtr(t.data.ptr)) }, 0..) |v, j|
+            for ([5]u32{ @bitCast(e.key_ptr.x), @bitCast(e.key_ptr.y), t.gen, @truncate(@intFromPtr(t.data.ptr)), @intFromBool(t.low.len > 0) }, 0..) |v, j|
                 std.mem.writeInt(u32, out[i + j * 4 ..][0..4], v, .little);
         }
     }
@@ -556,9 +581,9 @@ export fn ws_thumb(id: u32, w: u32, h: u32) u32 {
 
 fn lut(id: u32) doc.Error!void {
     const a = (try (try session.visible()).node(id)).adjustment orelse return error.InvalidParams;
-    const out = try gpa.alloc(u8, 768);
-    const t = a.table();
-    @memcpy(out, @as(*const [768]u8, @ptrCast(&t)));
+    const out = try gpa.alloc(u8, @sizeOf(@import("adjust.zig").Fine));
+    const t = a.fine();
+    @memcpy(out, std.mem.asBytes(&t));
     setResult(out);
 }
 

@@ -118,8 +118,8 @@ fn solid(d: *const Document, b: Brush) doc.Error!bool {
 
 /// Puts the transparency of `old` back, in the area `r` of the layer.
 pub fn keepAlpha(gpa: Allocator, p: *Plane, old: *const Plane, r: Rect) !void {
-    var a: [tile.size * 4]u8 = undefined;
-    var b: [tile.size * 4]u8 = undefined;
+    var a: [tile.size * 4]u16 = undefined;
+    var b: [tile.size * 4]u16 = undefined;
     var y = r.y;
     while (y < r.y + r.h) : (y += 1) {
         var x = r.x;
@@ -128,16 +128,18 @@ pub fn keepAlpha(gpa: Allocator, p: *Plane, old: *const Plane, r: Rect) !void {
             const line: Rect = .{ .x = x, .y = y, .w = w, .h = 1 };
             x += w;
             const n: usize = @intCast(w * 4);
-            p.read(line, b[0..n]);
-            old.read(line, a[0..n]);
+            p.readWide(line, b[0..n]);
+            old.readWide(line, a[0..n]);
             var any = false;
-            for (std.mem.bytesAsSlice([4]u8, a[0..n]), std.mem.bytesAsSlice([4]u8, b[0..n])) |was, *q| {
+            for (0..@intCast(w)) |i| {
+                const was = a[i * 4 ..][0..4].*;
+                const q = b[i * 4 ..][0..4];
                 if (was[3] == q[3]) continue;
                 any = true;
                 // What was removed has no color any more.
                 if (q[3] == 0 or was[3] == 0) q.* = was else q[3] = was[3];
             }
-            if (any) try p.write(gpa, line, b[0..n]);
+            if (any) try p.writeWide(gpa, line, b[0..n]);
         }
     }
 }
@@ -153,31 +155,34 @@ fn gray(c: [3]u8) u8 {
     return @intCast((@as(u32, c[0]) * 299 + @as(u32, c[1]) * 587 + @as(u32, c[2]) * 114 + 500) / 1000);
 }
 
-/// Applies color, or erases, over `base` in proportion to `k`.
-fn mix(base: []const u8, out: []u8, color: [3]u8, erase: bool, k: f32) void {
-    if (base.len == 1) {
-        const b: f32 = @floatFromInt(base[0]);
-        const c: f32 = if (erase) 0 else @floatFromInt(gray(color));
-        out[0] = @intFromFloat(@round(b + (c - b) * k));
+/// The color as numbers in 0..255, with the gray of it first for planes that have only one value.
+fn shaded(c: [3]f32, bpp: usize) [3]f32 {
+    return if (bpp == 1) @splat((c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000) else c;
+}
+
+fn whole(c: [3]u8, bpp: usize) [3]f32 {
+    if (bpp == 1) return @splat(@floatFromInt(gray(c)));
+    return .{ @floatFromInt(c[0]), @floatFromInt(c[1]), @floatFromInt(c[2]) };
+}
+
+/// Applies color, or erases, over `q` in proportion to `k`.
+fn mix(q: []u16, color: [3]f32, erase: bool, k: f32) void {
+    if (q.len == 1) {
+        const b = tile.value(q[0]);
+        const c: f32 = if (erase) 0 else color[0];
+        q[0] = tile.stored(b + (c - b) * k);
         return;
     }
-    const a = @as(f32, @floatFromInt(base[3])) / 255;
+    const a = tile.value(q[3]) / 255;
     if (erase) {
-        out[0..3].* = base[0..3].*;
-        out[3] = @intFromFloat(@round(a * (1 - k) * 255));
+        q[3] = tile.stored(a * (1 - k) * 255);
         return;
     }
     const oa = k + a * (1 - k);
-    if (oa <= 0) {
-        out[0..4].* = base[0..4].*;
-        return;
-    }
-    for (0..3) |i| {
-        const c: f32 = @floatFromInt(color[i]);
-        const b: f32 = @floatFromInt(base[i]);
-        out[i] = @intFromFloat(@round((c * k + b * a * (1 - k)) / oa));
-    }
-    out[3] = @intFromFloat(@round(oa * 255));
+    if (oa <= 0) return;
+    // On its own, a color stays exactly what it is.
+    for (q[0..3], color) |*o, c| o.* = tile.stored(if (a <= 0 or k >= 1) c else (c * k + tile.value(o.*) * a * (1 - k)) / oa);
+    q[3] = tile.stored(oa * 255);
 }
 
 /// The same layer in an earlier state.
@@ -430,22 +435,23 @@ pub const Stroke = struct {
         const top = @as(i32, @intFromFloat(@floor(y))) - half;
         const first = s.carried[which] == null;
         if (first) s.carried[which] = try gpa.alloc(Wide, w * w);
-        const buf = try gpa.alloc(u8, w * 6);
+        const px = try gpa.alloc(u16, w * 4);
+        defer gpa.free(px);
+        const buf = try gpa.alloc(u8, w * 2);
         defer gpa.free(buf);
-        const px = buf[0 .. w * 4];
-        const cov = buf[w * 4 ..][0..w];
-        const sel = buf[w * 5 ..][0..w];
+        const cov = buf[0..w];
+        const sel = buf[w..];
         for (0..w) |j| {
             const line: Rect = .{ .x = left, .y = top + @as(i32, @intCast(j)), .w = @intCast(w), .h = 1 };
             const local: Rect = .{ .x = line.x - n.x, .y = line.y - n.y, .w = line.w, .h = 1 };
-            p.read(local, px);
+            p.readWide(local, px);
             s.coverage.read(line, cov);
             if (d.selection) |*q| q.read(line, sel) else @memset(sel, 255);
             var any = false;
             for (s.carried[which].?[j * w ..][0..w], 0..) |*f, i| {
                 const q = px[i * 4 ..][0..4];
-                const a: f32 = @floatFromInt(q[3]);
-                const c: Wide = .{ @as(f32, @floatFromInt(q[0])) * a / 255, @as(f32, @floatFromInt(q[1])) * a / 255, @as(f32, @floatFromInt(q[2])) * a / 255, a };
+                const a = tile.value(q[3]);
+                const c: Wide = .{ tile.value(q[0]) * a / 255, tile.value(q[1]) * a / 255, tile.value(q[2]) * a / 255, a };
                 if (first) {
                     f.* = c;
                     continue;
@@ -457,12 +463,12 @@ pub const Stroke = struct {
                 const o = c + (f.* - c) * @as(Wide, @splat(k));
                 any = true;
                 if (o[3] > 0) inline for (0..3) |m| {
-                    q[m] = @intFromFloat(@round(std.math.clamp(o[m] / o[3] * 255, 0, 255)));
+                    q[m] = tile.stored(o[m] / o[3] * 255);
                 };
-                q[3] = @intFromFloat(@round(std.math.clamp(o[3], 0, 255)));
+                q[3] = tile.stored(o[3]);
             }
             if (!any) continue;
-            try p.write(gpa, local, px);
+            try p.writeWide(gpa, local, px);
             if (n.lock_alpha) try keepAlpha(gpa, p, &s.base, local);
         }
         // The next mark starts from nothing.
@@ -507,40 +513,45 @@ fn flood(gpa: Allocator, p: *Plane, r: Rect, b: Brush) !void {
     const key: tile.Key = .{ .x = @divFloor(r.x, tile.size), .y = @divFloor(r.y, tile.size) };
     if (b.erase and p.bpp == 4 and !p.tiles.contains(key)) return;
     const t = try p.writable(gpa, key);
-    for (0..@intCast(r.h)) |y| {
-        const row = t.data[((@as(usize, @intCast(r.y - key.y * tile.size)) + y) * tile.size + @as(usize, @intCast(r.x - key.x * tile.size))) * p.bpp ..][0 .. @as(usize, @intCast(r.w)) * p.bpp];
+    // The color fits into 8 bits, and so do the lower ones.
+    const parts = [2][]u8{ t.data, t.low };
+    for (parts[0..if (t.low.len > 0) 2 else 1]) |bytes| for (0..@intCast(r.h)) |y| {
+        const row = bytes[((@as(usize, @intCast(r.y - key.y * tile.size)) + y) * tile.size + @as(usize, @intCast(r.x - key.x * tile.size))) * p.bpp ..][0 .. @as(usize, @intCast(r.w)) * p.bpp];
         if (p.bpp == 1) @memset(row, value[0]) else if (b.erase) {
             // Erasing keeps the color, as the eraser does.
             for (std.mem.bytesAsSlice([4]u8, row)) |*q| q[3] = 0;
         } else @memset(std.mem.bytesAsSlice([4]u8, row), value);
-    }
+    };
 }
 
 /// `r` is in document coordinates and at most one tile in size.
 fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offset: [2]i32, r: Rect, coverage: ?*const Plane, b: Brush, shade: ?*const Gradient, past: ?*const Past) !void {
     const n: usize = @intCast(r.w * r.h);
     const bpp: usize = p.bpp;
-    var px: [tile.size * tile.size * 4]u8 = undefined;
+    const px = try gpa.alloc(u16, n * bpp);
+    defer gpa.free(px);
     var cov: [tile.size * tile.size]u8 = undefined;
     var sel: [tile.size * tile.size]u8 = undefined;
     const local: Rect = .{ .x = r.x - offset[0], .y = r.y - offset[1], .w = r.w, .h = r.h };
-    base.read(local, px[0 .. n * bpp]);
+    base.readWide(local, px);
     if (coverage) |c| c.read(r, cov[0..n]) else @memset(cov[0..n], 255);
     // A selection limits every change but those to itself.
     if (d.selection != null and b.target != .selection) d.selection.?.read(r, sel[0..n]) else @memset(sel[0..n], 255);
     if (std.mem.allEqual(u8, cov[0..n], 0) or std.mem.allEqual(u8, sel[0..n], 0)) return;
     if (b.effect != .paint and b.effect != .pattern) {
-        var new: [tile.size * tile.size * 4]u8 = undefined;
-        try retouched(gpa, base, local, px[0 .. n * 4], new[0 .. n * 4], b, past);
+        const new = try gpa.alloc(u16, n * 4);
+        defer gpa.free(new);
+        try retouched(gpa, base, local, px, new, b, past);
         for (0..n) |i| {
             const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / 255 * b.opacity;
             if (k <= 0) continue;
             const q = px[i * 4 ..][0..4];
-            q.* = filter.mix(filter.load(q.*), filter.load(new[i * 4 ..][0..4].*), @intFromFloat(@round(k)));
+            q.* = filter.mixWide(filter.loadWide(q.*), filter.loadWide(new[i * 4 ..][0..4].*), @intFromFloat(@round(k)));
         }
-        return p.write(gpa, local, px[0 .. n * 4]);
+        return p.writeWide(gpa, local, px);
     }
     const pattern = if (b.effect == .pattern) tips.pattern(b.pattern) orelse return error.InvalidParams else null;
+    const color = whole(b.color, bpp);
     var any = false;
     for (0..n) |i| {
         if (pattern) |t| {
@@ -549,10 +560,7 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
             const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / (255 * 255) * b.opacity * @as(f32, @floatFromInt(c[3])) / 255;
             if (k <= 0) continue;
             any = true;
-            const q = px[i * 4 ..][0..4];
-            var out: [4]u8 = undefined;
-            mix(q, &out, c[0..3].*, false, k);
-            q.* = out;
+            mix(px[i * 4 ..][0..4], whole(c[0..3].*, 4), false, k);
             continue;
         }
         if (shade) |g| {
@@ -561,21 +569,15 @@ fn cover(gpa: Allocator, d: *const Document, p: *Plane, base: *const Plane, offs
             const k = @as(f32, @floatFromInt(sel[i])) / 255 * b.opacity * c.opacity;
             if (k <= 0) continue;
             any = true;
-            const q = px[i * bpp ..][0..bpp];
-            var out: [4]u8 = undefined;
-            mix(q, out[0..bpp], c.color, false, k);
-            @memcpy(q, out[0..bpp]);
+            mix(px[i * bpp ..][0..bpp], shaded(c.color, bpp), false, k);
             continue;
         }
         const k = @as(f32, @floatFromInt(@as(u32, cov[i]) * sel[i])) / (255 * 255) * b.opacity;
         if (k <= 0) continue;
         any = true;
-        const q = px[i * bpp ..][0..bpp];
-        var out: [4]u8 = undefined;
-        mix(q, out[0..bpp], b.color, b.erase, k);
-        @memcpy(q, out[0..bpp]);
+        mix(px[i * bpp ..][0..bpp], color, b.erase, k);
     }
-    if (any) try p.write(gpa, local, px[0 .. n * bpp]);
+    if (any) try p.writeWide(gpa, local, px);
 }
 
 /// A fill or gradient at work, in steps of a few milliseconds.
@@ -661,7 +663,7 @@ pub const Gradient = struct {
         return g.brush.effect == .paint and !g.brush.erase and far >= 0.01 and g.end_opacity >= 0 and g.end_opacity <= 1;
     }
 
-    fn at(g: *const Gradient, x: i32, y: i32) struct { color: [3]u8, opacity: f32 } {
+    fn at(g: *const Gradient, x: i32, y: i32) struct { color: [3]f32, opacity: f32 } {
         const t = g.part(.{ @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5 });
         return .{ .color = g.mix(t), .opacity = 1 + (g.end_opacity - 1) * t };
     }
@@ -679,73 +681,74 @@ pub const Gradient = struct {
         }, 0, 1);
     }
 
-    pub fn mix(g: *const Gradient, t: f32) [3]u8 {
-        var c: [3]u8 = undefined;
+    /// The color there, in 0..255.
+    pub fn mix(g: *const Gradient, t: f32) [3]f32 {
+        var c: [3]f32 = undefined;
         for (&c, g.brush.color, g.end) |*o, a, b| {
             const v: f32 = @floatFromInt(a);
-            o.* = @intFromFloat(@round(v + (@as(f32, @floatFromInt(b)) - v) * t));
+            o.* = v + (@as(f32, @floatFromInt(b)) - v) * t;
         }
         return c;
     }
 };
 
 /// The full effect of a retouching brush on the area `r` of `base`, which `px` already holds.
-fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u8, out: []u8, b: Brush, past: ?*const Past) !void {
+fn retouched(gpa: Allocator, base: *const Plane, r: Rect, px: []const u16, out: []u16, b: Brush, past: ?*const Past) !void {
     switch (b.effect) {
         .paint, .pattern, .smudge => unreachable,
         .history => {
             const v = past orelse return error.NotThen;
-            v.pixels.read(.{ .x = r.x + v.shift[0], .y = r.y + v.shift[1], .w = r.w, .h = r.h }, out);
+            v.pixels.readWide(.{ .x = r.x + v.shift[0], .y = r.y + v.shift[1], .w = r.w, .h = r.h }, out);
         },
         .recolor => for (0..px.len / 4) |i| {
-            const c = blend.blend(.color, unit(px[i * 4 ..][0..3].*), unit(b.color));
-            for (0..3) |k| out[i * 4 + k] = @intFromFloat(@round(std.math.clamp(c[k], 0, 1) * 255));
+            const c = blend.blend(.color, unit(px[i * 4 ..][0..3].*), unit(.{ tile.widen(b.color[0]), tile.widen(b.color[1]), tile.widen(b.color[2]) }));
+            for (0..3) |k| out[i * 4 + k] = tile.stored(c[k] * 255);
             out[i * 4 + 3] = px[i * 4 + 3];
         },
         .remove => for (0..px.len / 4) |i| {
             const q = px[i * 4 ..][0..4];
             var far: f32 = 0;
-            for (0..3) |k| far = @max(far, @abs(@as(f32, @floatFromInt(q[k])) - @as(f32, @floatFromInt(b.color[k]))));
+            for (0..3) |k| far = @max(far, @abs(tile.value(q[k]) - @as(f32, @floatFromInt(b.color[k]))));
             // A little beyond the tolerance, colors go in part, so that soft edges stay soft.
             const near: f32 = @floatFromInt(b.tolerance);
             const left = std.math.clamp((far - near) / (near / 2 + 1), 0, 1);
             out[i * 4 ..][0..3].* = q[0..3].*;
-            out[i * 4 + 3] = @intFromFloat(@round(@as(f32, @floatFromInt(q[3])) * left));
+            out[i * 4 + 3] = tile.stored(tile.value(q[3]) * left);
         },
-        .clone, .heal => base.read(.{ .x = r.x + b.offset[0], .y = r.y + b.offset[1], .w = r.w, .h = r.h }, out),
+        .clone, .heal => base.readWide(.{ .x = r.x + b.offset[0], .y = r.y + b.offset[1], .w = r.w, .h = r.h }, out),
         .dodge, .burn => for (out, px, 0..) |*o, v, i| {
             // A curve that moves middle tones most and leaves black and white alone.
-            const u = @as(f32, @floatFromInt(v)) / 255;
-            o.* = if (i % 4 == 3) v else @intFromFloat(@round(255 * if (b.effect == .dodge) @sqrt(u) else u * u));
+            const u = tile.value(v) / 255;
+            o.* = if (i % 4 == 3) v else tile.stored(255 * if (b.effect == .dodge) @sqrt(u) else u * u);
         },
         .blur, .sharpen => {
             const sigma = 2;
             const pad = filter.Box.of(sigma).reach();
             const w: usize = @intCast(r.w + 2 * pad);
             const h: usize = @intCast(r.h + 2 * pad);
-            const bytes = try gpa.alloc(u8, w * h * 4);
+            const bytes = try gpa.alloc(u16, w * h * 4);
             defer gpa.free(bytes);
-            base.read(.{ .x = r.x - pad, .y = r.y - pad, .w = @intCast(w), .h = @intCast(h) }, bytes);
+            base.readWide(.{ .x = r.x - pad, .y = r.y - pad, .w = @intCast(w), .h = @intCast(h) }, bytes);
             const wide = try gpa.alloc(filter.Px, w * h);
             defer gpa.free(wide);
-            for (wide, 0..) |*o, i| o.* = filter.load(bytes[i * 4 ..][0..4].*);
+            for (wide, 0..) |*o, i| o.* = filter.loadWide(bytes[i * 4 ..][0..4].*);
             try filter.blur(gpa, wide, w, h, sigma, true);
             for (0..@intCast(r.h)) |y| for (0..@intCast(r.w)) |x| {
-                const soft = filter.unload(wide[(y + @as(usize, @intCast(pad))) * w + x + @as(usize, @intCast(pad))]);
+                const soft = filter.unloadWide(wide[(y + @as(usize, @intCast(pad))) * w + x + @as(usize, @intCast(pad))]);
                 const i = (y * @as(usize, @intCast(r.w)) + x) * 4;
                 if (b.effect == .blur) {
                     out[i..][0..4].* = soft;
                     continue;
                 }
-                for (0..3) |k| out[i + k] = @intCast(std.math.clamp(2 * @as(i32, px[i + k]) - soft[k], 0, 255));
+                for (0..3) |k| out[i + k] = @intCast(std.math.clamp(2 * @as(i32, px[i + k]) - soft[k], 0, 65535));
                 out[i + 3] = px[i + 3];
             };
         },
     }
 }
 
-fn unit(c: [3]u8) blend.Rgb {
+fn unit(c: [3]u16) blend.Rgb {
     var o: blend.Rgb = undefined;
-    for (&o, c) |*v, x| v.* = @as(f32, @floatFromInt(x)) / 255;
+    for (&o, c) |*v, x| v.* = tile.value(x) / 255;
     return o;
 }

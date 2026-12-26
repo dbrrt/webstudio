@@ -623,6 +623,8 @@ export function actions(app: App): Action[] {
     { id: "rotate-right", title: "Turn image to the right", needs: "document", run: () => app.run("document.rotate", { turns: 1 }) && app.fit() },
     { id: "rotate-left", title: "Turn image to the left", needs: "document", run: () => app.run("document.rotate", { turns: 3 }) && app.fit() },
     { id: "rotate-half", title: "Turn image upside down", needs: "document", run: run("document.rotate", () => ({ turns: 2 })) },
+    { id: "bits-8", title: "8 bits per channel", needs: "document", on: () => app.doc?.bits === 8, run: run("document.set_depth", () => ({ bits: 8 })) },
+    { id: "bits-16", title: "16 bits per channel", needs: "document", on: () => app.doc?.bits === 16, run: run("document.set_depth", () => ({ bits: 16 })) },
     { id: "flip-image-h", title: "Flip image left to right", needs: "document", run: run("document.flip", () => ({ axis: "horizontal" })) },
     { id: "flip-image-v", title: "Flip image top to bottom", needs: "document", run: run("document.flip", () => ({ axis: "vertical" })) },
     { id: "flatten", title: "Flatten image", needs: "layer", run: () => merge(app, "document.flatten", {}, app.doc!.layers) },

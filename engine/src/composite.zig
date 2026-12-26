@@ -11,8 +11,8 @@ const Node = @import("document.zig").Node;
 const area = tile.size * tile.size;
 const Buf = [area][4]f32;
 
-fn unit(v: u8) f32 {
-    return @as(f32, @floatFromInt(v)) / 255;
+fn unit(v: u16) f32 {
+    return @as(f32, @floatFromInt(v)) / 65535;
 }
 
 /// Places premultiplied source `s` over backdrop `b`.
@@ -37,7 +37,7 @@ fn atop(mode: bl.Mode, b: [4]f32, s: [4]f32) [4]f32 {
     return r;
 }
 
-const Scratch = struct { pixels: [area * 4]u8, behind: [3][area * 4]u8, own: [area * 4]u8, mask: [area]u8 };
+const Scratch = struct { pixels: [area * 4]u16, behind: [3][area * 4]u16, own: [area * 4]u16, mask: [area]u16 };
 
 const How = enum {
     /// On top of what is there.
@@ -52,19 +52,19 @@ const How = enum {
 fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, out: *Buf, under: *Buf, scratch: *Scratch) error{OutOfMemory}!void {
     const count: usize = @intCast(r.w * r.h);
     const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
-    const lut = if (n.adjustment) |a| a.table() else undefined;
+    const lut = if (n.adjustment) |a| a.fine() else undefined;
     const cube = n.cube();
     const local: Rect = .{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h };
-    if (mask) |m| m.read(local, &scratch.mask);
+    if (mask) |m| m.readWide(local, &scratch.mask);
     const drawn = if (n.drawn) |*s| s else null;
     const modes = if (n.style) |s| s.modes() else @as([3]?bl.Mode, @splat(null));
     // A group with effects is a picture, like a layer.
     const kind: @TypeOf(n.kind) = if (n.flat != null) .pixel else n.kind;
     if (kind == .pixel) {
-        n.face().read(local, &scratch.pixels);
+        n.face().readWide(local, &scratch.pixels);
         if (drawn) |s| {
-            for (&s.behind, &scratch.behind, modes) |*p, *o, m| if (m != null) p.read(local, o);
-            n.shown().read(local, &scratch.own);
+            for (&s.behind, &scratch.behind, modes) |*p, *o, m| if (m != null) p.readWide(local, o);
+            n.shown().readWide(local, &scratch.own);
         }
     }
     var group: ?*Buf = null;
@@ -108,7 +108,7 @@ fn draw(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, how: How, o
     }
 }
 
-fn premultiplied(p: [4]u8, k: f32) [4]f32 {
+fn premultiplied(p: [4]u16, k: f32) [4]f32 {
     const a = unit(p[3]) * k;
     return .{ unit(p[0]) * a, unit(p[1]) * a, unit(p[2]) * a, a };
 }
@@ -124,14 +124,14 @@ fn nodes(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) er
 }
 
 /// Draws a pass-through group: its opacity and mask set how much of the change is kept.
-fn through(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, out: *Buf, mask: *[area]u8) error{OutOfMemory}!void {
+fn through(gpa: Allocator, d: *const Document, n: *const Node, r: Rect, out: *Buf, mask: *[area]u16) error{OutOfMemory}!void {
     const count: usize = @intCast(r.w * r.h);
     const g = try gpa.create(Buf);
     defer gpa.destroy(g);
     @memcpy(g[0..count], out[0..count]);
     try onto(gpa, d, n.id, r, g);
     const m = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
-    if (m) |p| p.read(.{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h }, mask);
+    if (m) |p| p.readWide(.{ .x = r.x - n.x, .y = r.y - n.y, .w = r.w, .h = r.h }, mask);
     for (out[0..count], g[0..count], 0..) |*o, p, i| {
         const k = n.opacity * if (m != null) unit(mask[i]) else 1;
         if (k >= 1) o.* = p else for (o, p) |*a, b| a.* += (b - a.*) * k;
@@ -172,16 +172,21 @@ fn onto(gpa: Allocator, d: *const Document, parent: u32, r: Rect, out: *Buf) err
     }
 }
 
-/// Writes what is in a group as straight 8-bit RGBA. `r` is at most one tile in size.
-pub fn inside(gpa: Allocator, d: *const Document, group: u32, r: Rect, out: []u8) error{OutOfMemory}!void {
+/// Writes what is in a group as straight RGBA, in 8 or 16 bits. `r` is at most one tile in size.
+pub fn inside(gpa: Allocator, d: *const Document, group: u32, r: Rect, comptime T: type, out: []T) error{OutOfMemory}!void {
     const buf = try gpa.create(Buf);
     defer gpa.destroy(buf);
     try nodes(gpa, d, group, r, buf);
-    for (buf[0..@intCast(r.w * r.h)], 0..) |p, i| out[i * 4 ..][0..4].* = quantize(p);
+    for (buf[0..@intCast(r.w * r.h)], 0..) |p, i| out[i * 4 ..][0..4].* = quantize(T, p);
 }
 
 /// Writes straight 8-bit RGBA for the given area of the document.
 pub fn render(gpa: Allocator, d: *const Document, r: Rect, out: []u8) error{OutOfMemory}!void {
+    return renderAs(gpa, d, r, u8, out);
+}
+
+/// The same in 8 or 16 bits.
+pub fn renderAs(gpa: Allocator, d: *const Document, r: Rect, comptime T: type, out: []T) error{OutOfMemory}!void {
     const buf = try gpa.create(Buf);
     defer gpa.destroy(buf);
     var y = r.y;
@@ -194,7 +199,7 @@ pub fn render(gpa: Allocator, d: *const Document, r: Rect, out: []u8) error{OutO
             for (0..@intCast(c.h)) |yi| for (0..cw) |xi| {
                 const p = buf[yi * cw + xi];
                 const o = ((@as(usize, @intCast(c.y - r.y)) + yi) * @as(usize, @intCast(r.w)) + @as(usize, @intCast(c.x - r.x)) + xi) * 4;
-                out[o..][0..4].* = quantize(p);
+                out[o..][0..4].* = quantize(T, p);
             };
         }
     }
@@ -217,10 +222,11 @@ pub fn tally(out: *Counts, p: [4]u8) void {
     out[3][(@as(u32, p[0]) * 30 + @as(u32, p[1]) * 59 + @as(u32, p[2]) * 11 + 50) / 100] += 1;
 }
 
-fn quantize(p: [4]f32) [4]u8 {
+fn quantize(comptime T: type, p: [4]f32) [4]T {
     if (p[3] <= 0) return .{ 0, 0, 0, 0 };
-    var r: [4]u8 = undefined;
-    for (0..3) |i| r[i] = @intFromFloat(@round(std.math.clamp(p[i] / p[3], 0, 1) * 255));
-    r[3] = @intFromFloat(@round(std.math.clamp(p[3], 0, 1) * 255));
+    const most = std.math.maxInt(T);
+    var r: [4]T = undefined;
+    for (0..3) |i| r[i] = @intFromFloat(@round(std.math.clamp(p[i] / p[3], 0, 1) * most));
+    r[3] = @intFromFloat(@round(std.math.clamp(p[3], 0, 1) * most));
     return r;
 }

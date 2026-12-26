@@ -167,11 +167,21 @@ fn drop(gpa: Allocator, p: *Plane, key: tile.Key) void {
 /// Effects are drawn again where tiles change, so a tile that looks the same stays.
 fn draw(gpa: Allocator, d: *const doc.Document, n: *doc.Node, key: tile.Key) !void {
     const p = &n.flat.?.plane;
-    const bytes = try gpa.alloc(u8, tile.size * tile.size * 4);
-    defer gpa.free(bytes);
+    p.deep = d.deep;
+    const now = try gpa.alloc(u16, tile.size * tile.size * 4);
+    defer gpa.free(now);
     const at: tile.Rect = .{ .x = key.x * tile.size, .y = key.y * tile.size, .w = tile.size, .h = tile.size };
-    try composite.inside(gpa, d, n.id, .{ .x = at.x + n.x, .y = at.y + n.y, .w = at.w, .h = at.h }, bytes);
-    if (std.mem.allEqual(u8, bytes, 0)) return drop(gpa, p, key);
-    if (p.tiles.get(key)) |t| if (std.mem.eql(u8, t.data, bytes)) return;
-    try p.write(gpa, at, bytes);
+    try composite.inside(gpa, d, n.id, .{ .x = at.x + n.x, .y = at.y + n.y, .w = at.w, .h = at.h }, u16, now);
+    // Without 16 bits, the lowest values become nothing, as they do in the plane.
+    if (!p.deep) for (now) |*v| {
+        v.* = tile.widen(tile.narrow(v.*));
+    };
+    if (std.mem.allEqual(u16, now, 0)) return drop(gpa, p, key);
+    if (p.tiles.contains(key)) {
+        const was = try gpa.alloc(u16, now.len);
+        defer gpa.free(was);
+        p.readWide(at, was);
+        if (std.mem.eql(u16, was, now)) return;
+    }
+    try p.writeWide(gpa, at, now);
 }

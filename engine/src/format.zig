@@ -70,6 +70,7 @@ const Manifest = struct {
     guides: []const doc.Guide = &.{},
     slices: []const doc.Slice = &.{},
     info: []const u8 = &.{},
+    deep: bool = false,
 };
 
 fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
@@ -157,6 +158,7 @@ pub const Writer = struct {
             .guides = d.guides.items,
             .slices = d.slices.items,
             .info = d.info,
+            .deep = d.deep,
         }, .{});
         try w.out.appendSlice(gpa, magic);
         try put(gpa, &w.out, @intCast(json.len));
@@ -176,10 +178,10 @@ pub const Writer = struct {
         if (w.at >= w.tiles.count()) return false;
         const gpa = w.gpa;
         const t = w.tiles.values()[w.at];
-        const packed_ = if (w.raw) t.data else try deflate(gpa, t.data);
+        const packed_ = if (w.raw) t.whole() else try deflate(gpa, t.whole());
         defer if (!w.raw) gpa.free(packed_);
         try put(gpa, &w.out, t.gen);
-        try w.out.append(gpa, @intCast(t.data.len / (tile.size * tile.size)));
+        try w.out.append(gpa, @intCast(t.whole().len / (tile.size * tile.size)));
         try w.out.append(gpa, if (w.raw) 0 else 1);
         try put(gpa, &w.out, @intCast(packed_.len));
         try put(gpa, &w.out, std.hash.Crc32.hash(packed_));
@@ -219,6 +221,7 @@ fn restore(gpa: Allocator, info: PlaneInfo, bpp: u8, tiles: *const Loaded) !Plan
         if (@abs(t[0]) > max_tile or @abs(t[1]) > max_tile) return error.BadFile;
         const src = tiles.get(std.math.cast(u32, t[2]) orelse return error.BadFile) orelse return error.BadFile;
         if (src.data.len != tile.size * tile.size * @as(usize, bpp)) return error.BadFile;
+        if (src.low.len > 0) p.deep = true;
         const slot = try p.tiles.getOrPut(gpa, .{ .x = @intCast(t[0]), .y = @intCast(t[1]) });
         if (slot.found_existing) return error.BadFile;
         slot.value_ptr.* = src;
@@ -253,24 +256,27 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         const n = try r.int();
         const sum = try r.int();
         const body = try r.take(n);
-        if (head[0] != 1 and head[0] != 4) return error.BadFile;
+        // The bytes of a pixel: with 16 bits, all upper ones of the tile come before the lower ones.
+        const deep = head[0] == 2 or head[0] == 8;
+        if (!deep and head[0] != 1 and head[0] != 4) return error.BadFile;
         if (std.hash.Crc32.hash(body) != sum) return error.BadFile;
         const size = tile.size * tile.size * @as(usize, head[0]);
         total += size;
         if (total > max_bytes) return error.TooLarge;
-        holder.bpp = head[0];
+        holder.bpp = if (deep) head[0] / 2 else head[0];
         const t = try holder.writable(gpa, .{ .x = @intCast(i & 0xffff), .y = @intCast(i >> 16) });
+        if (deep) try t.deepen(gpa);
         switch (head[1]) {
             0 => {
                 if (n != size) return error.BadFile;
-                @memcpy(t.data, body);
+                @memcpy(t.whole(), body);
             },
             1 => {
                 var in: std.Io.Reader = .fixed(body);
                 const window = try arena.alloc(u8, flate.max_window_len);
                 defer arena.free(window);
                 var z: flate.Decompress = .init(&in, .zlib, window);
-                z.reader.readSliceAll(t.data) catch return error.BadFile;
+                z.reader.readSliceAll(t.whole()) catch return error.BadFile;
             },
             else => return error.BadFile,
         }
@@ -279,7 +285,7 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         slot.value_ptr.* = t;
     }
 
-    var d: Document = .{ .w = m.width, .h = m.height, .active = m.active, .next_id = m.next_id };
+    var d: Document = .{ .w = m.width, .h = m.height, .active = m.active, .next_id = m.next_id, .deep = m.deep };
     errdefer d.deinit(gpa);
     if (m.nodes.len > doc.max_nodes) return error.BadFile;
     try d.nodes.ensureTotalCapacity(gpa, m.nodes.len);
@@ -336,6 +342,13 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         defer p.deinit(gpa);
         d.save(gpa, s.name, &p) catch |e| return if (e == error.OutOfMemory) e else error.BadFile;
     }
+    // Only layers and masks can have 16 bits.
+    for (d.saved.items) |*s| if (s.plane.deep) return error.BadFile;
+    if (d.selection) |*s| if (s.deep) return error.BadFile;
+    for (d.nodes.items) |*n| for ([2]?*Plane{ if (n.table) |*p| p else null, if (n.texture) |*p| p else null }) |p| {
+        if (p) |q| if (q.deep) return error.BadFile;
+    };
+    try d.settle(gpa);
     try d.validate();
     try style.refresh(gpa, &d);
     return d;

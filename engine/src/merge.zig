@@ -21,7 +21,7 @@ pub const Merge = struct {
     limit: Rect,
     at: usize = 0,
     out: tile.Plane = .{ .bpp = 4 },
-    buf: []u8,
+    buf: []u16,
 
     /// Joins the whole image, or adds the result as a copy.
     pub fn all(gpa: Allocator, d: *const Document, copy: bool) doc.Error!Merge {
@@ -95,7 +95,8 @@ pub const Merge = struct {
         const x0 = @divFloor(m.limit.x, tile.size) * tile.size;
         const y0 = @divFloor(m.limit.y, tile.size) * tile.size;
         m.area = .{ .x = x0, .y = y0, .w = m.limit.x + m.limit.w - x0, .h = m.limit.y + m.limit.h - y0 };
-        m.buf = try gpa.alloc(u8, tile.size * tile.size * 4);
+        m.out.deep = d.deep;
+        m.buf = try gpa.alloc(u16, tile.size * tile.size * 4);
         return m;
     }
 
@@ -140,9 +141,9 @@ pub const Merge = struct {
             const y: i32 = @intCast(m.at / n[0]);
             const r = m.limit.intersect(.{ .x = m.area.x + x * tile.size, .y = m.area.y + y * tile.size, .w = tile.size, .h = tile.size });
             const px = m.buf[0..@intCast(r.w * r.h * 4)];
-            try composite.render(gpa, &m.source, r, px);
+            try composite.renderAs(gpa, &m.source, r, u16, px);
             m.at += 1;
-            if (!std.mem.allEqual(u8, px, 0)) try m.out.write(gpa, r, px);
+            if (!std.mem.allEqual(u16, px, 0)) try m.out.writeWide(gpa, r, px);
             return false;
         }
         if (m.into) |id| {

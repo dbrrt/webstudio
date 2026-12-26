@@ -115,7 +115,7 @@ pub const Job = struct {
             j.drawing = try .init(gpa, &j.doc);
             return j;
         }
-        if (w != j.doc.w or h != j.doc.h or o.trim) j.full = .{ .bpp = 4 };
+        if (w != j.doc.w or h != j.doc.h or o.trim) j.full = .{ .bpp = 4, .deep = j.doc.deep };
         if (!o.trim) j.px = try gpa.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4);
         return j;
     }
@@ -250,7 +250,7 @@ pub const Job = struct {
                 const r = j.piece(j.w, j.h);
                 var buf: [tile.size * strip * 4]u8 = undefined;
                 const part = buf[0..@intCast(r.w * r.h * 4)];
-                if (j.sampler) |*s| s.read(r, part) else @memset(part, 0);
+                if (j.sampler) |*s| s.read(u8, r, part) else @memset(part, 0);
                 j.place(r, part);
                 if (j.next(j.w, j.h)) return null;
                 j.stage = .encode;

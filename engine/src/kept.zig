@@ -165,7 +165,7 @@ pub const Update = struct {
         const stages = &n.result.?.stages;
         const f = active(n, u.at);
         const place = placeOf(d, n, f, from);
-        if (u.at == stages.items.len) stages.appendAssumeCapacity(.{ .f = f, .place = place, .from = .{ .bpp = 4 }, .out = .{ .bpp = 4 } });
+        if (u.at == stages.items.len) stages.appendAssumeCapacity(.{ .f = f, .place = place, .from = .{ .bpp = 4 }, .out = .{ .bpp = 4, .deep = from.deep } });
         const s = &stages.items[u.at];
         if (!std.meta.eql(s.f, f)) s.ready = false;
         const same = s.ready and s.place.same(place, f);
@@ -230,33 +230,40 @@ fn difference(a: *const Plane, b: *const Plane) ?Rect {
         while (it.next()) |e| {
             const other = p[1].tiles.get(e.key_ptr.*);
             if (other) |o| if (pass == 1 or o.gen == e.value_ptr.*.gen) continue;
-            const r = tileDifference(e.value_ptr.*.data, if (other) |o| o.data else null) orelse continue;
+            const r = tileDifference(e.value_ptr.*, other) orelse continue;
             out = unite(out, .{ .x = e.key_ptr.x * tile.size + r.x, .y = e.key_ptr.y * tile.size + r.y, .w = r.w, .h = r.h });
         }
     }
     return out;
 }
 
-fn tileDifference(a: []const u8, b: ?[]const u8) ?Rect {
+fn tileDifference(a: *const tile.Tile, b: ?*const tile.Tile) ?Rect {
     const wide = tile.size * 4;
     const nothing: [wide]u8 = @splat(0);
     var lo: [2]usize = @splat(tile.size);
     var hi: [2]usize = @splat(0);
-    for (0..tile.size) |y| {
-        const p = a[y * wide ..][0..wide];
-        const q = if (b) |v| v[y * wide ..][0..wide] else &nothing;
-        const first = std.mem.indexOfDiff(u8, p, q) orelse continue;
-        var last: usize = wide - 1;
-        while (p[last] == q[last]) last -= 1;
-        lo = .{ @min(lo[0], first / 4), @min(lo[1], y) };
-        hi = .{ @max(hi[0], last / 4 + 1), y + 1 };
+    // Without lower bits, they are the same as the upper ones.
+    const lower = a.low.len > 0 or b != null and b.?.low.len > 0;
+    for (0..if (lower) 2 else 1) |half| {
+        const from = if (half == 1 and a.low.len > 0) a.low else a.data;
+        const to: ?[]const u8 = if (b) |t| (if (half == 1 and t.low.len > 0) t.low else t.data) else null;
+        for (0..tile.size) |y| {
+            const p = from[y * wide ..][0..wide];
+            const q = if (to) |v| v[y * wide ..][0..wide] else &nothing;
+            const first = std.mem.indexOfDiff(u8, p, q) orelse continue;
+            var last: usize = wide - 1;
+            while (p[last] == q[last]) last -= 1;
+            lo = .{ @min(lo[0], first / 4), @min(lo[1], y) };
+            hi = .{ @max(hi[0], last / 4 + 1), @max(hi[1], y + 1) };
+        }
     }
     if (hi[0] == 0) return null;
     return .{ .x = @intCast(lo[0]), .y = @intCast(lo[1]), .w = @intCast(hi[0] - lo[0]), .h = @intCast(hi[1] - lo[1]) };
 }
 
 fn copy(gpa: Allocator, from: *const Plane, to: *Plane, r: Rect) !void {
-    var buf: [tile.size * 4]u8 = undefined;
+    const buf = try gpa.alloc(u16, tile.size * tile.size * 4);
+    defer gpa.free(buf);
     var ty = @divFloor(r.y, tile.size);
     while (ty * tile.size < r.y + r.h) : (ty += 1) {
         var tx = @divFloor(r.x, tile.size);
@@ -264,16 +271,10 @@ fn copy(gpa: Allocator, from: *const Plane, to: *Plane, r: Rect) !void {
             const key: tile.Key = .{ .x = tx, .y = ty };
             // Nothing to copy, and nothing to clear.
             if (!from.tiles.contains(key) and !to.tiles.contains(key)) continue;
-            var c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
-            const bottom = c.y + c.h;
-            c.h = 1;
-            const n = @as(usize, @intCast(c.w)) * 4;
-            const t = try to.writable(gpa, key);
-            while (c.y < bottom) : (c.y += 1) {
-                from.read(c, buf[0..n]);
-                const at = (@as(usize, @intCast(c.y - ty * tile.size)) * tile.size + @as(usize, @intCast(c.x - tx * tile.size))) * 4;
-                @memcpy(t.data[at..][0..n], buf[0..n]);
-            }
+            const c = r.intersect(.{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size });
+            const part = buf[0..@intCast(c.w * c.h * 4)];
+            from.readWide(c, part);
+            try to.writeWide(gpa, c, part);
         }
     }
 }
@@ -287,6 +288,7 @@ fn mix(gpa: Allocator, n: *doc.Node) !void {
     const none: Plane = .{ .bpp = 4 };
     if (r.mixed == null) r.mixed = try mixedFrom(gpa, &none, &none, &.{ .bpp = 1, .fill = mask.fill }, &none);
     const m = &r.mixed.?;
+    m.out.deep = n.pixels.deep;
     var keys: std.AutoArrayHashMapUnmanaged(tile.Key, void) = .empty;
     defer keys.deinit(gpa);
     for ([_][2]*const Plane{ .{ &n.pixels, &m.pixels }, .{ last, &m.last }, .{ mask, &m.mask } }) |pair| for ([2]usize{ 0, 1 }) |i| {
@@ -305,17 +307,23 @@ fn mix(gpa: Allocator, n: *doc.Node) !void {
         }
         const k = mask.tiles.get(key);
         const to = try m.out.writable(gpa, key);
-        for (std.mem.bytesAsSlice([4]u8, to.data), 0..) |*o, i| {
-            const p: [4]u8 = if (a) |q| q.data[i * 4 ..][0..4].* else @splat(0);
-            const q: [4]u8 = if (b) |v| v.data[i * 4 ..][0..4].* else @splat(0);
-            o.* = switch (if (k) |v| v.data[i] else mask.fill) {
+        if (m.out.deep) try to.deepen(gpa);
+        for (0..tile.size * tile.size) |i| {
+            const p = pixel(a, i);
+            const q = pixel(b, i);
+            to.putWide(i * 4, &switch (if (k) |v| tile.narrow(v.wide(i)) else mask.fill) {
                 0 => p,
                 255 => q,
-                else => |v| filter.mix(filter.load(p), filter.load(q), v),
-            };
+                else => |v| filter.mixWide(filter.loadWide(p), filter.loadWide(q), v),
+            });
         }
     }
     const now = try mixedFrom(gpa, &n.pixels, last, mask, &m.out);
     r.unmix(gpa);
     r.mixed = now;
+}
+
+fn pixel(t: ?*const tile.Tile, i: usize) [4]u16 {
+    const v = t orelse return @splat(0);
+    return .{ v.wide(i * 4), v.wide(i * 4 + 1), v.wide(i * 4 + 2), v.wide(i * 4 + 3) };
 }

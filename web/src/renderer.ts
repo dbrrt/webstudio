@@ -31,6 +31,8 @@ interface Piece {
   key: string;
   /** Address of the pixels, for levels that are not averaged. */
   ptr: number;
+  /** Whether 8 bits are not enough. */
+  deep: boolean;
 }
 
 const colored = (plane: number) => plane !== PLANE.mask && plane !== PLANE.selection;
@@ -259,17 +261,18 @@ export class Renderer {
     let out = this.#pieces.get(name);
     if (out) return out;
     const list = this.#list(id, plane);
-    if (lod <= 0) out = list.map((t) => ({ x: t.x, y: t.y, key: `${t.gen}${lod === EXACT ? "e" : "f"}`, ptr: t.ptr }));
+    if (lod <= 0) out = list.map((t) => ({ x: t.x, y: t.y, key: `${t.gen}${lod === EXACT ? "e" : "f"}`, ptr: t.ptr, deep: t.deep }));
     else {
-      const groups = new Map<string, { x: number; y: number; parts: string[] }>();
+      const groups = new Map<string, { x: number; y: number; parts: string[]; deep: boolean }>();
       for (const t of list) {
         const [x, y] = [t.x >> lod, t.y >> lod];
         const at = `${x},${y}`;
         let g = groups.get(at);
-        if (!g) groups.set(at, (g = { x, y, parts: [] }));
+        if (!g) groups.set(at, (g = { x, y, parts: [], deep: false }));
+        g.deep ||= t.deep;
         g.parts.push(`${t.x},${t.y}=${t.gen}`);
       }
-      out = [...groups.values()].map((g) => ({ x: g.x, y: g.y, key: `${lod}/${fill}/${g.parts.sort().join(" ")}`, ptr: 0 }));
+      out = [...groups.values()].map((g) => ({ x: g.x, y: g.y, key: `${lod}/${fill}/${g.parts.sort().join(" ")}`, ptr: 0, deep: g.deep }));
     }
     this.#pieces.set(name, out);
     return out;
@@ -285,12 +288,13 @@ export class Renderer {
       return;
     }
     const bytes = colored(plane) ? 4 : 1;
-    const data = lod > 0 ? this.engine.coarse(id, plane, lod, t.x, t.y) : this.engine.bytes(t.ptr, SIZE * SIZE * bytes);
+    const wide = t.deep && this.#float;
+    const data = wide ? this.engine.wide(id, plane, lod, t.x, t.y) : lod > 0 ? this.engine.coarse(id, plane, lod, t.x, t.y) : this.engine.bytes(t.ptr, SIZE * SIZE * bytes);
     const tex = this.#texture();
-    // Averaged pieces are premultiplied already.
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, bytes === 4 && lod === 0);
-    const [internal, format] = bytes === 4 ? [gl.RGBA8, gl.RGBA] : [gl.R8, gl.RED];
-    gl.texImage2D(gl.TEXTURE_2D, 0, internal, SIZE, SIZE, 0, format, gl.UNSIGNED_BYTE, data);
+    // Averaged pieces are premultiplied already, and so are those from `wide`.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !wide && bytes === 4 && lod === 0);
+    const [internal, format] = bytes === 4 ? [wide ? gl.RGBA16F : gl.RGBA8, gl.RGBA] : [wide ? gl.R16F : gl.R8, gl.RED];
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, SIZE, SIZE, 0, format, wide ? gl.FLOAT : gl.UNSIGNED_BYTE, data);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     if (lod !== EXACT) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -376,10 +380,10 @@ export class Renderer {
     const key = JSON.stringify(layer.adjustment);
     let tex = this.#luts.get(key);
     if (!tex) {
-      const data = this.engine.lut(layer.id);
+      const data = this.engine.lut(layer.id).map((v) => v / 255);
       gl.activeTexture(gl.TEXTURE3);
       tex = this.#texture();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 3, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 256, 3, 0, gl.RED, gl.FLOAT, data);
       if (this.#luts.size > 64) {
         for (const old of this.#luts.values()) gl.deleteTexture(old);
         this.#luts.clear();

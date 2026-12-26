@@ -280,23 +280,25 @@ pub const Warp = struct {
                 if (w.which == 0) if (n.source) |s| {
                     var moved = s;
                     moved.matrix = s.matrix.then(m);
-                    return w.next(if (s.what == .cover) try n.pixels.clone(gpa) else try source.render(gpa, moved));
+                    return w.next(if (s.what == .cover) try n.pixels.clone(gpa) else try source.renderAs(gpa, moved, d.deep));
                 };
                 if (transform.exact(m)) return w.next(try transform.rearrange(gpa, p, m));
             }
-            w.job = try w.begin(p, n) orelse return w.next(.{ .bpp = p.bpp, .fill = p.fill });
+            w.job = try w.begin(p, n) orelse return w.next(.{ .bpp = p.bpp, .fill = p.fill, .deep = p.deep });
         }
         const j = &w.job.?;
         if (j.at < j.count()) {
             const tx = j.tiles.x + @mod(j.at, j.tiles.w);
             const ty = j.tiles.y + @divFloor(j.at, j.tiles.w);
-            const t = try j.out.writable(gpa, .{ .x = tx, .y = ty });
+            const buf = try gpa.alloc(u16, area * @as(usize, p.bpp));
+            defer gpa.free(buf);
             const r: Rect = .{ .x = tx * tile.size, .y = ty * tile.size, .w = tile.size, .h = tile.size };
             if (j.sampler) |*s| {
                 // The document can have moved in memory since the last step.
                 s.p = p;
-                s.read(r, t.data);
-            } else try w.read(gpa, j, p, n, r, t.data);
+                s.read(u16, r, buf);
+            } else try w.read(gpa, j, p, n, r, buf);
+            try j.out.writeWide(gpa, r, buf);
             j.at += 1;
             return false;
         }
@@ -375,7 +377,7 @@ pub const Warp = struct {
         const x: i32 = @intFromFloat(@floor(lo[0] / tile.size));
         const y: i32 = @intFromFloat(@floor(lo[1] / tile.size));
         return .{
-            .out = .{ .bpp = p.bpp, .fill = p.fill },
+            .out = .{ .bpp = p.bpp, .fill = p.fill, .deep = p.deep },
             .sampler = sampler,
             .content = c,
             .tiles = .{ .x = x, .y = y, .w = @as(i32, @intFromFloat(@ceil(hi[0] / tile.size))) - x, .h = @as(i32, @intFromFloat(@ceil(hi[1] / tile.size))) - y },
@@ -383,7 +385,7 @@ pub const Warp = struct {
         };
     }
 
-    fn read(w: *const Warp, gpa: Allocator, j: *const Job, p: *const Plane, n: *const doc.Node, r: Rect, out: []u8) !void {
+    fn read(w: *const Warp, gpa: Allocator, j: *const Job, p: *const Plane, n: *const doc.Node, r: Rect, out: []u16) !void {
         const sums = try gpa.alloc([4]f64, area);
         defer gpa.free(sums);
         @memset(sums, @splat(0));
@@ -445,12 +447,12 @@ pub const Warp = struct {
         for (sums, hits, 0..) |*s, h, i| {
             if (p.bpp == 1) {
                 // A mask goes on as before where nothing was moved to.
-                out[i] = if (h == 0) p.fill else @intFromFloat(@round(s[0] / @as(f64, @floatFromInt(h))));
+                out[i] = if (h == 0) tile.widen(p.fill) else transform.kept(u16, s[0] / @as(f64, @floatFromInt(h)));
                 continue;
             }
             const o = out[i * 4 ..][0..4];
-            for (0..3) |q| o[q] = if (s[3] > 0) @intFromFloat(@round(@min(255, s[q] / s[3]))) else 0;
-            o[3] = @intFromFloat(@round(s[3] / @max(total, @as(f64, @floatFromInt(h))) * 255));
+            for (0..3) |q| o[q] = if (s[3] > 0) transform.kept(u16, s[q] / s[3]) else 0;
+            o[3] = transform.kept(u16, s[3] / @max(total, @as(f64, @floatFromInt(h))) * 255);
             if (o[3] == 0) o.* = @splat(0);
         }
     }
