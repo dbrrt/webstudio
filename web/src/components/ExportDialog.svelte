@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { documentName, download } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { informed, layered, make, TYPES, WHAT, type FileType, type Made, type Settings } from "../export.ts";
+  import { fine, informed, layered, make, TYPES, WHAT, type FileType, type Made, type Settings } from "../export.ts";
   import { canWrite } from "../images.ts";
   import Modal from "./Modal.svelte";
   let { app, done }: { app: App; done: () => void } = $props();
@@ -108,6 +108,13 @@
     {/if}
     {#if what === "sheet"}<label class="row"><span>Space between (px)</span><input type="number" min="0" max="200" required bind:value={s.gap} /></label>{/if}
     {#if whole && losses}<p class="note" id="losses">{losses} Save the document as well to keep everything.</p>{/if}
+    {#if doc.bits === 16}
+      {#if fine({ ...s, what })}
+        <label class="row"><span>Keep 16 bits per channel</span><input type="checkbox" bind:checked={s.deep} /></label>
+      {:else if s.type !== "svg"}
+        <p class="note">These files have 8 bits per channel. PNG, TIFF and PSD can keep 16.</p>
+      {/if}
+    {/if}
     {#if s.type === "jpeg" || s.type === "webp" || s.type === "avif"}<label class="row"><span>Quality</span><input type="range" min="1" max="100" bind:value={s.quality} /></label>{/if}
     {#if s.type === "jpeg"}<label class="row"><span>Fill transparent areas with</span><input type="color" bind:value={s.fill} /></label>{/if}
     {#if s.type === "gif"}

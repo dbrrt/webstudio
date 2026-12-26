@@ -272,7 +272,7 @@ export interface Tile {
   deep: boolean;
 }
 
-export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg" | "tiff" | "gif" | "avif"; width: number; height: number };
+export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg" | "tiff" | "gif" | "avif"; width: number; height: number; /** Per channel. 16 only where the browser would lose some of them. */ bits: 8 | 16 };
 export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7, behind2: 8, behind3: 9 } as const;
 
 export class EngineError extends Error {
@@ -303,6 +303,8 @@ export interface JobOptions {
   delay?: number;
   loop?: boolean;
   dither?: boolean;
+  /** For PNG, TIFF and PSD. 16 has an effect only where the document has as many. */
+  bits?: 8 | 16;
 }
 
 const channel = new MessageChannel();
@@ -383,7 +385,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 14) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 15) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 

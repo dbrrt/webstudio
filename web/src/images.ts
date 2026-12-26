@@ -79,7 +79,7 @@ export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, 
 /** Flattens the active document into an image file. */
 export async function encodeDocument(engine: Engine, doc: { width: number; height: number }, type: ImageType,
   { scale = 1, quality = 0.9, fill = [255, 255, 255], progress }: { scale?: number; quality?: number; fill?: readonly number[]; progress?: (part: number) => void } = {}): Promise<Blob> {
-  if (type === "png") return new Blob([await engine.job("png", { scale, progress })], { type: "image/png" });
+  if (type === "png") return new Blob([await engine.job("png", { scale, progress, bits: 16 })], { type: "image/png" });
   // JPEG has no transparency.
   const px = await engine.job("rgba", { scale, progress, ...(type === "jpeg" ? { fill } : {}) });
   const [w, h] = [doc.width, doc.height].map((v) => Math.max(1, Math.round(v * scale))) as [number, number];

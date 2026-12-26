@@ -356,7 +356,7 @@ pub const Writer = struct {
         };
         w.area = r;
         w.y = 0;
-        w.encoder = try .create(w.gpa, @intCast(r.w), @intCast(r.h), false);
+        w.encoder = try .create(w.gpa, @intCast(r.w), @intCast(r.h), false, 8);
         return false;
     }
 
@@ -385,7 +385,7 @@ pub const Writer = struct {
             m.read(r, px[count * 4 ..]);
             for (px[count * 4 ..], 0..) |v, i| px[i * 4 + 3] = @intCast((@as(u32, px[i * 4 + 3]) * v + 127) / 255);
         };
-        try e.write(px[0 .. count * 4]);
+        try e.write(u8, px[0 .. count * 4]);
         w.y += r.h;
         if (w.y < w.area.h) return false;
         const file = try e.finish();

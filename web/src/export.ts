@@ -34,13 +34,18 @@ export interface Settings {
   delay: number;
   loop: boolean;
   dither: boolean;
+  /** Whether files keep the 16 bits of a document that has them. */
+  deep: boolean;
 }
-export const START: Settings = { type: "png", what: "image", scale: 100, quality: 90, fill: "#ffffff", trim: true, gap: 2, info: true, location: false, frames: true, delay: 100, loop: true, dither: true };
+export const START: Settings = { type: "png", what: "image", scale: 100, quality: 90, fill: "#ffffff", trim: true, gap: 2, info: true, location: false, frames: true, delay: 100, loop: true, dither: true, deep: true };
 const LIMITS: Partial<Record<keyof Settings, [number, number]>> = { scale: [1, 400], quality: [1, 100], gap: [0, 200], delay: [20, 655350] };
 
 /** These hold the whole document and always have its size. */
 export const layered = (type: FileType) => type === "psd" || type === "svg";
 export const informed = (s: Settings) => s.what === "image" && (s.type === "png" || s.type === "jpeg" || s.type === "webp");
+
+/** Formats that can hold 16 bits for each channel. */
+export const fine = (s: Settings) => s.what !== "sheet" && (s.type === "png" || s.type === "tiff" || s.type === "psd");
 
 /** Takes the settings out of stored data. What is missing or wrong stays as it is at the start. */
 export function readSettings(from: unknown): Settings {
@@ -155,7 +160,7 @@ export async function make(engine: Engine, doc: Doc, name: string, s: Settings, 
       const px = await engine.job("rgba", { ...options, progress, ...(s.type === "jpeg" ? { fill: fromHex(s.fill) } : {}) });
       return { size: px.size, data: new Uint8Array(await (await encode(new Uint8ClampedArray(px.buffer), ...px.size, mime, s.quality / 100)).arrayBuffer()) };
     }
-    const data = await engine.job(s.type, { ...options, progress });
+    const data = await engine.job(s.type, { ...options, ...(fine(s) ? { bits: doc.bits === 16 && s.deep ? 16 : 8 } : {}), progress });
     return { size: data.size, data };
   };
   const pixels = ([w, h]: [number, number]) => `${w} × ${h} px`;

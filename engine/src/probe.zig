@@ -6,7 +6,13 @@ const svg = @import("svg.zig");
 const tiff = @import("tiff.zig");
 
 pub const Format = enum { png, jpeg, webp, psd, native, svg, tiff, gif, avif };
-pub const Info = struct { format: Format, width: u32 = 0, height: u32 = 0 };
+pub const Info = struct {
+    format: Format,
+    width: u32 = 0,
+    height: u32 = 0,
+    /// Bits for each channel, where the browser would lose some.
+    bits: u8 = 8,
+};
 
 pub fn probe(b: []const u8) doc.Error!Info {
     const info = try detect(b);
@@ -85,6 +91,7 @@ fn png(b: []const u8) doc.Error!Info {
         if (std.mem.eql(u8, body[0..4], "IHDR") and n == 13) {
             info.width = be(u32, body[4..]);
             info.height = be(u32, body[8..]);
+            if (body[12] == 16) info.bits = 16;
         }
         if (std.mem.eql(u8, body[0..4], "IEND")) return info;
         i += n + 12;

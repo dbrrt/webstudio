@@ -10,6 +10,7 @@ const Point = adjust.Point;
 const bl = @import("blend.zig");
 const Mode = bl.Mode;
 const Rgb = bl.Rgb;
+const Converter = @import("color.zig").Converter;
 const descriptor = @import("descriptor.zig");
 const Object = descriptor.Object;
 const font = @import("font.zig");
@@ -176,7 +177,8 @@ pub fn readAdjustment(gpa: Allocator, arena: Allocator, key: []const u8, b: []co
         var g: SixGrays = .{ .shares = undefined };
         for (&g.shares, [_][]const u8{ "Rd  ", "Yllw", "Grn ", "Cyn ", "Bl  ", "Mgnt" }, [_]f64{ 40, 60, 40, 60, 20, 80 }) |*s, k, d| s.* = @floatCast((o.number(k) orelse d) / 100);
         if (o.yes("useTint", false)) if (o.object("tintColor")) |c| {
-            g.tint = colorOf(c);
+            var plain: Converter = .{ .space = .rgb };
+            g.tint = colorOf(c, &plain);
         };
         if (g.tint == null and g.plain()) {
             const s = g.shares;
@@ -886,16 +888,17 @@ pub fn writeAdjustment(gpa: Allocator, out: *std.ArrayList(u8), a: Adjustment) !
 // Colors, gradients and effects.
 
 /// Null for kinds of colors that are not known here.
-fn colorOf(o: Object) ?Color {
-    if (o.number("Rd  ")) |r| return bytes(.{ @floatCast(r / 255), num(o, "Grn ", 0) / 255, num(o, "Bl  ", 0) / 255 });
-    if (o.number("redFloat")) |r| return bytes(.{ @floatCast(r), num(o, "greenFloat", 0), num(o, "blueFloat", 0) });
-    if (std.mem.eql(u8, o.class, "Grsc")) return bytes(@splat(1 - num(o, "Gry ", 0) / 100));
+fn colorOf(o: Object, k: *Converter) ?Color {
+    if (o.number("Rd  ")) |r| return bytes(k.one(.rgb, .{ unit(@floatCast(r / 255)), unit(num(o, "Grn ", 0) / 255), unit(num(o, "Bl  ", 0) / 255), 0 }));
+    if (o.number("redFloat")) |r| return bytes(k.one(.rgb, .{ unit(@floatCast(r)), unit(num(o, "greenFloat", 0)), unit(num(o, "blueFloat", 0)), 0 }));
+    if (std.mem.eql(u8, o.class, "Grsc")) return bytes(k.one(.gray, .{ unit(1 - num(o, "Gry ", 0) / 100), 0, 0, 0 }));
+    if (std.mem.eql(u8, o.class, "CMYC")) return bytes(k.one(.cmyk, .{ unit(num(o, "Cyn ", 0) / 100), unit(num(o, "Mgnt", 0) / 100), unit(num(o, "Ylw ", 0) / 100), unit(num(o, "Blck", 0) / 100) }));
     if (std.mem.eql(u8, o.class, "HSBC")) {
         const s = num(o, "Strt", 0) / 100;
         const v = num(o, "Brgh", 0) / 100;
         var c: [3]f32 = undefined;
-        for (&c, [3]f32{ 5, 3, 1 }) |*x, k| {
-            const h = @mod(k + num(o, "H   ", 0) / 60, 6);
+        for (&c, [3]f32{ 5, 3, 1 }) |*x, turn| {
+            const h = @mod(turn + num(o, "H   ", 0) / 60, 6);
             x.* = v - v * s * std.math.clamp(@min(h, 4 - h), 0, 1);
         }
         return bytes(c);
@@ -906,7 +909,12 @@ fn colorOf(o: Object) ?Color {
 
 const Fade = struct { color: Color, end: Color, opacity: f32, end_opacity: f32, angle: f32, radial: bool, many: bool };
 
-fn fadeOf(o: Object) ?Fade {
+/// Between 0 and 1.
+fn unit(v: f32) f32 {
+    return if (v > 0) @min(v, 1) else 0;
+}
+
+fn fadeOf(o: Object, k: *Converter) ?Fade {
     const g = o.object("Grad") orelse return null;
     const colors = g.list("Clrs");
     if (colors.len < 2) return null;
@@ -915,7 +923,7 @@ fn fadeOf(o: Object) ?Fade {
     if (std.mem.eql(u8, kind, "Rdl ")) out.radial = true else if (kind.len > 0 and !std.mem.eql(u8, kind, "Lnr ")) return null;
     for ([2]descriptor.Value{ colors[0], colors[colors.len - 1] }, 0..) |v, i| {
         if (v != .object) return null;
-        const c = colorOf(v.object.object("Clr ") orelse return null) orelse return null;
+        const c = colorOf(v.object.object("Clr ") orelse return null, k) orelse return null;
         if (i == 0) out.color = c else out.end = c;
         // Colors that do not begin and end with the gradient.
         const at = v.object.number("Lctn") orelse 0;
@@ -957,7 +965,7 @@ fn modeOf(o: Object, key: []const u8) Mode {
 pub const Effects = struct { style: ?Style = null, lost: bool = false, changed: bool = false };
 
 /// Reads the effects of a layer. `angle` is the light that all layers of the file share.
-pub fn readStyle(arena: Allocator, b: []const u8, angle: f32) Error!Effects {
+pub fn readStyle(arena: Allocator, b: []const u8, angle: f32, k: *Converter) Error!Effects {
     if (b.len < 4) return error.BadFile;
     const o = try descriptor.read(arena, b[4..], null);
     var out: Effects = .{};
@@ -983,23 +991,23 @@ pub fn readStyle(arena: Allocator, b: []const u8, angle: f32) Error!Effects {
         }
     }.f;
     const c = struct {
-        fn f(e: Object, key: []const u8) Color {
-            return colorOf(e.object(key) orelse return .{ 0, 0, 0 }) orelse .{ 0, 0, 0 };
+        fn f(e: Object, key: []const u8, to: *Converter) Color {
+            return colorOf(e.object(key) orelse return .{ 0, 0, 0 }, to) orelse .{ 0, 0, 0 };
         }
     }.f;
-    if (one.get("DrSh", "dropShadowMulti")) |e| s.shadow = .{ .color = c(e, "Clr "), .opacity = part(e, "Opct", 0.75), .angle = light(e, angle), .distance = lim(num(e, "Dstn", 5), 0, 500), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
-    if (one.get("IrSh", "innerShadowMulti")) |e| s.inner_shadow = .{ .color = c(e, "Clr "), .opacity = part(e, "Opct", 0.75), .angle = light(e, angle), .distance = lim(num(e, "Dstn", 5), 0, 500), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
+    if (one.get("DrSh", "dropShadowMulti")) |e| s.shadow = .{ .color = c(e, "Clr ", k), .opacity = part(e, "Opct", 0.75), .angle = light(e, angle), .distance = lim(num(e, "Dstn", 5), 0, 500), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
+    if (one.get("IrSh", "innerShadowMulti")) |e| s.inner_shadow = .{ .color = c(e, "Clr ", k), .opacity = part(e, "Opct", 0.75), .angle = light(e, angle), .distance = lim(num(e, "Dstn", 5), 0, 500), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
     if (one.get("OrGl", "")) |e| {
         if (e.object("Clr ") == null) out.changed = true;
-        s.glow = .{ .color = if (e.object("Clr ") == null) (if (fadeOf(e)) |f| f.color else .{ 255, 255, 190 }) else c(e, "Clr "), .opacity = part(e, "Opct", 0.75), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
+        s.glow = .{ .color = if (e.object("Clr ") == null) (if (fadeOf(e, k)) |f| f.color else .{ 255, 255, 190 }) else c(e, "Clr ", k), .opacity = part(e, "Opct", 0.75), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
     }
     if (one.get("IrGl", "")) |e| {
         if (e.object("Clr ") == null or std.mem.eql(u8, e.choice("glwS"), "SrcC")) out.changed = true;
-        s.inner_glow = .{ .color = if (e.object("Clr ") == null) (if (fadeOf(e)) |f| f.color else .{ 255, 255, 190 }) else c(e, "Clr "), .opacity = part(e, "Opct", 0.75), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
+        s.inner_glow = .{ .color = if (e.object("Clr ") == null) (if (fadeOf(e, k)) |f| f.color else .{ 255, 255, 190 }) else c(e, "Clr ", k), .opacity = part(e, "Opct", 0.75), .size = lim(num(e, "blur", 5), 0, 250), .mode = modeOf(e, "Md  ") };
     }
-    if (one.get("SoFi", "solidFillMulti")) |e| s.overlay = .{ .color = c(e, "Clr "), .opacity = part(e, "Opct", 1), .mode = modeOf(e, "Md  ") };
+    if (one.get("SoFi", "solidFillMulti")) |e| s.overlay = .{ .color = c(e, "Clr ", k), .opacity = part(e, "Opct", 1), .mode = modeOf(e, "Md  ") };
     if (one.get("GrFl", "gradientFillMulti")) |e| {
-        if (fadeOf(e)) |f| {
+        if (fadeOf(e, k)) |f| {
             const all = part(e, "Opct", 1);
             s.gradient = .{ .color = f.color, .end = f.end, .opacity = f.opacity * all, .end_opacity = f.end_opacity * all, .angle = @rem(f.angle, 360), .radial = f.radial, .mode = modeOf(e, "Md  ") };
             if (f.many or num(e, "Scl ", 100) != 100) out.changed = true;
@@ -1009,7 +1017,7 @@ pub fn readStyle(arena: Allocator, b: []const u8, angle: f32) Error!Effects {
         const at = e.choice("Styl");
         const kind = e.choice("PntT");
         if (kind.len > 0 and !std.mem.eql(u8, kind, "SClr")) out.changed = true;
-        const color = if (e.object("Clr ") != null) c(e, "Clr ") else if (fadeOf(e)) |f| f.color else Color{ 0, 0, 0 };
+        const color = if (e.object("Clr ") != null) c(e, "Clr ", k) else if (fadeOf(e, k)) |f| f.color else Color{ 0, 0, 0 };
         s.stroke = .{ .color = color, .opacity = part(e, "Opct", 1), .width = lim(num(e, "Sz  ", 3), 0, 100), .position = if (std.mem.eql(u8, at, "InsF")) .inside else if (std.mem.eql(u8, at, "CtrF")) .center else .outside, .mode = modeOf(e, "Md  ") };
     }
     if (one.get("ebbl", "")) |e| {
@@ -1023,10 +1031,10 @@ pub fn readStyle(arena: Allocator, b: []const u8, angle: f32) Error!Effects {
             .soft = lim(num(e, "Sftn", 0), 0, 100),
             .strength = depth,
             .angle = if (down) @rem(from + 180, 360) else from,
-            .light = c(e, "hglC"),
+            .light = c(e, "hglC", k),
             .light_opacity = part(e, "hglO", 0.75),
             .light_mode = modeOf(e, "hglM"),
-            .shade = c(e, "sdwC"),
+            .shade = c(e, "sdwC", k),
             .shade_opacity = part(e, "sdwO", 0.75),
             .shade_mode = modeOf(e, "sdwM"),
         };
@@ -1044,11 +1052,11 @@ pub const Filled = struct { cover: ?source.Cover = null, fade: ?Fade = null };
 
 /// Reads the settings of a fill layer for an image of this size. Null for patterns, and for gradients of kinds
 /// that are not known here.
-pub fn readFill(arena: Allocator, key: []const u8, b: []const u8, w: f32, h: f32) Error!?Filled {
+pub fn readFill(arena: Allocator, key: []const u8, b: []const u8, w: f32, h: f32, k: *Converter) Error!?Filled {
     const o = try descriptor.read(arena, b, null);
-    if (std.mem.eql(u8, key, "SoCo")) return .{ .cover = .{ .color = colorOf(o.object("Clr ") orelse return null) orelse return null } };
+    if (std.mem.eql(u8, key, "SoCo")) return .{ .cover = .{ .color = colorOf(o.object("Clr ") orelse return null, k) orelse return null } };
     if (!std.mem.eql(u8, key, "GdFl")) return null;
-    const f = fadeOf(o) orelse return null;
+    const f = fadeOf(o, k) orelse return null;
     if (f.many or num(o, "Scl ", 100) != 100 or o.object("Ofst") != null and (num(o.object("Ofst").?, "Hrzn", 0) != 0 or num(o.object("Ofst").?, "Vrtc", 0) != 0)) return null;
     // Across the image in the given direction, or from its middle outwards.
     const a = f.angle / 180 * std.math.pi;
@@ -1121,7 +1129,7 @@ pub fn readPath(arena: Allocator, b: []const u8, w: f32, h: f32) Error!?[]const 
 }
 
 /// Adds the line around a shape. Returns false when not all of it can be shown.
-pub fn readStroke(arena: Allocator, b: []const u8, s: *source.Shape) Error!bool {
+pub fn readStroke(arena: Allocator, b: []const u8, s: *source.Shape, k: *Converter) Error!bool {
     const o = try descriptor.read(arena, b, null);
     if (!o.yes("fillEnabled", true)) {
         s.fill = null;
@@ -1129,10 +1137,10 @@ pub fn readStroke(arena: Allocator, b: []const u8, s: *source.Shape) Error!bool 
     }
     if (!o.yes("strokeEnabled", false)) return true;
     const content = o.object("strokeStyleContent") orelse return false;
-    const color = colorOf(content.object("Clr ") orelse return false) orelse return false;
+    const paint = colorOf(content.object("Clr ") orelse return false, k) orelse return false;
     const width = num(o, "strokeStyleLineWidth", 1);
     if (!(width > 0 and width <= 2000)) return width == 0;
-    s.stroke = color;
+    s.stroke = paint;
     s.stroke_width = width;
     const at = o.choice("strokeStyleLineAlignment");
     s.position = if (std.mem.eql(u8, at, "strokeStyleAlignInside")) .inside else if (std.mem.eql(u8, at, "strokeStyleAlignOutside")) .outside else .center;
@@ -1158,7 +1166,7 @@ pub const Typed = struct { source: source.Source, font: bool };
 
 /// Reads the text of a layer. The texts belong to the arena. Null when it cannot be edited here: when it is
 /// warped, or runs from top to bottom.
-pub fn readText(arena: Allocator, b: []const u8) Error!?Typed {
+pub fn readText(arena: Allocator, b: []const u8, to: *Converter) Error!?Typed {
     var r: Bytes = .{ .b = b };
     if (try r.int(u16) != 1) return error.BadFile;
     var m: [6]f64 = undefined;
@@ -1218,13 +1226,15 @@ pub fn readText(arena: Allocator, b: []const u8) Error!?Typed {
         size = @round(size * 100) / 100;
         const values = (data.object("FillColor") orelse Object{}).list("Values");
         var c: Color = .{ 0, 0, 0 };
-        if (values.len == 4 or values.len == 2) {
-            var rgb: [3]f32 = undefined;
-            for (&rgb, 0..) |*x, k| x.* = switch (values[if (values.len == 4) k + 1 else 1]) {
-                .number => |d| @floatCast(std.math.clamp(d, 0, 1)),
-                else => 0,
-            };
-            c = bytes(rgb);
+        // How solid it is comes first.
+        if (values.len == 2 or values.len == 4 or values.len == 5) {
+            var in: [4]f32 = @splat(0);
+            for (in[0 .. values.len - 1], values[1..]) |*x, d| x.* = if (d == .number) unit(@floatCast(std.math.clamp(d.number, 0, 1))) else 0;
+            c = bytes(to.one(switch (values.len) {
+                2 => .gray,
+                4 => .rgb,
+                else => .cmyk,
+            }, in));
         }
         // Lengths count the halves of UTF-16.
         const from = at;

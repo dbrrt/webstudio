@@ -1,10 +1,10 @@
 //! The native file format.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const flate = std.compress.flate;
 const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const doc = @import("document.zig");
+const Inflate = @import("inflate.zig").Inflate;
 const exif = @import("exif.zig");
 const source = @import("source.zig");
 const style = @import("style.zig");
@@ -272,11 +272,9 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
                 @memcpy(t.whole(), body);
             },
             1 => {
-                var in: std.Io.Reader = .fixed(body);
-                const window = try arena.alloc(u8, flate.max_window_len);
-                defer arena.free(window);
-                var z: flate.Decompress = .init(&in, .zlib, window);
-                z.reader.readSliceAll(t.whole()) catch return error.BadFile;
+                const z = try Inflate.create(gpa, body);
+                defer z.destroy();
+                try z.read(t.whole());
             },
             else => return error.BadFile,
         }

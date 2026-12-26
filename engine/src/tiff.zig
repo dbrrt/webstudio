@@ -1,10 +1,13 @@
 //! Reads and writes TIFF files (TIFF 6.0 with its first two supplements).
 //! Reading covers gray, palette, RGB and CMYK pictures in strips or tiles, without compression or with
-//! LZW, Deflate or PackBits. Only the first picture in a file is read.
+//! LZW, Deflate or PackBits, and with up to 16 bits, or with 32 as amounts of light. Color profiles are
+//! followed. Only the first picture in a file is read.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const flate = std.compress.flate;
 const doc = @import("document.zig");
+const Inflate = @import("inflate.zig").Inflate;
+const color = @import("color.zig");
+const Picture = color.Picture;
 const deflate = @import("png.zig").deflate;
 
 const Tag = enum(u16) {
@@ -30,6 +33,7 @@ const Tag = enum(u16) {
     tile_sizes = 325,
     extra_samples = 338,
     sample_format = 339,
+    profile = 34675,
     _,
 };
 
@@ -60,7 +64,7 @@ const Entry = struct {
     fn get(e: Entry, i: usize) !u32 {
         if (i >= e.count) return error.BadFile;
         return switch (e.kind) {
-            1 => try e.f.int(u8, e.at + i),
+            1, 7 => try e.f.int(u8, e.at + i),
             3 => try e.f.int(u16, e.at + i * 2),
             4 => try e.f.int(u32, e.at + i * 4),
             else => error.BadFile,
@@ -80,7 +84,7 @@ const Directory = struct {
             const kind = try d.f.int(u16, e + 2);
             const count = try d.f.int(u32, e + 4);
             const each: u64 = switch (kind) {
-                1 => 1,
+                1, 7 => 1,
                 3 => 2,
                 4 => 4,
                 else => return .{ .f = d.f, .kind = kind, .count = 0, .at = 0 },
@@ -125,11 +129,22 @@ pub fn more(b: []const u8) bool {
     return (d.f.int(u32, d.at + 2 + d.count * 12) catch 0) != 0;
 }
 
-pub const Picture = struct { w: i32, h: i32, px: []u8 };
-
-/// Returns upright pixels with straight transparency. The caller owns them.
+/// Returns upright pixels, as sRGB with straight transparency.
 pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
     const d = try first(b);
+    const bits = try d.value(.bits, 1);
+    // Colors of a palette have 16 bits, but there are only a few of them.
+    return if (bits > 8) decode(gpa, u16, d) else decode(gpa, u8, d);
+}
+
+/// The way a picture in a small TIFF file has to be turned, as in photo information.
+pub fn orientation(b: []const u8) u32 {
+    const d = first(b) catch return 1;
+    return d.value(.orientation, 1) catch 1;
+}
+
+fn decode(gpa: Allocator, comptime T: type, d: Directory) doc.Error!Picture {
+    const most = std.math.maxInt(T);
     const w: usize = try d.value(.width, null);
     const h: usize = try d.value(.height, null);
     if (w == 0 or h == 0) return error.BadFile;
@@ -138,9 +153,9 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
     const bits: usize = try d.value(.bits, 1);
     if (try d.find(.bits)) |e| for (0..e.count) |i| if (try e.get(i) != bits) return error.Unsupported;
     if (samples == 0 or samples > 16) return error.BadFile;
-    if (bits != 1 and bits != 2 and bits != 4 and bits != 8 and bits != 16) return error.Unsupported;
-    // Signed and floating-point values.
-    if (try d.value(.sample_format, 1) != 1) return error.Unsupported;
+    if (bits != 1 and bits != 2 and bits != 4 and bits != 8 and bits != 16 and bits != 32) return error.Unsupported;
+    // Whole numbers without a sign, or with 32 bits, amounts of light with a fraction.
+    if (try d.value(.sample_format, 1) != @as(u32, if (bits == 32) 3 else 1)) return error.Unsupported;
     const photometric = try d.value(.photometric, null);
     const colors: usize = switch (photometric) {
         0, 1, 3 => 1,
@@ -149,6 +164,7 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
         else => return error.Unsupported,
     };
     if (samples < colors) return error.BadFile;
+    if (bits == 32 and colors == 4) return error.Unsupported;
     const map = if (photometric == 3) blk: {
         const m = try d.find(.color_map) orelse return error.BadFile;
         if (bits > 8 or m.count < @as(u32, 3) << @intCast(bits)) return error.BadFile;
@@ -170,7 +186,7 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
     const together = if (planes == 1) samples else 1;
     const compression = try d.value(.compression, 1);
     const predictor = try d.value(.predictor, 1);
-    if (predictor != 1 and (predictor != 2 or bits < 8)) return error.Unsupported;
+    if (predictor != 1 and !(predictor == 2 and (bits == 8 or bits == 16)) and !(predictor == 3 and bits == 32)) return error.Unsupported;
 
     const tiled = try d.find(.tile_offsets) != null;
     const bw: usize = if (tiled) try d.value(.tile_width, null) else w;
@@ -182,13 +198,15 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
     const down = std.math.divCeil(usize, h, bh) catch unreachable;
     if (offsets.count < across * down * planes) return error.BadFile;
 
-    // Every sample at 8 bits, except for the numbers of palette colors.
-    const raw = try gpa.alloc(u8, w * h * samples);
+    // Every sample at its full range, except for the numbers of palette colors.
+    const raw = try gpa.alloc(T, w * h * samples);
     defer gpa.free(raw);
     @memset(raw, 0);
     const stride = (bw * together * bits + 7) / 8;
     const block = try gpa.alloc(u8, stride * bh);
     defer gpa.free(block);
+    const spare = try gpa.alloc(u8, if (predictor == 3) stride else 0);
+    defer gpa.free(spare);
     for (0..planes) |p| for (0..down) |by| for (0..across) |bx| {
         const i = (p * down + by) * across + bx;
         // The last strip can be shorter.
@@ -201,12 +219,15 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
         for (0..rows) |y| {
             const row = out[y * stride ..][0..stride];
             if (predictor == 2) undo(row, bits, together, d.f.order);
+            if (predictor == 3) gather(row, spare, together, d.f.order);
             if (by * bh + y >= h) break;
             for (0..@min(bw, w - bx * bw)) |x| for (0..together) |c| {
                 const k = x * together + c;
-                const v: u8 = switch (bits) {
+                const v: T = switch (bits) {
                     8 => row[k],
-                    16 => @intCast((@as(u32, std.mem.readInt(u16, row[k * 2 ..][0..2], d.f.order)) * 255 + 32767) / 65535),
+                    16 => if (T == u16) std.mem.readInt(u16, row[k * 2 ..][0..2], d.f.order) else unreachable,
+                    // Transparency is the only one that is not an amount of light.
+                    32 => if (T == u16) tone(@bitCast(std.mem.readInt(u32, row[k * 4 ..][0..4], d.f.order)), (if (planes == 1) c else p) < colors) else unreachable,
                     else => blk: {
                         const shift: u3 = @intCast(8 - bits - (k * bits) % 8);
                         const v = (row[k * bits / 8] >> shift) & ((@as(u8, 1) << @intCast(bits)) - 1);
@@ -222,30 +243,64 @@ pub fn read(gpa: Allocator, b: []const u8) doc.Error!Picture {
     const plain = if (map) |m| for (0..@as(usize, 3) << @intCast(bits)) |i| {
         if (try m.get(i) & 255 != 0) break false;
     } else true else false;
-    const px = try gpa.alloc(u8, w * h * 4);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const profile = if (try d.find(.profile)) |e| (if (e.count > 0) try d.f.part(e.at, e.count) else null) else null;
+    var ignored = false;
+    var c: color.Converter = try .init(arena_state.allocator(), switch (colors) {
+        1 => if (photometric == 3) .rgb else .gray,
+        3 => .rgb,
+        else => .cmyk,
+    }, profile, bits == 32, &ignored);
+    const same = c.profile == null and c.space != .cmyk;
+
+    const px = try gpa.alloc(T, w * h * 4);
     errdefer gpa.free(px);
     for (0..w * h) |i| {
         const s = raw[i * samples ..][0..samples];
         const o = px[i * 4 ..][0..4];
         switch (photometric) {
-            0 => @memset(o[0..3], 255 - s[0]),
+            0 => @memset(o[0..3], most - s[0]),
             1 => @memset(o[0..3], s[0]),
             2 => o[0..3].* = s[0..3].*,
             // Every color has 16 bits per channel, first all of red.
-            3 => for (0..3) |c| {
-                const v = try map.?.get((c << @intCast(bits)) + s[0]);
-                o[c] = @intCast(if (plain) v >> 8 else (v * 255 + 32767) / 65535);
+            3 => for (0..3) |k| {
+                const v = try map.?.get((k << @intCast(bits)) + s[0]);
+                o[k] = @intCast(if (plain) v >> 8 else (v * 255 + 32767) / 65535);
             },
-            else => for (0..3) |c| {
-                o[c] = @intCast((@as(u32, 255 - s[c]) * (255 - s[3]) + 127) / 255);
-            },
+            else => {},
         }
-        o[3] = if (alpha == .none) 255 else s[colors];
-        if (alpha == .multiplied and o[3] > 0) for (o[0..3]) |*v| {
-            v.* = @intCast(@min(255, (@as(u32, v.*) * 255 + o[3] / 2) / o[3]));
+        o[3] = if (alpha == .none) most else s[colors];
+        if (alpha == .multiplied and o[3] > 0 and colors < 4) for (o[0..3]) |*v| {
+            const a = color.unit(T, o[3]);
+            v.* = if (bits == 32) @intFromFloat(@round(color.fromLinear(color.toLinear(color.unit(T, v.*)) / a) * most)) else @intCast(@min(most, (@as(u64, v.*) * most + o[3] / 2) / o[3]));
         };
+        if (same) continue;
+        var in: [4]f32 = undefined;
+        if (colors == 4) {
+            for (&in, s[0..4]) |*q, v| q.* = color.unit(T, v);
+        } else in = .{ color.unit(T, o[0]), color.unit(T, o[1]), color.unit(T, o[2]), 0 };
+        o[0..3].* = color.number(T, c.at(in));
     }
-    return upright(gpa, .{ .w = @intCast(w), .h = @intCast(h), .px = px }, try d.value(.orientation, 1));
+    var out: Picture = .of(T, w, h, px);
+    out.ignored = ignored;
+    return upright(gpa, T, out, try d.value(.orientation, 1));
+}
+
+/// From an amount of light, or a plain share, to a value with 16 bits. What is brighter than white is cut off.
+pub fn tone(v: f32, light: bool) u16 {
+    const x = if (v > 0) @min(v, 1) else 0;
+    return @intFromFloat(@round((if (light) color.fromLinear(x) else x) * 65535));
+}
+
+/// The bytes of numbers with 32 bits are stored apart, the highest of all first, and as differences.
+pub fn gather(row: []u8, spare: []u8, step: usize, order: std.builtin.Endian) void {
+    for (step..row.len) |i| row[i] +%= row[i - step];
+    @memcpy(spare, row);
+    const n = row.len / 4;
+    for (0..n) |i| for (0..4) |k| {
+        row[i * 4 + if (order == .big) k else 3 - k] = spare[k * n + i];
+    };
 }
 
 /// Differences between neighbors become values again.
@@ -261,17 +316,19 @@ fn undo(row: []u8, bits: usize, step: usize, order: std.builtin.Endian) void {
     }
 }
 
-/// Turns the picture the way its orientation says. Takes its pixels over.
-fn upright(gpa: Allocator, p: Picture, orientation: u32) !Picture {
-    if (orientation < 2 or orientation > 8) return p;
+/// Turns the picture the way its orientation says. Takes its pixels over, unless this fails.
+pub fn upright(gpa: Allocator, comptime T: type, picture: Picture, turn: u32) !Picture {
+    var p = picture;
+    if (turn < 2 or turn > 8) return p;
     const w: usize = @intCast(p.w);
     const h: usize = @intCast(p.h);
-    const swapped = orientation >= 5;
+    const swapped = turn >= 5;
     const nw = if (swapped) h else w;
     const nh = if (swapped) w else h;
-    const out = try gpa.alloc(u8, p.px.len);
+    const px = p.pixels(T).*;
+    const out = try gpa.alloc(T, px.len);
     for (0..nh) |y| for (0..nw) |x| {
-        const from: [2]usize = switch (orientation) {
+        const from: [2]usize = switch (turn) {
             2 => .{ w - 1 - x, y },
             3 => .{ w - 1 - x, h - 1 - y },
             4 => .{ x, h - 1 - y },
@@ -280,10 +337,13 @@ fn upright(gpa: Allocator, p: Picture, orientation: u32) !Picture {
             7 => .{ w - 1 - y, h - 1 - x },
             else => .{ w - 1 - y, x },
         };
-        out[(y * nw + x) * 4 ..][0..4].* = p.px[(from[1] * w + from[0]) * 4 ..][0..4].*;
+        out[(y * nw + x) * 4 ..][0..4].* = px[(from[1] * w + from[0]) * 4 ..][0..4].*;
     };
-    gpa.free(p.px);
-    return .{ .w = @intCast(nw), .h = @intCast(nh), .px = out };
+    gpa.free(px);
+    p.pixels(T).* = out;
+    p.w = @intCast(nw);
+    p.h = @intCast(nh);
+    return p;
 }
 
 fn unpack(gpa: Allocator, in: []const u8, compression: u32, out: []u8) !void {
@@ -294,11 +354,9 @@ fn unpack(gpa: Allocator, in: []const u8, compression: u32, out: []u8) !void {
         },
         5 => try lzw(gpa, in, out),
         8, 32946 => {
-            var r: std.Io.Reader = .fixed(in);
-            const window = try gpa.alloc(u8, flate.max_window_len);
-            defer gpa.free(window);
-            var z: flate.Decompress = .init(&r, .zlib, window);
-            z.reader.readSliceAll(out) catch return error.BadFile;
+            const z = try Inflate.create(gpa, in);
+            defer z.destroy();
+            try z.read(out);
         },
         32773 => {
             var i: usize = 0;
@@ -390,23 +448,24 @@ fn lzw(gpa: Allocator, in: []const u8, out: []u8) !void {
     }
 }
 
-/// Writes RGB or RGBA with Deflate, one strip at a time.
+/// Writes RGB or RGBA with Deflate and 8 or 16 bits, one strip at a time.
 pub const Writer = struct {
     gpa: Allocator,
     w: usize,
     h: usize,
-    bpp: usize,
+    channels: usize,
+    bits: u16,
     y: usize = 0,
     out: std.ArrayList(u8) = .empty,
     strips: std.ArrayList([2]u32) = .empty,
 
     const rows = 64;
 
-    pub fn init(gpa: Allocator, w: usize, h: usize, solid: bool) !Writer {
+    pub fn init(gpa: Allocator, w: usize, h: usize, solid: bool, bits: u16) !Writer {
         var out: std.ArrayList(u8) = .empty;
         // Where the directory is comes last.
         try out.appendSlice(gpa, "II\x2a\x00\x00\x00\x00\x00");
-        return .{ .gpa = gpa, .w = w, .h = h, .bpp = if (solid) 3 else 4, .out = out };
+        return .{ .gpa = gpa, .w = w, .h = h, .channels = if (solid) 3 else 4, .bits = bits, .out = out };
     }
 
     pub fn deinit(t: *Writer) void {
@@ -418,20 +477,21 @@ pub const Writer = struct {
         return @as(f64, @floatFromInt(t.y)) / @as(f64, @floatFromInt(t.h));
     }
 
-    /// Returns whether there is more to do. `px` is the whole picture as RGBA.
-    pub fn step(t: *Writer, px: []const u8) doc.Error!bool {
+    /// Returns whether there is more to do. `px` is the whole picture as RGBA, with as many bits as the file.
+    pub fn step(t: *Writer, comptime T: type, px: []const T) doc.Error!bool {
         const gpa = t.gpa;
         const n = @min(rows, t.h - t.y);
-        const strip = try gpa.alloc(u8, n * t.w * t.bpp);
+        std.debug.assert(@bitSizeOf(T) == t.bits);
+        const strip = try gpa.alloc(T, n * t.w * t.channels);
         defer gpa.free(strip);
         for (0..n) |y| {
             const from = px[(t.y + y) * t.w * 4 ..][0 .. t.w * 4];
-            const row = strip[y * t.w * t.bpp ..][0 .. t.w * t.bpp];
-            for (0..t.w) |x| for (0..t.bpp) |c| {
-                row[x * t.bpp + c] = from[x * 4 + c] -% (if (x > 0) from[x * 4 - 4 + c] else 0);
+            const row = strip[y * t.w * t.channels ..][0 .. t.w * t.channels];
+            for (0..t.w) |x| for (0..t.channels) |c| {
+                row[x * t.channels + c] = std.mem.nativeToLittle(T, from[x * 4 + c] -% (if (x > 0) from[x * 4 - 4 + c] else 0));
             };
         }
-        const z = try deflate(gpa, strip);
+        const z = try deflate(gpa, std.mem.sliceAsBytes(strip));
         defer gpa.free(z);
         if (t.out.items.len % 2 == 1) try t.out.append(gpa, 0);
         const at = std.math.cast(u32, t.out.items.len) orelse return error.TooLarge;
@@ -448,10 +508,13 @@ pub const Writer = struct {
         const count: u32 = @intCast(t.strips.items.len);
         if (t.out.items.len % 2 == 1) try t.out.append(gpa, 0);
         const bits: u32 = @intCast(t.out.items.len);
-        for (0..t.bpp) |_| try t.int(u16, 8);
+        for (0..t.channels) |_| try t.int(u16, t.bits);
         const dots: u32 = @intCast(t.out.items.len);
         try t.int(u32, 72);
         try t.int(u32, 1);
+        const profile: u32 = @intCast(t.out.items.len);
+        try t.out.appendSlice(gpa, &color.plain_profile);
+        while (t.out.items.len % 4 != 0) try t.out.append(gpa, 0);
         const offsets: u32 = @intCast(t.out.items.len);
         for (t.strips.items) |s| try t.int(u32, s[0]);
         const sizes: u32 = @intCast(t.out.items.len);
@@ -464,11 +527,11 @@ pub const Writer = struct {
         const entries = [_]struct { Tag, u16, u32, u32 }{
             .{ .width, long, 1, @intCast(t.w) },
             .{ .height, long, 1, @intCast(t.h) },
-            .{ .bits, short, @intCast(t.bpp), bits },
+            .{ .bits, short, @intCast(t.channels), bits },
             .{ .compression, short, 1, 8 },
             .{ .photometric, short, 1, 2 },
             .{ .strip_offsets, long, count, if (count == 1) t.strips.items[0][0] else offsets },
-            .{ .samples, short, 1, @intCast(t.bpp) },
+            .{ .samples, short, 1, @intCast(t.channels) },
             .{ .rows_per_strip, long, 1, rows },
             .{ .strip_sizes, long, count, if (count == 1) t.strips.items[0][1] else sizes },
             .{ .x_resolution, 5, 1, dots },
@@ -477,10 +540,11 @@ pub const Writer = struct {
             .{ .resolution_unit, short, 1, 2 },
             .{ .predictor, short, 1, 2 },
             .{ .extra_samples, short, 1, 2 },
+            .{ .profile, 7, color.plain_profile.len, profile },
         };
-        const all = if (t.bpp == 4) entries[0..] else entries[0 .. entries.len - 1];
-        try t.int(u16, @intCast(all.len));
-        for (all) |e| {
+        try t.int(u16, if (t.channels == 4) entries.len else entries.len - 1);
+        for (entries) |e| {
+            if (e[0] == .extra_samples and t.channels == 3) continue;
             try t.int(u16, @intFromEnum(e[0]));
             try t.int(u16, e[1]);
             try t.int(u32, e[2]);

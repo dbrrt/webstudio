@@ -10,6 +10,8 @@ const style = @import("style.zig");
 const Document = doc.Document;
 const psd = @import("psd.zig");
 const blocks = @import("psd_blocks.zig");
+const color = @import("color.zig");
+const Stream = @import("png.zig").Stream;
 const transform = @import("transform.zig");
 
 /// A record in the file, bottom to top. The end of a group comes before its contents.
@@ -30,13 +32,16 @@ const rows_per_step = 32;
 pub const Writer = struct {
     gpa: Allocator,
     d: *const Document,
-    /// The flattened document, straight RGBA.
+    /// The flattened document, straight RGBA, in one of these. The second one is for files with 16 bits.
     px: []const u8,
+    fine: []const u16,
     items: std.ArrayList(Item) = .empty,
     /// Channel data of all layers.
     data: std.ArrayList(u8) = .empty,
     out: std.ArrayList(u8) = .empty,
-    row: []u8,
+    row: []u16,
+    /// Compresses the current channel in files with 16 bits.
+    stream: ?*Stream = null,
     /// Position in the work: item, channel and row. After the last item comes the flattened image.
     item: usize = 0,
     channel: usize = 0,
@@ -46,21 +51,39 @@ pub const Writer = struct {
     start: usize = 0,
     solid: bool = true,
 
-    pub fn init(gpa: Allocator, d: *const Document, px: []const u8) doc.Error!Writer {
-        var w: Writer = .{ .gpa = gpa, .d = d, .px = px, .row = try gpa.alloc(u8, doc.max_side * 5) };
+    pub fn init(gpa: Allocator, d: *const Document, px: []const u8, fine: []const u16) doc.Error!Writer {
+        var w: Writer = .{ .gpa = gpa, .d = d, .px = px, .fine = fine, .row = try gpa.alloc(u16, doc.max_side * 6) };
         errdefer w.deinit();
         try w.list(0);
         if (w.items.items.len > std.math.maxInt(i16)) return error.TooLarge;
         var i: usize = 3;
         while (i < px.len and w.solid) : (i += 4) w.solid = px[i] == 255;
+        i = 3;
+        while (i < fine.len and w.solid) : (i += 4) w.solid = fine[i] == 65535;
         return w;
     }
 
     pub fn deinit(w: *Writer) void {
+        if (w.stream) |s| s.destroy();
         w.items.deinit(w.gpa);
         w.data.deinit(w.gpa);
         w.out.deinit(w.gpa);
         w.gpa.free(w.row);
+    }
+
+    fn deep(w: *const Writer) bool {
+        return w.fine.len > 0;
+    }
+
+    /// Turns values into the bytes of the file, which need the same place.
+    fn bytes(w: *const Writer, row: []u16) []u8 {
+        const out = std.mem.sliceAsBytes(row);
+        if (w.deep()) {
+            for (row) |*v| v.* = std.mem.nativeToBig(u16, v.*);
+            return out;
+        }
+        for (0..row.len) |i| out[i] = tile.narrow(row[i]);
+        return out[0..row.len];
     }
 
     pub fn progress(w: *const Writer) f64 {
@@ -123,9 +146,11 @@ pub const Writer = struct {
         const high: usize = @intCast(@max(0, r.h));
         if (w.y == 0) {
             w.start = w.data.items.len;
-            try w.data.appendSlice(w.gpa, if (r.empty()) "\x00\x00" else "\x00\x01");
+            try w.data.appendSlice(w.gpa, if (r.empty()) "\x00\x00" else if (w.deep()) "\x00\x03" else "\x00\x01");
             w.table = w.data.items.len;
-            if (!r.empty()) try w.data.appendNTimes(w.gpa, 0, high * 2);
+            if (!r.empty()) if (w.deep()) {
+                w.stream = try .create(w.gpa);
+            } else try w.data.appendNTimes(w.gpa, 0, high * 2);
         }
         if (!r.empty()) {
             const n = &w.d.nodes.items[it.node];
@@ -137,16 +162,29 @@ pub const Writer = struct {
             const end = @min(high, w.y + rows_per_step);
             while (w.y < end) : (w.y += 1) {
                 const line: Rect = .{ .x = r.x - n.x, .y = r.y - n.y + @as(i32, @intCast(w.y)), .w = r.w, .h = 1 };
-                const bytes = w.row[doc.max_side * 4 ..][0..wide];
-                if (w.channel == 4) n.mask.?.read(line, bytes) else {
-                    plane.read(line, w.row[0 .. wide * 4]);
+                const row = w.row[doc.max_side * 4 ..][0..wide];
+                if (w.channel == 4) n.mask.?.readWide(line, row) else {
+                    plane.readWide(line, w.row[0 .. wide * 4]);
                     const c = if (w.channel == 0) 3 else w.channel - 1;
-                    for (bytes, 0..) |*o, x| o.* = w.row[x * 4 + c];
-                    if (it.kind == .effects and w.channel == 0) try w.behind(n, line, bytes);
+                    for (row, 0..) |*o, x| o.* = w.row[x * 4 + c];
+                    if (it.kind == .effects and w.channel == 0) try w.behind(n, line, row);
                 }
-                try pack(w.gpa, &w.data, w.table + w.y * 2, bytes);
+                if (w.stream) |s| {
+                    // Differences between neighbors are easier to compress.
+                    var x = wide;
+                    while (x > 1) {
+                        x -= 1;
+                        row[x] -%= row[x - 1];
+                    }
+                    try s.write(w.bytes(row));
+                } else try pack(w.gpa, &w.data, w.table + w.y * 2, w.bytes(row));
             }
             if (w.y < high) return true;
+            if (w.stream) |s| {
+                try w.data.appendSlice(w.gpa, try s.finish());
+                s.destroy();
+                w.stream = null;
+            }
         }
         it.sizes[w.channel] = std.math.cast(u32, w.data.items.len - w.start) orelse return error.TooLarge;
         w.next();
@@ -154,20 +192,19 @@ pub const Writer = struct {
     }
 
     /// Leaves out what the layer's own pixels hide. In the file, effects are a layer that knows nothing of them.
-    fn behind(w: *Writer, n: *const doc.Node, line: Rect, alpha: []u8) !void {
-        n.shown().read(line, w.row[0 .. alpha.len * 4]);
-        const front = try w.gpa.alloc(u8, alpha.len * 4);
+    fn behind(w: *Writer, n: *const doc.Node, line: Rect, alpha: []u16) !void {
+        n.shown().readWide(line, w.row[0 .. alpha.len * 4]);
+        const front = try w.gpa.alloc(u16, alpha.len * 4);
         defer w.gpa.free(front);
-        n.face().read(line, front);
+        n.face().readWide(line, front);
         const mask = if (n.mask_enabled) (if (n.mask) |*m| m else null) else null;
-        const cover = try w.gpa.alloc(u8, alpha.len);
+        const cover = try w.gpa.alloc(u16, alpha.len);
         defer w.gpa.free(cover);
-        if (mask) |m| m.read(line, cover) else @memset(cover, 255);
+        if (mask) |m| m.readWide(line, cover) else @memset(cover, 65535);
         const left = n.faceFill() * n.opacity;
         for (alpha, cover, 0..) |*o, m, x| {
-            const a = @as(f32, @floatFromInt(w.row[x * 4 + 3])) / 255;
-            const share = style.behindShare(a, @as(f32, @floatFromInt(front[x * 4 + 3])) / 255 * left * @as(f32, @floatFromInt(m)) / 255);
-            o.* = @intFromFloat(@round(@as(f32, @floatFromInt(o.*)) * share));
+            const part = style.behindShare(color.unit(u16, w.row[x * 4 + 3]), color.unit(u16, front[x * 4 + 3]) * left * color.unit(u16, m));
+            o.* = @intFromFloat(@round(@as(f32, @floatFromInt(o.*)) * part));
         }
     }
 
@@ -191,19 +228,24 @@ pub const Writer = struct {
         }
         const end = @min(high, w.y + rows_per_step);
         while (w.y < end) : (w.y += 1) {
-            const bytes = w.row[0..wide];
-            const from = w.px[w.y * wide * 4 ..][0 .. wide * 4];
-            for (bytes, 0..) |*o, x| {
-                // Colors are stored as if they lay on white.
-                const a: u32 = from[x * 4 + 3];
-                o.* = if (w.channel == 3) from[x * 4 + 3] else @intCast((from[x * 4 + w.channel] * a + 255 * (255 - a) + 127) / 255);
-            }
-            try pack(w.gpa, &w.out, w.table + (w.channel * high + w.y) * 2, bytes);
+            const row = w.row[0..wide];
+            // Colors are stored as if they lay on white.
+            if (w.deep()) flatRow(u16, w.channel, w.fine[w.y * wide * 4 ..][0 .. wide * 4], row) else flatRow(u8, w.channel, w.px[w.y * wide * 4 ..][0 .. wide * 4], row);
+            try pack(w.gpa, &w.out, w.table + (w.channel * high + w.y) * 2, w.bytes(row));
         }
         if (w.y < high) return true;
         w.y = 0;
         w.channel += 1;
         return w.channel < channels;
+    }
+
+    fn flatRow(comptime T: type, c: usize, from: []const T, out: []u16) void {
+        const most: u64 = std.math.maxInt(T);
+        for (out, 0..) |*o, x| {
+            const a = from[x * 4 + 3];
+            const v: T = if (c == 3) a else @intCast((@as(u64, from[x * 4 + c]) * a + most * (most - a) + most / 2) / most);
+            o.* = if (T == u8) tile.widen(v) else v;
+        }
     }
 
     /// Everything before the flattened image.
@@ -213,7 +255,7 @@ pub const Writer = struct {
         try w.put(u16, @intCast(channels));
         try w.put(u32, @intCast(w.d.h));
         try w.put(u32, @intCast(w.d.w));
-        try w.put(u16, 8);
+        try w.put(u16, if (w.deep()) 16 else 8);
         try w.put(u16, 3);
         try w.put(u32, 0); // color table
         const notes = out.items.len;
@@ -235,9 +277,23 @@ pub const Writer = struct {
             try patch(out, size);
             if (out.items.len % 2 == 1) try out.append(w.gpa, 0);
         }
+        try out.appendSlice(w.gpa, "8BIM");
+        try w.put(u16, psd.notes_profile);
+        try w.put(u16, 0);
+        try w.put(u32, color.plain_profile.len);
+        try out.appendSlice(w.gpa, &color.plain_profile);
         try patch(out, notes);
         const section = out.items.len;
         try w.put(u32, 0);
+        if (w.deep()) {
+            // There, the layers have a block of their own, behind the settings of masks.
+            for (0..2) |_| try w.put(u32, 0);
+            if (!w.solid) {
+                try out.appendSlice(w.gpa, "8BIMMt16");
+                try w.put(u32, 0);
+            }
+            try out.appendSlice(w.gpa, "8BIMLr16");
+        }
         const info = out.items.len;
         try w.put(u32, 0);
         const count: i16 = @intCast(w.items.items.len);
@@ -248,7 +304,7 @@ pub const Writer = struct {
         w.data.clearAndFree(w.gpa);
         while ((out.items.len - info) % 4 != 0) try out.append(w.gpa, 0);
         try patch(out, info);
-        try w.put(u32, 0); // global mask
+        if (!w.deep()) try w.put(u32, 0); // global mask
         try patch(out, section);
     }
 

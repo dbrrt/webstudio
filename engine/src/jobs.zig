@@ -36,6 +36,8 @@ pub const Options = struct {
     loop: bool = true,
     /// For GIF: mixes the colors of the palette, for softer transitions.
     dither: bool = true,
+    /// For PNG, TIFF and PSD: 16 keeps everything that a document with 16 bits has.
+    bits: u8 = 8,
 };
 
 const Frame = struct { id: u32, delay: u32 };
@@ -54,7 +56,10 @@ pub const Job = struct {
     /// The next piece of the current stage.
     x: i32 = 0,
     y: i32 = 0,
+    /// The pixels of the result, in one of these.
     px: []u8 = &.{},
+    fine: []u16 = &.{},
+    deep: bool = false,
     /// The flattened document, when it still has to be scaled.
     full: ?tile.Plane = null,
     sampler: ?transform.Sampler = null,
@@ -78,10 +83,10 @@ pub const Job = struct {
     pub fn start(gpa: Allocator, d: *const Document, kind: Kind, o: Options) doc.Error!*Job {
         const scale = o.scale;
         const layered = kind == .psd or kind == .svg or kind == .save;
-        if (!(scale >= 0.01 and scale <= 4) or (layered and (scale != 1 or o.trim)) or (o.frames and (kind != .gif or o.trim)) or o.delay > doc.max_delay) return error.InvalidParams;
+        if (!(scale >= 0.01 and scale <= 4) or (layered and (scale != 1 or o.trim)) or (o.frames and (kind != .gif or o.trim)) or o.delay > doc.max_delay or (o.bits != 8 and o.bits != 16)) return error.InvalidParams;
         const j = try gpa.create(Job);
         errdefer gpa.destroy(j);
-        j.* = .{ .gpa = gpa, .doc = try d.clone(gpa), .kind = kind, .w = 0, .h = 0, .fill = o.fill, .options = o };
+        j.* = .{ .gpa = gpa, .doc = try d.clone(gpa), .kind = kind, .w = 0, .h = 0, .fill = o.fill, .options = o, .deep = o.bits == 16 and d.deep and (kind == .png or kind == .tiff or kind == .psd) };
         errdefer j.doc.deinit(gpa);
         if (o.layer) |id| try isolate(gpa, &j.doc, id);
         if (o.area) |a| {
@@ -116,7 +121,7 @@ pub const Job = struct {
             return j;
         }
         if (w != j.doc.w or h != j.doc.h or o.trim) j.full = .{ .bpp = 4, .deep = j.doc.deep };
-        if (!o.trim) j.px = try gpa.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4);
+        if (!o.trim) try j.room();
         return j;
     }
 
@@ -131,6 +136,16 @@ pub const Job = struct {
             if (px[i * 4 + 3] != 255) break false;
         } else true;
         return j;
+    }
+
+    /// Makes room for the pixels of the result.
+    fn room(j: *Job) !void {
+        const n = @as(usize, @intCast(j.w)) * @as(usize, @intCast(j.h)) * 4;
+        if (j.deep) j.fine = try j.gpa.alloc(u16, n) else j.px = try j.gpa.alloc(u8, n);
+    }
+
+    fn pixels(j: *Job, comptime T: type) []T {
+        return if (T == u8) j.px else j.fine;
     }
 
     fn scaled(side: i32, scale: f64) i32 {
@@ -196,6 +211,7 @@ pub const Job = struct {
         gpa.free(j.frames);
         if (j.full) |*p| p.deinit(gpa);
         gpa.free(j.px);
+        gpa.free(j.fine);
         j.doc.deinit(gpa);
         gpa.destroy(j);
     }
@@ -223,13 +239,18 @@ pub const Job = struct {
         const gpa = j.gpa;
         if (j.writer) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
         if (j.drawing) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
+        return if (j.deep) j.advance(u16) else j.advance(u8);
+    }
+
+    fn advance(j: *Job, comptime T: type) doc.Error!?[]u8 {
+        const gpa = j.gpa;
         switch (j.stage) {
             .compose => {
                 const r = j.piece(j.doc.w, j.doc.h);
-                var buf: [tile.size * strip * 4]u8 = undefined;
+                var buf: [tile.size * strip * 4]T = undefined;
                 const part = buf[0..@intCast(r.w * r.h * 4)];
-                try composite.render(gpa, &j.doc, r, part);
-                if (j.full) |*p| try p.write(gpa, r, part) else j.place(r, part);
+                try composite.renderAs(gpa, &j.doc, r, T, part);
+                if (j.full) |*p| try (if (T == u8) p.write(gpa, r, part) else p.writeWide(gpa, r, part)) else j.place(T, r, part);
                 if (j.next(j.doc.w, j.doc.h)) return null;
                 j.stage = .encode;
                 if (j.full) |*p| {
@@ -238,7 +259,7 @@ pub const Job = struct {
                         from = transform.content(p) orelse return error.NothingShown;
                         j.w = scaled(from.w, scale);
                         j.h = scaled(from.h, scale);
-                        j.px = try gpa.alloc(u8, @as(usize, @intCast(j.w)) * @as(usize, @intCast(j.h)) * 4);
+                        try j.room();
                     }
                     const a = @as(f64, @floatFromInt(j.w)) / @as(f64, @floatFromInt(from.w));
                     const b = @as(f64, @floatFromInt(j.h)) / @as(f64, @floatFromInt(from.h));
@@ -248,24 +269,24 @@ pub const Job = struct {
             },
             .scale => {
                 const r = j.piece(j.w, j.h);
-                var buf: [tile.size * strip * 4]u8 = undefined;
+                var buf: [tile.size * strip * 4]T = undefined;
                 const part = buf[0..@intCast(r.w * r.h * 4)];
-                if (j.sampler) |*s| s.read(u8, r, part) else @memset(part, 0);
-                j.place(r, part);
+                if (j.sampler) |*s| s.read(T, r, part) else @memset(part, 0);
+                j.place(T, r, part);
                 if (j.next(j.w, j.h)) return null;
                 j.stage = .encode;
             },
             .encode => {
                 if (j.kind == .rgba) return j.takePixels();
                 if (j.kind == .psd) {
-                    if (j.layers == null) j.layers = try .init(gpa, &j.doc, j.px);
+                    if (j.layers == null) j.layers = try .init(gpa, &j.doc, j.px, j.fine);
                     const w = &j.layers.?;
                     return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
                 }
                 if (j.kind == .tiff) {
-                    if (j.tiff == null) j.tiff = try .init(gpa, @intCast(j.w), @intCast(j.h), j.solid);
+                    if (j.tiff == null) j.tiff = try .init(gpa, @intCast(j.w), @intCast(j.h), j.solid, @bitSizeOf(T));
                     const w = &j.tiff.?;
-                    return if (try w.step(j.px)) null else try w.out.toOwnedSlice(gpa);
+                    return if (try w.step(T, j.pixels(T))) null else try w.out.toOwnedSlice(gpa);
                 }
                 if (j.kind == .gif) {
                     if (j.gif == null) j.gif = try .init(gpa, @intCast(j.w), @intCast(j.h), j.frames.len, j.options.loop, j.options.dither);
@@ -287,11 +308,11 @@ pub const Job = struct {
                     j.show();
                     return null;
                 }
-                if (j.encoder == null) j.encoder = try .create(gpa, @intCast(j.w), @intCast(j.h), j.solid);
+                if (j.encoder == null) j.encoder = try .create(gpa, @intCast(j.w), @intCast(j.h), j.solid, @bitSizeOf(T));
                 const e = j.encoder.?;
                 const n = @min(16, j.h - j.y);
                 const row = @as(usize, @intCast(j.w)) * 4;
-                try e.write(j.px[@as(usize, @intCast(j.y)) * row ..][0 .. @as(usize, @intCast(n)) * row]);
+                try e.write(T, j.pixels(T)[@as(usize, @intCast(j.y)) * row ..][0 .. @as(usize, @intCast(n)) * row]);
                 j.y += n;
                 if (j.y >= j.h) return try e.finish();
             },
@@ -322,24 +343,25 @@ pub const Job = struct {
         return false;
     }
 
-    fn place(j: *Job, r: Rect, part: []u8) void {
+    fn place(j: *Job, comptime T: type, r: Rect, part: []T) void {
+        const most = std.math.maxInt(T);
         if (j.fill) |c| {
             var i: usize = 0;
             while (i < part.len) : (i += 4) {
-                const a: u32 = part[i + 3];
-                for (0..3) |k| part[i + k] = @intCast((part[i + k] * a + c[k] * (255 - a) + 127) / 255);
-                part[i + 3] = 255;
+                const a: u64 = part[i + 3];
+                for (0..3) |k| part[i + k] = @intCast((part[i + k] * a + @as(u64, c[k]) * (most / 255) * (most - a) + most / 2) / most);
+                part[i + 3] = most;
             }
         }
         if (j.solid) {
             var i: usize = 3;
-            while (i < part.len) : (i += 4) if (part[i] != 255) {
+            while (i < part.len) : (i += 4) if (part[i] != most) {
                 j.solid = false;
                 break;
             };
         }
         const n: usize = @intCast(r.w * 4);
         for (0..@intCast(r.h)) |y|
-            @memcpy(j.px[(@as(usize, @intCast(r.y)) + y) * @as(usize, @intCast(j.w)) * 4 + @as(usize, @intCast(r.x)) * 4 ..][0..n], part[y * n ..][0..n]);
+            @memcpy(j.pixels(T)[(@as(usize, @intCast(r.y)) + y) * @as(usize, @intCast(j.w)) * 4 + @as(usize, @intCast(r.x)) * 4 ..][0..n], part[y * n ..][0..n]);
     }
 };

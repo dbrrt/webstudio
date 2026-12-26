@@ -17,6 +17,8 @@ const svg = @import("svg.zig");
 const gif = @import("gif.zig");
 const exif = @import("exif.zig");
 const tiff = @import("tiff.zig");
+const color = @import("color.zig");
+const png = @import("png.zig");
 const source = @import("source.zig");
 const transform = @import("transform.zig");
 const Style = @import("style.zig").Style;
@@ -100,7 +102,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 14;
+    return 15;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -274,9 +276,10 @@ export fn ws_probe(ptr: ?[*]const u8, len: usize) u32 {
 }
 
 /// `file` is where the pixels come from, for the photo information in it. It can be empty.
-fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool, file: []const u8) doc.Error!void {
+/// `fine` holds the pixels instead of `px` when they have 16 bits.
+fn addImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8, as_document: bool, file: []const u8) doc.Error!void {
     try session.idle();
-    var d: Document = if (as_document) .{ .w = w, .h = h } else try (try session.open()).current().clone(gpa);
+    var d: Document = if (as_document) .{ .w = w, .h = h, .deep = fine.len > 0 } else try (try session.open()).current().clone(gpa);
     {
         errdefer d.deinit(gpa);
         const n = try d.add(gpa, .pixel, if (as_document) "Background" else "Image");
@@ -285,7 +288,8 @@ fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool,
             n.x = @divFloor(d.w - w, 2);
             n.y = @divFloor(d.h - h, 2);
         }
-        try n.pixels.write(gpa, .{ .x = 0, .y = 0, .w = w, .h = h }, px);
+        const area: tile.Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+        if (fine.len > 0) try n.pixels.writeWide(gpa, area, fine) else try n.pixels.write(gpa, area, px);
         n.pixels.trim(gpa);
     }
     if (as_document) if (exif.find(file)) |i| {
@@ -297,7 +301,7 @@ fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool,
 
 pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, file: ?[*]const u8, file_len: usize, as_document: u32) u32 {
     doc.checkSize(w, h) catch |e| return finish(e);
-    return finish(addImage(slice(ptr, @intCast(w * h * 4)), w, h, slice(name, name_len), as_document != 0, slice(file, file_len)));
+    return finish(addImage(slice(ptr, @intCast(w * h * 4)), &.{}, w, h, slice(name, name_len), as_document != 0, slice(file, file_len)));
 }
 
 /// Puts the photo information of the document into a finished file.
@@ -320,18 +324,24 @@ fn open(bytes: []const u8, name: []const u8, as_document: bool) doc.Error!void {
         .native => try format.load(gpa, bytes),
         .psd => try psd.load(gpa, bytes, &warnings),
         .svg => try svg.load(gpa, bytes, &warnings),
-        .tiff => {
-            const p = try tiff.read(gpa, bytes);
-            defer gpa.free(p.px);
-            if (tiff.more(bytes)) warnings.add("Only the first picture of the file was opened.");
-            try addImage(p.px, p.w, p.h, name, as_document, "");
+        .tiff, .png => |kind| {
+            var p = if (kind == .tiff) try tiff.read(gpa, bytes) else try png.read(gpa, bytes);
+            defer p.deinit(gpa);
+            if (kind == .tiff and tiff.more(bytes)) warnings.add("Only the first picture of the file was opened.");
+            if (p.ignored) warnings.add(color.ignored);
+            // Photo information in a PNG file can say how to turn it.
+            if (kind == .png) if (exif.find(bytes)) |i| {
+                p = if (p.wide.len > 0) try tiff.upright(gpa, u16, p, tiff.orientation(i)) else try tiff.upright(gpa, u8, p, tiff.orientation(i));
+            };
+            if (!as_document and p.wide.len > 0 and !(try session.open()).current().deep) warnings.add("This picture has 16 bits for each channel. The document has 8, so it was rounded.");
+            try addImage(p.px, p.wide, p.w, p.h, name, as_document, if (kind == .png) bytes else "");
             return json(.{ .warnings = warnings.items[0..warnings.len] });
         },
         .gif => if (as_document) try gif.load(gpa, bytes) else {
             var r = try gif.Reader.init(gpa, bytes);
             defer r.deinit();
             _ = try r.next();
-            try addImage(r.px, @intCast(r.w), @intCast(r.h), name, false, "");
+            try addImage(r.px, &.{}, @intCast(r.w), @intCast(r.h), name, false, "");
             if (try r.next()) warnings.add("Only the first frame was placed. Open the file to get them all.");
             return json(.{ .warnings = warnings.items[0..warnings.len] });
         },

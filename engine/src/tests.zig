@@ -29,6 +29,8 @@ test {
     _ = @import("abi.zig");
     _ = @import("psd_tests.zig");
     _ = @import("deep_tests.zig");
+    _ = @import("file_tests.zig");
+    _ = @import("inflate.zig");
 }
 
 fn run(s: *Session, comptime name: []const u8, params: anytype) !void {
@@ -2360,15 +2362,21 @@ test "TIFF files from another program" {
         const want = @embedFile("samples/" ++ name ++ ".rgba");
         const info = try probe.probe(file);
         try t.expectEqual(.tiff, info.format);
-        const p = try tiff.read(gpa, file);
-        defer gpa.free(p.px);
+        var p = try tiff.read(gpa, file);
+        defer p.deinit(gpa);
         try t.expectEqual([2]u32{ info.width, info.height }, .{ @as(u32, @intCast(p.w)), @as(u32, @intCast(p.h)) });
         var worst: u32 = 0;
-        for (want, p.px) |a, b| worst = @max(worst, @abs(@as(i32, a) - b));
+        const px = if (p.wide.len == 0) p.px else narrow: {
+            const all = try gpa.alloc(u8, p.wide.len);
+            for (all, p.wide) |*o, v| o.* = tile.narrow(v);
+            break :narrow all;
+        };
+        defer if (p.wide.len > 0) gpa.free(px);
+        for (want, px) |a, b| worst = @max(worst, @abs(@as(i32, a) - b));
         errdefer std.debug.print("{s} differs by {}\n", .{ name, worst });
         // CMYK has no exact conversion, and the other program cuts palette colors of 16 bits off instead of rounding.
         const close = std.mem.eql(u8, name, "cmyk") or std.mem.eql(u8, name, "palette");
-        try t.expect(p.px.len == want.len and worst <= @as(u32, if (close) 1 else 0));
+        try t.expect(px.len == want.len and worst <= @as(u32, if (close) 1 else 0));
     }
 }
 
@@ -2382,8 +2390,8 @@ test "TIFF round trip" {
         var size: [2]i32 = undefined;
         const file = try exported(cur(&s), .tiff, .{}, &size);
         defer gpa.free(file);
-        const p = try tiff.read(gpa, file);
-        defer gpa.free(p.px);
+        var p = try tiff.read(gpa, file);
+        defer p.deinit(gpa);
         try t.expectEqual([2]i32{ 300, 170 }, .{ p.w, p.h });
         try t.expectEqualSlices(u8, before, p.px);
         try t.expect(!tiff.more(file));
@@ -2401,7 +2409,10 @@ test "damaged TIFF files are refused without crashing" {
             @memcpy(buf, file);
             for (0..1 + k % 4) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
             const cut = buf[0..if (k % 3 == 0) r.uintLessThan(usize, buf.len) else buf.len];
-            if (tiff.read(gpa, cut)) |p| gpa.free(p.px) else |e| try t.expect(e == error.BadFile or e == error.Unsupported or e == error.TooLarge);
+            if (tiff.read(gpa, cut)) |read| {
+                var p = read;
+                p.deinit(gpa);
+            } else |e| try t.expect(e == error.BadFile or e == error.Unsupported or e == error.TooLarge);
         }
         for (0..8) |n| try t.expectError(error.BadFile, tiff.read(gpa, file[0..n]));
     }
@@ -2704,8 +2715,8 @@ test "pixels become a file" {
     defer j.destroy();
     const file = while (true) if (try j.step()) |f| break f;
     defer gpa.free(file);
-    const p = try tiff.read(gpa, file);
-    defer gpa.free(p.px);
+    var p = try tiff.read(gpa, file);
+    defer p.deinit(gpa);
     try t.expectEqualSlices(u8, &px, p.px);
     try t.expectError(error.InvalidParams, jobs.Job.of(gpa, &px, 30, 21, .png));
     try t.expectError(error.InvalidParams, jobs.Job.of(gpa, &px, 30, 20, .psd));
@@ -4181,7 +4192,7 @@ test "a PSD export opens again with the same layers and look" {
         }
     }
     // Programs that ignore layers read the flattened image at the end.
-    const at = 26 + 4 + 4;
+    const at = 26 + 4 + 4 + std.mem.readInt(u32, file[30..34], .big);
     const skip = std.mem.readInt(u32, file[at..][0..4], .big);
     const flat = try std.mem.concat(gpa, u8, &.{ file[0..at], "\x00\x00\x00\x00", file[at + 4 + skip ..] });
     defer gpa.free(flat);

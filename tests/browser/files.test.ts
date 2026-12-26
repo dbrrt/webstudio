@@ -294,3 +294,68 @@ test("photo information goes along without the place, unless that is wanted", as
     expect((await saved()).data.includes("Kamera1")).toBe(false);
   }
 });
+
+/** Drops a file, and waits until it is open. */
+async function opened(name: string, base64: string): Promise<void> {
+  const count = () => page.run(() => (globalThis as any).webstudio.app.state.documents.length as number);
+  const before = await count();
+  await drop(name, base64);
+  for (let i = 0; i < 200 && (await count()) === before; i++) await Bun.sleep(25);
+  expect(await count()).toBe(before + 1);
+}
+
+/** All values of the only layer with 16 bits, without rounding, and of the whole picture with 8. */
+const values = () => page.run(() => {
+  const { app } = (globalThis as any).webstudio;
+  const { width, height, layers: [layer], bits } = app.doc;
+  const tile = app.engine.wide(layer.id, 0, -1, 0, 0) as Float32Array | null;
+  const at = [...Array(width * height * 4).keys()].map((i) => (Math.floor(i / 4 / width) * 256 + ((i >> 2) % width)) * 4 + (i % 4));
+  return { bits, size: [width, height], px: tile ? at.map((i) => Math.round(tile[i]! * 65535)) : null, seen: [...app.engine.composite(0, 0, width, height)] as number[] };
+});
+
+test("files with 16 bits open and export without rounding", async () => {
+  const want = [...new Uint16Array(await Bun.file(join(samples, "deep.rgba16")).arrayBuffer())];
+  await opened("deep.png", await sample("png_deep_alpha.png"));
+  const got = await values();
+  expect(got.bits).toBe(16);
+  expect(got.px).toEqual(want);
+  for (const [type, end] of [["png", "png"], ["tiff", "tif"], ["psd", "psd"]] as const) {
+    await open();
+    await field("Format", type);
+    const file = await saved();
+    expect(file.name).toBe(`deep.${end}`);
+    await opened(`again.${end}`, file.data.toString("base64"));
+    const again = await values();
+    expect(again.bits).toBe(16);
+    // Clear pixels have no color in the finished picture.
+    expect(again.px!.filter((_, i) => want[i | 3])).toEqual(want.filter((_, i) => want[i | 3]));
+    await command("document.close", { id: await page.run(() => (globalThis as any).webstudio.app.doc.id) });
+    await command("document.activate", { id: await page.run(() => (globalThis as any).webstudio.app.state.documents.at(-1).id) });
+  }
+  // Without the choice, and in formats that cannot hold more, there are 8.
+  await open();
+  await field("Keep 16 bits per channel", false);
+  const small = (await saved()).data;
+  expect(small[24]).toBe(8);
+  await open();
+  await field("Format", "webp");
+  await page.wait("the note", () => document.querySelector("dialog")!.textContent!.includes("8 bits per channel"));
+  await page.key("Escape");
+  await page.wait("the dialog to close", () => !document.querySelector("dialog"));
+});
+
+test("colors of files with a profile are the known ones, wherever they are decoded", async () => {
+  // From another program, for the colors that the samples were made from.
+  const want = [[255, 255, 255], [0, 0, 0], [129, 129, 129], [219, 37, 34], [0, 185, 46], [6, 58, 209], [255, 0, 0]];
+  for (const [name, bits, most] of [["wide.png", 8, 1], ["wide16.png", 16, 0], ["wide.tif", 8, 0], ["wide.psd", 16, 0], ["wide.jpg", 8, 4]] as const) {
+    await opened(name, await sample(name));
+    const { bits: found, size, seen } = await values();
+    expect(found).toBe(bits);
+    const step = size[0]! / 7;
+    const row = Math.floor(size[1]! / 2) * size[0]!;
+    const got = want.map((_, i) => seen.slice((row + Math.floor((i + 0.5) * step)) * 4, (row + Math.floor((i + 0.5) * step)) * 4 + 3));
+    const worst = Math.max(...got.flatMap((c, i) => c.map((v, k) => Math.abs(v - want[i]![k]!))));
+    console.log(name, "differs by", worst);
+    expect(worst).toBeLessThanOrEqual(most);
+  }
+});
