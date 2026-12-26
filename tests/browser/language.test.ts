@@ -27,7 +27,7 @@ const known = new Set(Object.values(GERMAN).map((s) => s.trim()));
 const patterns = Object.values(GERMAN).filter((s) => s.includes("{0}") && /\p{L}{2}/u.test(s.replace(/\{\d\}/g, ""))).map(pattern);
 /** Names that stay as they are: of languages, fonts, keys and documents, and units. */
 const NAMES = /^(#\w{6}|Test •|English|Deutsch|WebStudio|Liberation Sans( Bold)?|(Ctrl|Shift|Alt|F\d+|Enter|Escape|Backspace|Delete|Tab|Arrow\w+)([+ ].*)?|Test|[-\d.,×% ]*(px|ms|KB|MB|dpi)?|\(px\)|[xy] ?\(px\))$/;
-const german = (text: string): boolean => /^.+ \((Ctrl\+|Shift\+)*[\w+-]\)$/.test(text) ? german(text.slice(0, text.lastIndexOf(" ("))) : text.endsWith(" (px)") && known.has(text.slice(0, -5)) || (text.endsWith("…") && known.has(text.slice(0, -1))) || known.has(text) || NAMES.test(text) || patterns.some((p) => p.test(text))
+const german = (text: string): boolean => /^[A-Z]+ \(nicht in diesem Browser\)$/.test(text) || /^.+ \((Ctrl\+|Shift\+)*[\w+-]\)$/.test(text) ? german(text.slice(0, text.lastIndexOf(" ("))) : text.endsWith(" (px)") && known.has(text.slice(0, -5)) || (text.endsWith("…") && known.has(text.slice(0, -1))) || known.has(text) || NAMES.test(text) || patterns.some((p) => p.test(text))
   // Lists of several, such as what a layer has.
   || (/[,:] |\. /.test(text) && text.split(/(?<=[.])\s|[,:] /).every((part) => part !== text && (!/\p{L}{2}/u.test(part) || german(part))));
 

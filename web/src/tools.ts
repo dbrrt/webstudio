@@ -103,6 +103,8 @@ const corners = (b: Area): Point[] => [{ x: b.x, y: b.y }, { x: b.x + b.width, y
 
 export class Tools {
   #drag: Drag | null = null;
+  /** The newest event of the pointer that drags. */
+  #newest: PointerEvent | null = null;
   #space = false;
   #serial = 0;
   /** The newest event of every finger on the canvas. */
@@ -140,6 +142,7 @@ export class Tools {
       const p = this.#at(e);
       app.pointer = [p.x, p.y];
       this.#cursor(e);
+      if (this.#drag) this.#newest = e;
       this.#drag?.move(e);
     });
     const lift = (e: PointerEvent) => {
@@ -154,6 +157,16 @@ export class Tools {
       this.#drag = null;
       d?.end(e);
       app.aids.lines = [];
+    });
+    // The canvas can lose the pointer. Its drag then ends where the canvas last saw it, instead of never.
+    for (const type of ["pointerup", "pointercancel"] as const) window.addEventListener(type, (e) => {
+      if (e.target === canvas || !this.#newest || e.pointerId !== this.#newest.pointerId) return;
+      lift(e);
+      const d = this.#drag;
+      if (type === "pointercancel") return this.cancel();
+      this.#drag = null;
+      d?.end(this.#newest);
+      if (d) app.aids.lines = [];
     });
     canvas.addEventListener("dblclick", () => this.#close());
     // Before other shortcuts, because these keys mean something else without an outline.
@@ -416,6 +429,7 @@ export class Tools {
     // A finger that is up again cannot be captured.
     if (e.pointerType !== "touch" || this.#fingers.has(e.pointerId)) canvas.setPointerCapture(e.pointerId);
     const tool = this.#space || e.button === 1 ? "hand" : app.tool;
+    this.#newest = e;
     const start = this.#at(e);
     app.pointer = [start.x, start.y];
     const inside = start.x >= 0 && start.y >= 0 && start.x < app.doc.width && start.y < app.doc.height;

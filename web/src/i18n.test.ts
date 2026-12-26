@@ -69,7 +69,8 @@ test("every text of the interface has a translation, and none is left over", asy
   if (process.env.LIST_TEXTS) await Bun.write(process.env.LIST_TEXTS, JSON.stringify([...all], null, 1));
   expect([...all].filter((k) => !Object.hasOwn(GERMAN, k)).sort()).toEqual([]);
   expect(Object.keys(GERMAN).filter((k) => !all.has(k)).sort()).toEqual([]);
-});
+  // Reads the whole source, which takes a while on a busy computer.
+}, 30000);
 
 test("translations keep every value and every special sign", () => {
   const wrong = Object.entries(GERMAN).filter(([en, de]) => {

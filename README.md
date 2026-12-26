@@ -54,6 +54,69 @@ Select by shape, by color or by edge. The history goes back to any earlier state
 </details>
 
 <details>
+<summary>Text on a path</summary>
+
+Text can follow any shape, and both stay editable.
+
+![Text that runs around the sun on a circle, with its settings in the panel](docs/text.png)
+
+</details>
+
+<details>
+<summary>Combined shapes</summary>
+
+Join shapes, cut one out of another, or keep only where they overlap.
+
+![A badge made of two circles and a star](docs/combine.png)
+
+</details>
+
+<details>
+<summary>Bending</summary>
+
+Bend a layer of pixels into an arc, a wave and other forms, and see the result at once.
+
+![The title bent into an arc, with the form open](docs/bend.png)
+
+</details>
+
+<details>
+<summary>Scaling, turning and distorting</summary>
+
+Handles on the image scale, turn, distort and bend a layer.
+
+![The title with handles around it](docs/transform.png)
+
+</details>
+
+<details>
+<summary>Masks</summary>
+
+A mask hides parts of a layer without deleting them.
+
+![The poster fading out to the right through a mask](docs/mask.png)
+
+</details>
+
+<details>
+<summary>Mirrored painting</summary>
+
+Strokes repeat across an axis or around the middle.
+
+![A pattern of twelve repeated strokes in four colors](docs/mirror.png)
+
+</details>
+
+<details>
+<summary>Slices</summary>
+
+Cut the image into parts, and export them together.
+
+![The poster cut into three named slices](docs/slices.png)
+
+</details>
+
+<details>
 <summary>Rulers, guides and grid</summary>
 
 Layers snap to guides, the grid and the edges of other layers.
