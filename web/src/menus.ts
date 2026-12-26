@@ -37,6 +37,7 @@ export const MENUS: Menu[] = [
     ...list("undo", "redo", "-", "fill", "fill-back", "fill-pattern", "gradient", "clear", "-"),
     { title: "Transform", items: list("transform", "transform-handles", "distort", "bend", "scale-content", "-", "flip-h", "flip-v") },
     { title: "Brushes", items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "pattern-make", "pattern-delete", "-", "brush-reset") },
+    { title: "Swatches", items: list("swatch-add", "swatch-remove", "swatches-reset", "-", "swatches-open", "swatches-save") },
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "typed-keys"),
   ] },
   { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),
@@ -78,6 +79,6 @@ export const MENUS: Menu[] = [
     { title: "Turn view", items: list("view-turn-right", "view-turn-left", "-", "view-turn-back") },
     ...list("-", "rulers", "guides", "grid", "snap", "-", "guide-add", "guide-change", "guides-clear", "grid-size"),
   ] },
-  { title: "Window", items: list("panel-color", "panel-brush", "panel-histogram", "panel-properties", "panel-layers") },
+  { title: "Window", items: list("panel-navigator", "panel-info", "panel-history", "-", "panel-color", "panel-swatches", "panel-brush", "panel-histogram", "panel-properties", "panel-layers") },
   { title: "Help", items: list("find") },
 ];

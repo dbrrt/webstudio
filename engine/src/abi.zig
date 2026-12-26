@@ -232,9 +232,8 @@ fn state() doc.Error!void {
     };
     const items = o.entries.items;
     const Seen = struct { id: u32, label: []const u8 };
-    const states = try gpa.alloc(Seen, o.pos + 1);
-    defer gpa.free(states);
-    for (states, items[0 .. o.pos + 1]) |*v, *e| v.* = .{ .id = e.serial, .label = e.label };
+    const states = try arena.alloc(Seen, items.len);
+    for (states, items) |*v, *e| v.* = .{ .id = e.serial, .label = e.label };
     const saved = try gpa.alloc([]const u8, d.saved.items.len);
     defer gpa.free(saved);
     for (saved, d.saved.items) |*v, *s| v.* = s.name;
@@ -247,7 +246,8 @@ fn state() doc.Error!void {
         .layer = d.active,
         .layers = layers,
         .selection = d.selection != null,
-        .states = states,
+        .states = states[0 .. o.pos + 1],
+        .later = states[o.pos + 1 ..],
         .saved = saved,
         .versions = versions,
         .guides = d.guides.items,

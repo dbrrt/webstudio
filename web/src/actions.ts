@@ -235,8 +235,8 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
     (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio,.cube" });
+export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette"): void {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -809,6 +809,19 @@ export function actions(app: App): Action[] {
     { id: "brush-manage", title: "Manage brushes", asks: true, run: () => manageBrushes(app) },
     { id: "brush-reset", title: "Reset the brush", run: () => void Object.assign(app.options, START) },
     { id: "typed-keys", title: "Shortcuts without Ctrl or Command", on: () => app.typedKeys, run: () => app.setTypedKeys(!app.typedKeys) },
+    { id: "swatch-add", title: "Add the main color to the swatches", run: () => {
+      app.swatches.add(app.options.color);
+      app.panels.swatches = true;
+    } },
+    { id: "swatch-remove", title: "Remove a swatch", asks: true, run: async () => {
+      const { list } = app.swatches;
+      const v = await app.ask({ title: "Remove a swatch", submit: "Remove", fields: [
+        { key: "which", label: "Color", value: String(Math.max(0, list.findIndex((s) => toHex(s.color) === toHex(app.options.color)))), options: list.map((s, i): [string, string] => [String(i), s.name || toHex(s.color)]) }] });
+      if (v) app.swatches.remove(Number(v.which));
+    } },
+    { id: "swatches-save", title: "Save the swatches as a file", run: () => download(new Blob([app.swatches.file()], { type: "text/plain" }), "swatches.gpl") },
+    { id: "swatches-open", title: "Open swatches from a file", asks: true, run: () => openPicker(app, "palette") },
+    { id: "swatches-reset", title: "Reset the swatches", run: () => app.swatches.reset() },
     { id: "colors-swap", title: "Swap colors", keys: "X", run: () => app.setColors(app.options.back, app.options.color) },
     { id: "colors-reset", title: "Reset colors to black and white", keys: "D", run: () => app.setColors([0, 0, 0], [255, 255, 255]) },
     { id: "clear", title: "Clear pixels", keys: "Delete", needs: "layer", run: change("layer.clear", () => ({ id: id() })) },
@@ -870,7 +883,7 @@ export function actions(app: App): Action[] {
     } },
     { id: "select-layer", title: "Select the shape of the layer", needs: "pixels", run: run("select.from_layer", () => ({ id: id() })) },
     { id: "select-mask", title: "Select what the mask shows", needs: "mask", run: run("select.from_layer", () => ({ id: id(), from: "mask" })) },
-    ...(["color", "brush", "histogram", "properties", "layers"] as const).map((p): Action => ({
+    ...(["navigator", "info", "history", "color", "swatches", "brush", "histogram", "properties", "layers"] as const).map((p): Action => ({
       id: `panel-${p}`, title: `${p[0]!.toUpperCase()}${p.slice(1)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),
     })),

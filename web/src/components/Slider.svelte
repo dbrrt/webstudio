@@ -12,15 +12,22 @@
     max: number;
     step: number;
     show?: (v: number) => string;
+    /** Shows a number field instead of the plain value. */
+    entry?: boolean;
     set: (v: number, key: string) => void;
   }
-  let { label, value, min, max, step, show = (v) => String(Number(v.toFixed(2))), set }: Props = $props();
+  let { label, value, min, max, step, show = (v) => String(Number(v.toFixed(2))), entry = false, set }: Props = $props();
   let key = gesture();
 </script>
 
-<label class="slider">
+<label class={["slider", { entry }]}>
   <span>{label}</span>
   <input type="range" {min} {max} {step} {value} aria-label={label} aria-valuetext={show(value)}
     oninput={(e) => set(Number(e.currentTarget.value), key)} onchange={() => (key = gesture())} />
-  <output>{show(value)}</output>
+  {#if entry}
+    <input type="number" {min} {max} {step} {value} aria-label="{label} as a number" onchange={(e) => {
+      if (e.currentTarget.checkValidity() && e.currentTarget.value) set(Number(e.currentTarget.value), gesture());
+      e.currentTarget.value = String(value);
+    }} />
+  {:else}<output>{show(value)}</output>{/if}
 </label>

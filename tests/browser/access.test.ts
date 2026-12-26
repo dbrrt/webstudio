@@ -159,6 +159,16 @@ test("the panels of text, shapes and layer styles pass the audit", async () => {
   await clean("styles");
 });
 
+test("the panels for colors, history and the view pass the audit", async () => {
+  await fresh(300, 200);
+  await page.run(() => Object.assign((globalThis as any).webstudio.app.panels, { navigator: true, info: true, history: true, swatches: true }));
+  for (const by of ["rgb", "hsl", "wheel"]) {
+    await page.run((b) => (globalThis as any).webstudio.app.setColorBy(b), by);
+    await clean(by);
+  }
+  await page.run(() => { const { app } = (globalThis as any).webstudio; app.setColorBy("rgb"); Object.assign(app.panels, { navigator: false, info: false, history: false, swatches: false }); });
+});
+
 test("shortcuts that only type a character can be turned off", async () => {
   await fresh(300, 200);
   await tool("Pan");

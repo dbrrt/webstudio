@@ -6,6 +6,7 @@ import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
 import { Pen } from "./pen.svelte.ts";
+import { Swatches } from "./swatches.svelte.ts";
 import { Styles } from "./styles.svelte.ts";
 import { Thumbs } from "./thumbs.ts";
 import { Recorder } from "./recorder.svelte.ts";
@@ -112,7 +113,7 @@ export class App {
   /** Whether shortcuts that only type a character work. */
   typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
   /** Which panels are expanded. */
-  panels = $state({ color: true, brush: false, histogram: false, properties: true, layers: true });
+  panels = $state({ navigator: false, info: false, history: false, swatches: false, color: true, brush: false, histogram: false, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
   editMask = $state(false);
   /** Whether it goes to the mask of that layer's filters. */
@@ -146,8 +147,13 @@ export class App {
   readonly brushes: Brushes;
   readonly styles: Styles;
   readonly pen = new Pen(this);
+  readonly swatches: Swatches;
   readonly aids = new Aids(this);
   readonly thumbs = new Thumbs(this);
+  /** The size of the area that shows the canvas, in pixels of the page. */
+  room: Point = $state.raw([0, 0]);
+  /** Which controls the color panel shows. */
+  colorBy = $state(globalThis.localStorage?.getItem("color-by") ?? "rgb");
   /** Where the pointer is over the canvas, in document pixels. */
   pointer: Point | null = $state.raw(null);
   /** Layers chosen together with the active one. */
@@ -162,6 +168,7 @@ export class App {
     this.recorder = new Recorder(this);
     this.brushes = new Brushes(this);
     this.styles = new Styles(this);
+    this.swatches = new Swatches(this);
   }
 
   get doc(): Doc | null {
@@ -396,9 +403,14 @@ export class App {
     this.#remember("keep-filters", on);
   }
 
-  #remember(key: string, on: boolean): void {
+  setColorBy(what: string): void {
+    this.colorBy = what;
+    this.#remember("color-by", what);
+  }
+
+  #remember(key: string, value: boolean | string): void {
     try {
-      localStorage.setItem(key, on ? "on" : "off");
+      localStorage.setItem(key, typeof value === "string" ? value : value ? "on" : "off");
     } catch {
       // Without storage the choice lasts until the page closes.
     }
@@ -420,7 +432,9 @@ export class App {
 
   /** The size of the area that shows the canvas, in pixels of the screen. */
   #room(): Point {
+    // Read from the page, because it can have changed a moment ago.
     const main = this.renderer.canvas.closest("main")!;
+    this.room = [main.clientWidth, main.clientHeight];
     return [main.clientWidth * this.dpr, main.clientHeight * this.dpr];
   }
 
@@ -431,11 +445,34 @@ export class App {
     return { scale, x: p[0] - (cw * this.dpr) / 2 / scale, y: p[1] - (ch * this.dpr) / 2 / scale, ...(angle ? { angle } : {}) };
   }
 
+  /** The document point in the middle of the window. */
+  get middle(): Point {
+    const { view, dpr, room } = this;
+    const [w, h] = around(...room, view.angle ?? 0);
+    return [view.x + (w * dpr) / 2 / view.scale, view.y + (h * dpr) / 2 / view.scale];
+  }
+  center(p: Point): void {
+    this.view = this.#middle(p, this.view.scale, this.view.angle ?? 0);
+  }
+
   /** Turns the view around its middle. The picture stays as it is. */
   turn(degrees: number): void {
-    const { view, dpr } = this;
-    const [cw, ch] = around(this.#room()[0] / dpr, this.#room()[1] / dpr, view.angle ?? 0);
-    this.view = this.#middle([view.x + (cw * dpr) / 2 / view.scale, view.y + (ch * dpr) / 2 / view.scale], view.scale, wrapped(degrees));
+    this.view = this.#middle(this.middle, this.view.scale, wrapped(degrees));
+  }
+
+  /** Goes back or forward to a state of the history. */
+  goTo(id: number): void {
+    const { doc } = this;
+    if (!doc) return;
+    const back = doc.states.length - 1 - doc.states.findIndex((s) => s.id === id);
+    const on = doc.later.findIndex((s) => s.id === id) + 1;
+    try {
+      if (on) for (let i = 0; i < on; i++) this.engine.command("history.redo");
+      else if (back < doc.states.length) for (let i = 0; i < back; i++) this.engine.command("history.undo");
+    } catch (e) {
+      this.fail(e);
+    }
+    this.refresh();
   }
 
   /** Moves the view by a distance on the page. */
@@ -473,6 +510,12 @@ export class App {
           }
           const names = this.recorder.open(text);
           this.notice(`You can now play ${names.map((n) => `“${n}”`).join(", ")}, in the File menu under Recordings.`);
+          continue;
+        }
+        if (/\.gpl$/i.test(file.name)) {
+          const n = this.swatches.open(new TextDecoder().decode(bytes));
+          this.panels.swatches = true;
+          this.notice(n ? `${n} ${n === 1 ? "color was" : "colors were"} added to the swatches.` : "All colors of this palette are already among the swatches.");
           continue;
         }
         const name = file.name.replace(/\.[^.]*$/, "") || "Untitled";

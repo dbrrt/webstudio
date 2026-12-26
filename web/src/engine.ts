@@ -194,6 +194,8 @@ export interface Doc {
   guides: Guide[];
   /** The states up to the current one that undo can still reach, oldest first. */
   states: { id: number; label: string }[];
+  /** The states that redo can still reach, the next one first. */
+  later: { id: number; label: string }[];
   undo: string | null;
   redo: string | null;
 }

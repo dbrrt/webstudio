@@ -1,18 +1,21 @@
 <script lang="ts">
   import type { Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import type { Color } from "../color.ts";
   import type { Doc } from "../engine.ts";
   import ActionButton from "./ActionButton.svelte";
   import Adjustment from "./Adjustment.svelte";
   import BrushSettings from "./BrushSettings.svelte";
   import FilterList from "./FilterList.svelte";
+  import ColorPanel from "./ColorPanel.svelte";
+  import History from "./History.svelte";
+  import Info from "./Info.svelte";
+  import Navigator from "./Navigator.svelte";
+  import Swatches from "./Swatches.svelte";
   import Histogram from "./Histogram.svelte";
   import Layers from "./Layers.svelte";
   import Panel from "./Panel.svelte";
   import FillSettings from "./FillSettings.svelte";
   import ShapeSettings from "./ShapeSettings.svelte";
-  import Slider from "./Slider.svelte";
   import StyleSettings from "./StyleSettings.svelte";
   import TextSettings from "./TextSettings.svelte";
   let { app, doc, action }: { app: App; doc: Doc; action: (id: string) => Action } = $props();
@@ -20,13 +23,11 @@
 </script>
 
 <aside id="panels" aria-label="Panels">
-  <Panel {app} name="color">
-    <div class="properties">
-      {#each ["Red", "Green", "Blue"] as label, i (label)}
-        <Slider {label} value={app.options.color[i]!} min={0} max={255} step={1} set={(v) => (app.options.color = app.options.color.with(i, v) as Color)} />
-      {/each}
-    </div>
-  </Panel>
+  <Panel {app} name="navigator" extra><Navigator {app} {doc} /></Panel>
+  <Panel {app} name="info" extra><Info {app} {doc} /></Panel>
+  <Panel {app} name="history" extra><History {app} {doc} /></Panel>
+  <Panel {app} name="color"><ColorPanel {app} /></Panel>
+  <Panel {app} name="swatches" extra><Swatches {app} {action} /></Panel>
   <Panel {app} name="brush"><BrushSettings {app} {action} /></Panel>
   <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
   <Panel {app} name="properties">

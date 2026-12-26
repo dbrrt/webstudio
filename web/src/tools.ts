@@ -344,6 +344,7 @@ export class Tools {
     canvas.setPointerCapture(e.pointerId);
     const tool = this.#space || e.button === 1 ? "hand" : app.tool;
     const start = this.#at(e);
+    app.pointer = [start.x, start.y];
     const inside = start.x >= 0 && start.y >= 0 && start.x < app.doc.width && start.y < app.doc.height;
     const pixel = { x: Math.floor(start.x), y: Math.floor(start.y) };
     if (tool === "hand") this.#drag = this.#pan(e);

@@ -29,6 +29,7 @@
   let overlay: SVGSVGElement;
   let tools: Tools;
   let [width, height] = $state([0, 0]);
+  $effect.pre(() => void (app.room = [width, height]));
   const angle = $derived(app.doc ? (app.view.angle ?? 0) : 0);
   /** A turned canvas is larger, so that it still covers every corner. */
   const size = $derived(around(width, height, angle));

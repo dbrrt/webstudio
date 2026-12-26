@@ -746,12 +746,21 @@ export class Renderer {
 
   /** The composited image over mid-gray at one pixel per document pixel, for checking against the engine. */
   readOverGray(doc: Doc): Uint8Array {
+    return this.#read(doc, doc.width, doc.height, 1);
+  }
+
+  /** The whole document at another size, over mid-gray, or null while the graphics card is not there. */
+  picture(doc: Doc, w: number, h: number): Uint8ClampedArray<ArrayBuffer> | null {
+    return this.lost ? null : new Uint8ClampedArray(this.#read(doc, w, h, w / doc.width).buffer);
+  }
+
+  #read(doc: Doc, w: number, h: number, scale: number): Uint8Array<ArrayBuffer> {
     const gl = this.#gl;
-    this.#begin(doc.width, doc.height);
-    this.#lod = EXACT;
-    const image = this.#group(doc, 0, { x: 0, y: 0, scale: 1 }, false);
+    this.#begin(w, h);
+    this.#lod = lodFor(scale);
+    const image = this.#group(doc, 0, { x: 0, y: 0, scale }, false);
     const tex = this.#texture();
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, doc.width, doc.height);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -763,11 +772,11 @@ export class Renderer {
     gl.uniform1i(this.#present.at("u_plain"), 1);
     gl.uniform1f(this.#present.at("u_shrink"), 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const out = new Uint8Array(doc.width * doc.height * 4);
-    gl.readPixels(0, 0, doc.width, doc.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    const out = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
     gl.deleteFramebuffer(fbo);
     gl.deleteTexture(tex);
-    if (this.#canvasSize !== `${doc.width}x${doc.height}`) this.#drop(`${doc.width}x${doc.height}`);
+    if (this.#canvasSize !== `${w}x${h}`) this.#drop(`${w}x${h}`);
     else this.#free.push(image);
     return out;
   }
