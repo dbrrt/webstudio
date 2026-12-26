@@ -7,7 +7,8 @@ const Rect = tile.Rect;
 const doc = @import("document.zig");
 const Color = @import("adjust.zig").Color;
 const validColor = @import("adjust.zig").validColor;
-const font = @import("font.zig");
+const letters = @import("letters.zig");
+pub const Text = letters.Text;
 const paintbrush = @import("paint.zig");
 const raster = @import("raster.zig");
 const Matrix = @import("transform.zig").Matrix;
@@ -88,27 +89,6 @@ pub const Shape = struct {
             .line => (s.dash[0] == 0 or s.dash[1] == 0) and s.cap == .butt,
             else => false,
         };
-    }
-};
-
-/// The first line's top is at the layer's origin. The origin is the left end, middle or right end of
-/// every line, depending on `alignment`.
-pub const Text = struct {
-    text: []const u8,
-    /// Full name of a font.
-    font: []const u8,
-    size: f32 = 48,
-    color: Color = .{ 0, 0, 0 },
-    alignment: enum { left, center, right } = .left,
-    /// Distance between lines, as a multiple of the size.
-    line_height: f32 = 1.2,
-    /// Extra distance between characters, in pixels.
-    spacing: f32 = 0,
-
-    pub fn valid(s: Text) bool {
-        return s.text.len <= 10_000 and std.unicode.utf8ValidateSlice(s.text) and s.font.len > 0 and s.font.len <= 255 and
-            std.unicode.utf8ValidateSlice(s.font) and s.size >= 1 and s.size <= 4000 and validColor(s.color) and
-            s.line_height >= 0.1 and s.line_height <= 10 and @abs(s.spacing) <= 1000;
     }
 };
 
@@ -237,20 +217,13 @@ pub const Source = struct {
     pub fn clone(s: Source, gpa: Allocator) !Source {
         var c = s;
         if (s.what == .shape) c.what.shape.outlines = try vector.clone(gpa, s.what.shape.outlines);
-        if (s.what == .text) {
-            const words = try gpa.dupe(u8, s.what.text.text);
-            errdefer gpa.free(words);
-            c.what.text.font = try gpa.dupe(u8, s.what.text.font);
-            c.what.text.text = words;
-        }
+        if (s.what == .text) c.what.text = try s.what.text.clone(gpa);
         return c;
     }
 
     pub fn deinit(s: *Source, gpa: Allocator) void {
         if (s.what == .shape) vector.free(gpa, s.what.shape.outlines);
-        if (s.what != .text) return;
-        gpa.free(s.what.text.text);
-        gpa.free(s.what.text.font);
+        if (s.what == .text) s.what.text.deinit(gpa);
     }
 
     pub fn valid(s: *const Source) bool {
@@ -274,8 +247,26 @@ pub fn render(gpa: Allocator, s: Source) doc.Error!Plane {
         // Needs to know the canvas; see `refresh`.
         .cover => {},
         .text => |t| {
-            try letters(gpa, t, s.matrix, &path);
-            try paint(gpa, &out, &path, t.color);
+            const all = try letters.layout(gpa, t);
+            defer gpa.free(all);
+            const scale = @max(@abs(s.matrix.a) + @abs(s.matrix.c), @abs(s.matrix.b) + @abs(s.matrix.d));
+            var from: usize = 0;
+            while (from < all.len) {
+                var to = from + 1;
+                while (to < all.len and std.meta.eql(all[to].color, all[from].color)) to += 1;
+                const outlines = try letters.outlines(gpa, all[from..to]);
+                defer vector.free(gpa, outlines);
+                var lines: vector.Lines = try .init(gpa, outlines, scale);
+                defer lines.deinit();
+                path.points.clearRetainingCapacity();
+                path.ends.clearRetainingCapacity();
+                for (lines.lines) |l| {
+                    for (l.points) |p| try path.points.append(gpa, s.matrix.map(p[0], p[1]));
+                    try path.close(gpa);
+                }
+                try paint(gpa, &out, &path, all[from].color);
+                from = to;
+            }
         },
         .shape => |v| {
             if (!v.plain()) {
@@ -326,36 +317,6 @@ fn ring(gpa: Allocator, v: Shape, inset: f64, m: Matrix, path: *raster.Path, rev
     }
     if (reverse) std.mem.reverse(raster.Point, path.points.items[start..]);
     try path.close(gpa);
-}
-
-fn letters(gpa: Allocator, t: Text, m: Matrix, path: *raster.Path) doc.Error!void {
-    const f = font.find(t.font) orelse return error.NoFont;
-    const k = t.size / f.units;
-    // A twentieth of a pixel, in font units.
-    const tolerance = 0.05 / @max(1e-9, k * @max(@abs(m.a) + @abs(m.c), @abs(m.b) + @abs(m.d)));
-    var y = f.ascent * k;
-    var lines = std.mem.splitScalar(u8, t.text, '\n');
-    while (lines.next()) |line| : (y += @as(f64, t.size) * t.line_height) {
-        var x: f64 = 0;
-        // The first round measures and the second one draws.
-        for (0..2) |round| {
-            var before: ?u16 = null;
-            var it = (std.unicode.Utf8View.init(line) catch return error.InvalidParams).iterator();
-            while (it.nextCodepoint()) |c| {
-                if (c == '\r') continue;
-                const g = f.glyph(if (c == '\t') ' ' else c);
-                if (before) |b| x += f.pair(b, g) * k + t.spacing;
-                if (round == 1) try f.outline(gpa, g, .{ m.a * k, m.b * k, -m.c * k, -m.d * k, m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f }, tolerance, path);
-                x += f.advance(g) * k;
-                before = g;
-            }
-            if (round == 0) x = switch (t.alignment) {
-                .left => 0,
-                .center => -x / 2,
-                .right => -x,
-            };
-        }
-    }
 }
 
 /// Draws any shape from its points.

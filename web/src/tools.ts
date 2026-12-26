@@ -62,10 +62,11 @@ export function newShape(app: App, kind: Shape["kind"], width: number, height: n
   return { kind, width, height, radius: kind === "rectangle" ? radius : 0, fill: line || !filled ? null : color, stroke: line ? color : outlined ? back : null, stroke_width: outline, sides };
 }
 
-export async function addText(app: App, x: number, y: number): Promise<void> {
+/** With a width, lines wrap in a box. */
+export async function addText(app: App, x: number, y: number, width = 0): Promise<void> {
   await app.loadFonts();
   const { color, textSize: size } = app.options;
-  if (!app.doc || !app.run("layer.add_text", { x, y, text: { text: "Text", font: DEFAULT_FONT, size, color } })) return;
+  if (!app.doc || !app.run("layer.add_text", { x, y, text: { text: "Text", font: DEFAULT_FONT, size, color, width } })) return;
   app.panels.properties = true;
   app.editText++;
 }
@@ -346,7 +347,7 @@ export class Tools {
     else if (tool === "text") {
       // The browser gives the focus to the canvas after this event, and the text field needs it.
       e.preventDefault();
-      void addText(app, pixel.x, pixel.y);
+      this.#drag = this.#text(start);
     }
     else if (tool === "picker") {
       if (inside) this.#drag = this.#pick(e);
@@ -437,6 +438,26 @@ export class Tools {
         });
       },
       cancel: () => {},
+    };
+  }
+
+  /** A click starts a line, and a drag a box. */
+  #text(start: Point): Drag {
+    const a = { x: Math.round(start.x), y: Math.round(start.y) };
+    let b = a;
+    return {
+      move: (e) => {
+        const p = this.#at(e);
+        b = { x: Math.round(p.x), y: Math.round(p.y) };
+        this.#outline([a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }]);
+      },
+      end: () => {
+        this.overlay.replaceChildren();
+        const width = Math.abs(b.x - a.x);
+        const far = (width * this.app.view.scale) / this.app.dpr > 4;
+        void (far ? addText(this.app, Math.min(a.x, b.x), Math.min(a.y, b.y), width) : addText(this.app, Math.floor(start.x), Math.floor(start.y)));
+      },
+      cancel: () => this.overlay.replaceChildren(),
     };
   }
 

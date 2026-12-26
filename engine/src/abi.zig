@@ -74,6 +74,9 @@ fn message(e: doc.Error) []const u8 {
         error.NoSuchVersion => "There is no version with that name.",
         error.NoSuchPattern => "This pattern is not available any more. Choose another one.",
         error.OpenPath => "Only shapes with a closed outline can be combined.",
+        error.NoLetters => "This text has no letters to draw.",
+        error.ManyColors => "A shape has one color. Give all letters the same color first.",
+        error.LongText => "This text is too long to become one shape. Split it into several texts first.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -92,7 +95,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 11;
+    return 12;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;

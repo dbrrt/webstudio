@@ -1,8 +1,10 @@
-//! Reads outlines from TrueType fonts, following the OpenType specification. Hinting, ligatures and
-//! scripts that need shaping are not supported. Fonts are untrusted: every read is checked.
+//! Reads outlines, kerning and ligatures from OpenType fonts, following the specification. Hinting and
+//! scripts that need more shaping are not supported. Fonts are untrusted: every read is checked.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const raster = @import("raster.zig");
+const Builder = @import("vector.zig").Builder;
+const Cff = @import("cff.zig").Cff;
+const Rules = @import("shaping.zig").Rules;
 const doc = @import("document.zig");
 
 const max_fonts = 64;
@@ -47,8 +49,12 @@ pub const Font = struct {
     /// Glyphs with a width of their own; later ones repeat the last width.
     widths: u16,
     long: bool,
+    /// Outlines are here, or in `cubic`.
     loca: Table,
     glyf: Table,
+    cubic: ?Cff,
+    pairs: Rules,
+    joined: Rules,
     hmtx: Table,
     kern: Table,
     /// A subtable in format 4 or 12.
@@ -62,7 +68,7 @@ pub const Font = struct {
         f.data = data;
         if (bytes.len < 12) return error.BadFile;
         const kind = std.mem.readInt(u32, bytes[0..4], .big);
-        if (kind != 0x00010000 and kind != 0x74727565) return error.Unsupported;
+        if (kind != 0x00010000 and kind != 0x74727565 and kind != 0x4f54544f) return error.Unsupported;
         const head = try f.table("head");
         const hhea = try f.table("hhea");
         const maxp = try f.table("maxp");
@@ -73,8 +79,18 @@ pub const Font = struct {
         f.widths = try f.get(u16, hhea.at + 34);
         f.glyphs = try f.get(u16, maxp.at + 4);
         if (f.widths == 0 or f.glyphs == 0) return error.BadFile;
-        f.loca = try f.table("loca");
-        f.glyf = try f.table("glyf");
+        f.cubic = null;
+        errdefer if (f.cubic) |*c| c.deinit(gpa);
+        f.loca = .{};
+        f.glyf = .{};
+        if (kind == 0x4f54544f) f.cubic = try .init(gpa, f.bytesOf(f.table("CFF ") catch return error.Unsupported)) else {
+            f.loca = try f.table("loca");
+            f.glyf = try f.table("glyf");
+        }
+        f.pairs = try .init(gpa, f.bytesOf(f.table("GPOS") catch .{}), .kerning);
+        errdefer f.pairs.deinit(gpa);
+        f.joined = try .init(gpa, f.bytesOf(f.table("GSUB") catch .{}), .ligatures);
+        errdefer f.joined.deinit(gpa);
         f.hmtx = try f.table("hmtx");
         f.kern = f.table("kern") catch .{};
         f.cmap = try f.characters(try f.table("cmap"));
@@ -83,6 +99,9 @@ pub const Font = struct {
     }
 
     fn destroy(f: *Font, gpa: Allocator) void {
+        if (f.cubic) |*c| c.deinit(gpa);
+        f.pairs.deinit(gpa);
+        f.joined.deinit(gpa);
         gpa.free(f.data);
         gpa.free(f.name);
         gpa.destroy(f);
@@ -92,6 +111,10 @@ pub const Font = struct {
         const n = @sizeOf(T);
         if (at > f.data.len or n > f.data.len - at) return error.BadFile;
         return std.mem.readInt(T, f.data[at..][0..n], .big);
+    }
+
+    fn bytesOf(f: *const Font, t: Table) []const u8 {
+        return f.data[t.at..][0..t.len];
     }
 
     fn table(f: *const Font, name: *const [4]u8) !Table {
@@ -180,6 +203,7 @@ pub const Font = struct {
 
     /// The change of distance between two neighbours.
     pub fn pair(f: *const Font, left: u16, right: u16) f64 {
+        if (f.pairs.lookups.len > 0) return f.pairs.pair(left, right);
         return f.kerning(left, right) catch 0;
     }
 
@@ -201,14 +225,16 @@ pub const Font = struct {
         return 0;
     }
 
-    /// Adds a glyph's outline, with y pointing up, through (a·x + c·y + e, b·x + d·y + f). `tolerance`
-    /// is the largest distance in font units between a curve and the lines that replace it.
-    pub fn outline(f: *const Font, gpa: Allocator, g: u16, m: [6]f64, tolerance: f64, out: *raster.Path) doc.Error!void {
+    /// Adds a glyph's outline, with y pointing up.
+    pub fn outline(f: *const Font, gpa: Allocator, g: u16, out: *Builder) doc.Error!void {
+        if (f.cubic) |*c| return c.outline(g, out);
         var budget: usize = 200;
-        try f.part(gpa, g, m, tolerance, out, 0, &budget);
+        const m = out.m;
+        defer out.m = m;
+        try f.part(gpa, g, out, 0, &budget);
     }
 
-    fn part(f: *const Font, gpa: Allocator, g: u16, m: [6]f64, tolerance: f64, out: *raster.Path, depth: usize, budget: *usize) doc.Error!void {
+    fn part(f: *const Font, gpa: Allocator, g: u16, out: *Builder, depth: usize, budget: *usize) doc.Error!void {
         // Damaged fonts can refer to themselves.
         if (depth > 6 or budget.* == 0) return error.BadFile;
         budget.* -= 1;
@@ -221,12 +247,13 @@ pub const Font = struct {
         var at = f.glyf.at + from;
         const contours = try f.get(i16, at);
         at += 10;
-        if (contours < 0) return f.composite(gpa, at, m, tolerance, out, depth, budget);
-        return f.simple(gpa, at, @intCast(contours), m, tolerance, out);
+        if (contours < 0) return f.composite(gpa, at, out, depth, budget);
+        return f.simple(gpa, at, @intCast(contours), out);
     }
 
-    fn composite(f: *const Font, gpa: Allocator, start: usize, m: [6]f64, tolerance: f64, out: *raster.Path, depth: usize, budget: *usize) doc.Error!void {
+    fn composite(f: *const Font, gpa: Allocator, start: usize, out: *Builder, depth: usize, budget: *usize) doc.Error!void {
         var at = start;
+        const m = out.m;
         while (true) {
             const flags = try f.get(u16, at);
             const child = try f.get(u16, at + 2);
@@ -258,18 +285,19 @@ pub const Font = struct {
                 4 => s = v,
                 else => {},
             }
-            try f.part(gpa, child, .{
-                m[0] * s[0] + m[2] * s[1], m[1] * s[0] + m[3] * s[1],
-                m[0] * s[2] + m[2] * s[3], m[1] * s[2] + m[3] * s[3],
+            out.m = .{
+                m[0] * s[0] + m[2] * s[1],  m[1] * s[0] + m[3] * s[1],
+                m[0] * s[2] + m[2] * s[3],  m[1] * s[2] + m[3] * s[3],
                 m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5],
-            }, tolerance, out, depth + 1, budget);
+            };
+            try f.part(gpa, child, out, depth + 1, budget);
             if (flags & 0x20 == 0) return;
         }
     }
 
     const Dot = struct { x: f64, y: f64, on: bool };
 
-    fn simple(f: *const Font, gpa: Allocator, start: usize, contours: usize, m: [6]f64, tolerance: f64, out: *raster.Path) doc.Error!void {
+    fn simple(f: *const Font, gpa: Allocator, start: usize, contours: usize, out: *Builder) doc.Error!void {
         if (contours == 0) return;
         const count: usize = @as(usize, try f.get(u16, start + (contours - 1) * 2)) + 1;
         var at = start + contours * 2;
@@ -310,46 +338,34 @@ pub const Font = struct {
         for (0..contours) |c| {
             const end = @as(usize, try f.get(u16, start + c * 2)) + 1;
             if (end < first or end > count) return error.BadFile;
-            try contour(gpa, dots[first..end], m, tolerance, out);
+            try contour(dots[first..end], out);
             first = end;
         }
     }
 
     /// Quadratic curves, with a point on the curve implied between two control points.
-    fn contour(gpa: Allocator, dots: []const Dot, m: [6]f64, tolerance: f64, out: *raster.Path) !void {
+    fn contour(dots: []const Dot, out: *Builder) !void {
         if (dots.len < 2) return;
         const last = dots[dots.len - 1];
-        var at: Dot = if (dots[0].on) dots[0] else if (last.on) last else middle(dots[0], last);
-        try put(gpa, at, m, out);
+        const start: Dot = if (dots[0].on) dots[0] else if (last.on) last else middle(dots[0], last);
+        try out.move(start.x, start.y);
         const from: usize = if (dots[0].on) 1 else 0;
         for (from..dots.len + 1) |i| {
             const d = dots[i % dots.len];
             if (d.on) {
-                try put(gpa, d, m, out);
-                at = d;
+                try out.line(d.x, d.y);
                 continue;
             }
             // The last round only closes a curve that ends at the first point.
             if (i == dots.len) break;
             const next = dots[(i + 1) % dots.len];
             const to = if (next.on) next else middle(d, next);
-            const bend = @sqrt((at.x - 2 * d.x + to.x) * (at.x - 2 * d.x + to.x) + (at.y - 2 * d.y + to.y) * (at.y - 2 * d.y + to.y));
-            const n: usize = @intFromFloat(std.math.clamp(@ceil(@sqrt(bend / (4 * tolerance))), 1, 64));
-            for (1..n + 1) |k| {
-                const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-                const u = 1 - t;
-                try put(gpa, .{ .x = u * u * at.x + 2 * u * t * d.x + t * t * to.x, .y = u * u * at.y + 2 * u * t * d.y + t * t * to.y, .on = true }, m, out);
-            }
-            at = to;
+            if (@abs(d.x - out.at[0]) + @abs(d.y - out.at[1]) > 0) try out.quadratic(.{ d.x, d.y }, .{ to.x, to.y });
         }
-        try out.close(gpa);
+        try out.close();
     }
 
     fn middle(a: Dot, b: Dot) Dot {
         return .{ .x = (a.x + b.x) / 2, .y = (a.y + b.y) / 2, .on = true };
-    }
-
-    fn put(gpa: Allocator, d: Dot, m: [6]f64, out: *raster.Path) !void {
-        try out.points.append(gpa, .{ m[0] * d.x + m[2] * d.y + m[4], m[1] * d.x + m[3] * d.y + m[5] });
     }
 };

@@ -403,7 +403,7 @@ export class App {
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (/\.ttf$/i.test(file.name)) {
+        if (/\.(ttf|otf)$/i.test(file.name)) {
           this.notice(`You can now use the font ${this.addFont(bytes)}.`);
           continue;
         }

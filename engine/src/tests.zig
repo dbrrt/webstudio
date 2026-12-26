@@ -10,6 +10,8 @@ const doc = @import("document.zig");
 const format = @import("format.zig");
 const probe = @import("probe.zig");
 const font = @import("font.zig");
+const letters = @import("letters.zig");
+const vector = @import("vector.zig");
 const jobs = @import("jobs.zig");
 const psd = @import("psd.zig");
 const source = @import("source.zig");
@@ -3033,12 +3035,268 @@ test "text layers" {
     try run(&s, "layer.move", .{ .id = 2, .dx = 5, .dy = 5 });
 }
 
+fn wide(all: []const letters.Letter, line: u32) f64 {
+    var from: f64 = std.math.inf(f64);
+    var to: f64 = -std.math.inf(f64);
+    for (all) |l| if (l.line == line and !l.space) {
+        from = @min(from, l.at[0]);
+        to = @max(to, l.at[0] + l.width);
+    };
+    return to - from;
+}
+
+test "text wraps in a box, with paragraph settings" {
+    defer font.clear(gpa);
+    const name = try font.add(gpa, sans);
+    var v: source.Text = .{ .text = "The quick brown fox jumps over the lazy dog, incomprehensibilities included.\nNext", .font = name, .size = 20, .width = 120 };
+    for ([_]f32{ 120, 60, 200, 1 }) |width| {
+        v.width = width;
+        const all = try letters.layout(gpa, v);
+        defer gpa.free(all);
+        const last = all[all.len - 1].line;
+        try t.expect(last >= 4);
+        for (0..last + 1) |i| if (width > 1) try t.expect(wide(all, @intCast(i)) <= width + 1e-6);
+        // Every character is there, in order, also in words that are cut.
+        try t.expectEqual(v.text.len - 1, all.len);
+    }
+    // Lines are 24 pixels apart, and paragraphs 24 + 5 + 7. Only the first line of each moves.
+    v = .{ .text = "aa aa aa aa\nbb", .font = name, .size = 20, .width = 62, .before = 5, .after = 7, .indent = 10 };
+    const all = try letters.layout(gpa, v);
+    defer gpa.free(all);
+    const top = 20.0 * 1854.0 / 2048.0;
+    try t.expectApproxEqAbs(top, all[0].at[1], 1e-4);
+    try t.expectApproxEqAbs(10, all[0].at[0], 1e-6);
+    try t.expectEqual(1, all[6].line);
+    try t.expectApproxEqAbs(0, all[6].at[0], 1e-6);
+    try t.expectApproxEqAbs(top + 24, all[6].at[1], 1e-4);
+    try t.expectEqual(2, all[11].line);
+    try t.expectApproxEqAbs(10, all[11].at[0], 1e-6);
+    try t.expectApproxEqAbs(top + 24 + 36, all[11].at[1], 1e-4);
+    // Justified lines end at the edge of the box, except the last one.
+    v.alignment = .justify;
+    v.indent = 0;
+    const even = try letters.layout(gpa, v);
+    defer gpa.free(even);
+    try t.expectApproxEqAbs(62, wide(even, 0), 1e-4);
+    try t.expect(wide(even, 1) < 59);
+    v.alignment = .right;
+    const right = try letters.layout(gpa, v);
+    defer gpa.free(right);
+    try t.expectApproxEqAbs(62, right[12].at[0] + right[12].width, 1e-4);
+}
+
+test "letters of one text can have their own font, size and color" {
+    defer font.clear(gpa);
+    var s = try new(300, 120, null);
+    defer s.deinit();
+    const name = try font.add(gpa, sans);
+    try run(&s, "layer.add_text", .{ .x = 10, .y = 0, .text = .{ .text = "Hé!\nab", .font = name, .size = 40, .color = .{ 0, 0, 0 }, .styles = .{
+        .{ .from = 1, .to = 3, .color = .{ 255, 0, 0 } }, .{ .from = 4, .to = 5, .size = 80 },
+    } } });
+    const all = try letters.layout(gpa, cur(&s).nodes.items[1].source.?.what.text);
+    defer gpa.free(all);
+    try t.expectEqual([3]u16{ 0, 0, 0 }, all[0].color);
+    try t.expectEqual([3]u16{ 255, 0, 0 }, all[1].color);
+    try t.expectEqual([3]u16{ 255, 0, 0 }, all[2].color);
+    try t.expectApproxEqAbs(2 * all[4].scale, all[3].scale, 1e-9);
+    // The line is as high as its largest letter.
+    try t.expectApproxEqAbs(96, all[3].at[1] - all[0].at[1], 1e-4);
+    // Files keep all of it.
+    const file = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(file);
+    const before = try image(&s);
+    defer gpa.free(before);
+    try s.addDocument(try format.load(gpa, file), "copy");
+    const after = try image(&s);
+    defer gpa.free(after);
+    try t.expectEqualSlices(u8, before, after);
+    try t.expectEqualDeep(s.docs.items[0].current().nodes.items[1].source.?, cur(&s).nodes.items[1].source.?);
+    // Styles that overlap, or that end after the text, are refused.
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_text", .{ .id = 2, .text = .{ .text = "abc", .font = name, .styles = .{ .{ .from = 0, .to = 2 }, .{ .from = 1, .to = 3 } } } }));
+    try t.expectError(error.InvalidParams, run(&s, "layer.set_text", .{ .id = 2, .text = .{ .text = "é", .font = name, .styles = .{.{ .from = 0, .to = 2 }} } }));
+}
+
+test "text stands on a path" {
+    defer font.clear(gpa);
+    var s = try new(300, 300, null);
+    defer s.deinit();
+    const name = try font.add(gpa, sans);
+    try run(&s, "layer.add_text", .{ .x = 7, .y = 9, .text = .{ .text = "Around the circle", .font = name, .size = 20 } });
+    try run(&s, "layer.add_shape", .{ .x = 50, .y = 50, .shape = .{ .kind = "ellipse", .width = 200, .height = 200, .fill = .{ 0, 0, 0 } } });
+    try run(&s, "text.on_path", .{ .id = 2, .shape = 3 });
+    var v = cur(&s).nodes.items[1].source.?.what.text;
+    for ([_]bool{ false, true }) |flip| {
+        v.flip = flip;
+        const all = try letters.layout(gpa, v);
+        defer gpa.free(all);
+        try t.expectEqual(17, all.len);
+        for (all) |l| {
+            // From the middle of the circle to the middle of the letter's baseline.
+            const x = l.at[0] + l.along[0] * l.width / 2 + 7 - 150;
+            const y = l.at[1] + l.along[1] * l.width / 2 + 9 - 150;
+            try t.expectApproxEqAbs(100, std.math.hypot(x, y), 0.1);
+            try t.expectApproxEqAbs(0, (x * l.along[0] + y * l.along[1]) / 100, 0.02);
+            // Up is away from the circle, or into it.
+            try t.expect((x * l.along[1] - y * l.along[0] > 0) != flip);
+        }
+    }
+    // What does not fit is left out.
+    v.text = "Around the circle, and around the circle, and around the circle, and around it once more";
+    const all = try letters.layout(gpa, v);
+    defer gpa.free(all);
+    try t.expect(all.len > 40 and all.len < 88);
+}
+
+test "kerning and ligatures come from the OpenType tables" {
+    defer font.clear(gpa);
+    const copy = try gpa.dupe(u8, sans);
+    defer gpa.free(copy);
+    // The font's own rule joins two rare letters. Here it joins f and i, and is on by default.
+    const table = std.mem.indexOf(u8, copy, "GSUB").?;
+    const start = std.mem.readInt(u32, copy[table + 8 ..][0..4], .big);
+    const features = start + std.mem.readInt(u16, copy[start + 6 ..][0..2], .big);
+    copy[features + 2 ..][0..4].* = "liga".*;
+    copy[features + std.mem.readInt(u16, copy[features + 6 ..][0..2], .big) + 5] = 0;
+    for ([_][2]u16{ .{ 1280, 73 }, .{ 1292, 76 }, .{ 2324, 2277 } }) |swap| {
+        const lookups = start + std.mem.readInt(u16, copy[start + 8 ..][0..2], .big);
+        var at = lookups + std.mem.readInt(u16, copy[lookups + 2 ..][0..2], .big);
+        while (std.mem.readInt(u16, copy[at..][0..2], .big) != swap[0]) at += 2;
+        std.mem.writeInt(u16, copy[at..][0..2], swap[1], .big);
+    }
+    // Without the old table, so that the pairs come from the new one.
+    copy[std.mem.indexOf(u8, copy, "kern").?] = 'x';
+    const name = try font.add(gpa, copy);
+    var v: source.Text = .{ .text = "AVToWaoo", .font = name, .size = 2048 };
+    const all = try letters.layout(gpa, v);
+    defer gpa.free(all);
+    for ([_]f64{ -152, -227, -76, 0 }, 0..) |want, i| try t.expectEqual(want, all[i * 2 + 1].gap);
+    v.kerning = false;
+    const plain = try letters.layout(gpa, v);
+    defer gpa.free(plain);
+    for (plain) |l| try t.expectEqual(0, l.gap);
+    v.text = "fif";
+    const joined = try letters.layout(gpa, v);
+    defer gpa.free(joined);
+    try t.expectEqual(2, joined.len);
+    try t.expectEqual(2277, joined[0].glyph);
+    // Not across styles, with extra distance, or when turned off.
+    v.styles = &.{.{ .from = 0, .to = 1, .color = .{ 9, 9, 9 } }};
+    var other = v;
+    other.styles = &.{};
+    other.spacing = 1;
+    var off = v;
+    off.styles = &.{};
+    off.ligatures = false;
+    for ([_]source.Text{ v, other, off }) |o| {
+        const apart = try letters.layout(gpa, o);
+        defer gpa.free(apart);
+        try t.expectEqual(3, apart.len);
+    }
+}
+
+/// The test font with cubic outlines, where A is a square with one round corner that a subroutine draws.
+fn cubicFont() ![]u8 {
+    var cff: std.ArrayList(u8) = .empty;
+    defer cff.deinit(gpa);
+    // Header, one name, one dictionary, no strings and no shared subroutines.
+    try cff.appendSlice(gpa, &.{ 1, 0, 4, 1, 0, 1, 1, 1, 2, 'x' });
+    const dict = [_]u8{ 29, 0, 0, 0, 37, 17, 28, 0, 3, 29, 0, 0, 0, 37 - 3 - 6, 18 };
+    try cff.appendSlice(gpa, &.{ 0, 1, 1, 1, 1 + dict.len });
+    try cff.appendSlice(gpa, &dict);
+    try cff.appendSlice(gpa, &.{ 0, 0, 0, 0 });
+    // Private dictionary: the subroutines come right after it, then the glyphs.
+    const curve = [_]u8{ 28, 1, 0, 139, 28, 1, 0, 139, 139, 28, 1, 0, 8, 11 };
+    std.debug.assert(cff.items.len == 34);
+    cff.items[cff.items.len - 4 - dict.len + 13] = 34;
+    try cff.appendSlice(gpa, &.{ 139 + 3, 139, 19 });
+    cff.items[34..37].* = .{ 142, 19, 14 };
+    try cff.appendSlice(gpa, &.{ 0, 1, 1, 1, 1 + curve.len });
+    try cff.appendSlice(gpa, &curve);
+    const glyphs: u32 = @intCast(cff.items.len);
+    std.mem.writeInt(u32, cff.items[15 + 1 ..][0..4], glyphs, .big);
+    // 1024 to the right, 512 up, a curve of 512 × 256, and back along the top.
+    const square = [_]u8{ 139, 139, 21, 28, 4, 0, 6, 28, 2, 0, 7, 32, 10, 28, 2, 0, 7, 14 };
+    try cff.appendSlice(gpa, &.{ 0, 40, 1 });
+    for (0..41) |i| try cff.append(gpa, @intCast(1 + i + if (i > 36) square.len - 1 else 0));
+    for (0..40) |i| if (i == 36) try cff.appendSlice(gpa, &square) else try cff.append(gpa, 14);
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    const names = [_]*const [4]u8{ "CFF ", "cmap", "head", "hhea", "hmtx", "maxp", "name" };
+    try out.appendSlice(gpa, "OTTO" ++ [_]u8{ 0, names.len } ++ "\x00" ** 6);
+    var at: u32 = 12 + 16 * names.len;
+    for (names) |n| {
+        const data = if (n[0] == 'C') cff.items else tableOf(n);
+        try out.appendSlice(gpa, n);
+        for ([_]u32{ 0, at, @intCast(data.len) }) |v| try out.appendSlice(gpa, &std.mem.toBytes(std.mem.nativeToBig(u32, v)));
+        at += @intCast(data.len);
+    }
+    for (names) |n| try out.appendSlice(gpa, if (n[0] == 'C') cff.items else tableOf(n));
+    return out.toOwnedSlice(gpa);
+}
+
+fn tableOf(name: *const [4]u8) []const u8 {
+    const at = std.mem.indexOf(u8, sans, name).?;
+    const from = std.mem.readInt(u32, sans[at + 8 ..][0..4], .big);
+    return sans[from..][0..std.mem.readInt(u32, sans[at + 12 ..][0..4], .big)];
+}
+
+test "fonts with cubic outlines" {
+    defer font.clear(gpa);
+    const file = try cubicFont();
+    defer gpa.free(file);
+    const name = try font.add(gpa, file);
+    const all = try letters.layout(gpa, .{ .text = "A", .font = name, .size = 2048 });
+    defer gpa.free(all);
+    const got = try letters.outlines(gpa, all);
+    defer vector.free(gpa, got);
+    const top: f32 = @floatCast(all[0].at[1]);
+    try t.expectEqual(1, got.len);
+    try t.expectEqual(5, got[0].nodes.len);
+    try t.expectEqual([2]f32{ 0, top }, got[0].nodes[0][0..2].*);
+    try t.expectEqual([2]f32{ 1024, top }, got[0].nodes[1][0..2].*);
+    try t.expectEqual([6]f32{ 1024, top - 512, 0, 0, 256, 0 }, got[0].nodes[2]);
+    try t.expectEqual([6]f32{ 1536, top - 768, 0, 256, 0, 0 }, got[0].nodes[3]);
+    // Damaged ones are refused or drawn as something else, and never crash.
+    var rng = std.Random.DefaultPrng.init(5);
+    const cff = std.mem.indexOf(u8, file, "\x01\x00\x04\x01\x00\x01").?;
+    for (0..400) |_| {
+        const copy = try gpa.dupe(u8, file);
+        defer gpa.free(copy);
+        for (0..rng.random().uintLessThan(usize, 4) + 1) |_| copy[cff + rng.random().uintLessThan(usize, 160)] = rng.random().int(u8);
+        font.clear(gpa);
+        const n = font.add(gpa, copy) catch continue;
+        var p = source.render(gpa, .{ .what = .{ .text = .{ .text = "ABA", .font = n, .size = 40 } } }) catch continue;
+        p.deinit(gpa);
+    }
+}
+
+test "text turns into a shape with the same pixels" {
+    defer font.clear(gpa);
+    var s = try new(200, 100, null);
+    defer s.deinit();
+    const name = try font.add(gpa, sans);
+    try run(&s, "layer.add_text", .{ .x = 10, .y = 5, .text = .{ .text = "Å8 g\nquit", .font = name, .size = 37, .color = .{ 200, 0, 0 } } });
+    try run(&s, "layer.transform", .{ .id = 2, .rotate = 7 });
+    const before = try image(&s);
+    defer gpa.free(before);
+    try run(&s, "text.to_shape", .{ .id = 2 });
+    try t.expectEqual(.path, cur(&s).nodes.items[1].source.?.what.shape.kind);
+    const after = try image(&s);
+    defer gpa.free(after);
+    for (before, after) |a, b| try t.expectEqual(a, b);
+    try run(&s, "layer.add_text", .{ .x = 10, .y = 5, .text = .{ .text = "ab", .font = name, .styles = .{.{ .from = 0, .to = 1, .color = .{ 1, 2, 3 } }} } });
+    try t.expectError(error.ManyColors, run(&s, "text.to_shape", .{ .id = 3 }));
+    try run(&s, "layer.set_text", .{ .id = 3, .text = .{ .text = " ", .font = name } });
+    try t.expectError(error.NoLetters, run(&s, "text.to_shape", .{ .id = 3 }));
+}
+
 test "damaged fonts are refused without crashing" {
     defer font.clear(gpa);
     const copy = try gpa.dupe(u8, sans);
     defer gpa.free(copy);
     try t.expectError(error.BadFile, font.add(gpa, sans[0..1000]));
-    try t.expectError(error.Unsupported, font.add(gpa, "OTTO" ++ "\x00" ** 100));
+    try t.expectError(error.BadFile, font.add(gpa, "OTTO" ++ "\x00" ** 100));
     var rng = std.Random.DefaultPrng.init(11);
     for (0..60) |_| {
         // Hits the directory and small tables often, and the outlines sometimes.

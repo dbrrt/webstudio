@@ -46,6 +46,7 @@ export const MENUS: Menu[] = [
     { title: "New adjustment layer", items: ADJUSTMENTS },
     { title: "New fill layer", items: [{ id: "add-fill-color", text: "Color" }, { id: "add-fill-gradient", text: "Gradient" }, { id: "add-fill-pattern", text: "Pattern" }] },
     ...list("text-add", "shape-add"),
+    { title: "Text", items: [{ id: "text-path", text: "Put on path" }, { id: "text-shape", text: "Turn into shape" }] },
     { title: "Shapes", items: [{ id: "shape-join", text: "Join" }, { id: "shape-subtract", text: "Cut out" }, { id: "shape-intersect", text: "Overlap only" }, { id: "shape-exclude", text: "Without the overlap" }, "-", { id: "shape-path", text: "Turn into path" }] },
     ...list("layer-duplicate", "selection-copy", "selection-cut", "layer-delete", "-", "rename", "toggle-visible", "-"),
     { title: "Layer style", items: [

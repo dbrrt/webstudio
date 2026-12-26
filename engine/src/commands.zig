@@ -18,6 +18,7 @@ const paint = @import("paint.zig");
 const select = @import("select.zig");
 const find = @import("find.zig");
 const source = @import("source.zig");
+const letters = @import("letters.zig");
 const vector = @import("vector.zig");
 const tips = @import("tips.zig");
 const reshape = @import("reshape.zig");
@@ -120,6 +121,7 @@ const AddFill = struct { fill: source.Cover, pattern: u32 = 0 };
 const SetFill = struct { id: u32, fill: source.Cover, pattern: u32 = 0 };
 const AddShape = struct { x: f64 = 0, y: f64 = 0, shape: source.Shape };
 /// `also` are put onto `id` in the order of the layers.
+const TextOnPath = struct { id: u32, shape: u32 };
 const CombineShapes = struct { id: u32, also: []const u32, op: vector.Op };
 const SetShape = struct { id: u32, shape: source.Shape };
 const AddText = struct { x: f64 = 0, y: f64 = 0, text: source.Text };
@@ -208,6 +210,8 @@ const registry = .{
     command("shape.combine", "Combine shapes", combineShapes),
     command("layer.add_text", "Add text", addText),
     command("layer.set_text", "Change text", setText),
+    command("text.to_shape", "Turn text into shape", textToShape),
+    command("text.on_path", "Put text on path", textOnPath),
     command("layer.copy_style", "Copy layer style", copyStyle),
     command("layer.set_style", "Layer style", setStyle),
     command("layer.add_filter", "Add filter", addFilter),
@@ -1180,9 +1184,14 @@ fn addSource(gpa: Allocator, d: *Document, name: []const u8, x: f64, y: f64, wha
 
 fn setSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.Source, "what")) doc.Error!void {
     try editable(d, id);
-    const n = try d.node(id);
-    const old = if (n.source) |*s| s else return error.InvalidParams;
+    const old = (try d.node(id)).source orelse return error.InvalidParams;
     if (std.meta.activeTag(old.what) != std.meta.activeTag(what)) return error.InvalidParams;
+    try replaceSource(gpa, d, id, what);
+}
+
+fn replaceSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.Source, "what")) doc.Error!void {
+    const n = try d.node(id);
+    const old = &n.source.?;
     const s: source.Source = .{ .matrix = old.matrix, .what = what };
     var px = try source.render(gpa, s);
     errdefer px.deinit(gpa);
@@ -1337,6 +1346,46 @@ fn addText(gpa: Allocator, d: *Document, p: AddText) doc.Error!void {
 
 fn setText(gpa: Allocator, d: *Document, p: SetText) doc.Error!void {
     try setSource(gpa, d, p.id, .{ .text = p.text });
+}
+
+fn textOf(d: *const Document, id: u32) doc.Error!source.Text {
+    const s = (try d.node(id)).source orelse return error.InvalidParams;
+    return if (s.what == .text) s.what.text else error.InvalidParams;
+}
+
+fn textToShape(gpa: Allocator, d: *Document, p: Id) doc.Error!void {
+    try editable(d, p.id);
+    const text = try textOf(d, p.id);
+    const all = try letters.layout(gpa, text);
+    defer gpa.free(all);
+    // A shape has one fill.
+    const color = for (all) |l| {
+        if (!l.space) break l.color;
+    } else return error.NoLetters;
+    for (all) |l| if (!l.space and !std.meta.eql(l.color, color)) return error.ManyColors;
+    const outlines = try letters.outlines(gpa, all);
+    defer vector.free(gpa, outlines);
+    if (outlines.len == 0) return error.NoLetters;
+    var count: usize = 0;
+    for (outlines) |o| count += o.nodes.len;
+    if (count > vector.max_nodes) return error.LongText;
+    try replaceSource(gpa, d, p.id, .{ .shape = .{ .kind = .path, .fill = color, .outlines = outlines } });
+}
+
+/// The letters stand on a copy of the shape's first outline, where that is on the canvas.
+fn textOnPath(gpa: Allocator, d: *Document, p: TextOnPath) doc.Error!void {
+    try editable(d, p.id);
+    var text = try textOf(d, p.id);
+    const n = try d.node(p.id);
+    const back = n.source.?.matrix.then(.{ .e = @floatFromInt(n.x), .f = @floatFromInt(n.y) }).inverse() orelse return error.InvalidParams;
+    const all = try placed(gpa, d, p.shape);
+    defer vector.free(gpa, all);
+    if (all.len == 0) return error.InvalidParams;
+    const path = try vector.mapped(gpa, all[0..1], back);
+    defer vector.free(gpa, path);
+    @constCast(&path[0]).op = .add;
+    text.path = path;
+    try setSource(gpa, d, p.id, .{ .text = text });
 }
 
 fn rasterize(gpa: Allocator, d: *Document, p: Id) doc.Error!void {

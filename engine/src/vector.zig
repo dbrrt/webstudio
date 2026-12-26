@@ -4,7 +4,7 @@ const Allocator = std.mem.Allocator;
 const Rect = @import("tile.zig").Rect;
 const Matrix = @import("transform.zig").Matrix;
 const raster = @import("raster.zig");
-const Point = raster.Point;
+pub const Point = raster.Point;
 
 /// A point with where its two handles are from there: x, y, before x, before y, after x, after y.
 pub const Node = [6]f32;
@@ -625,3 +625,81 @@ fn dashes(a: *Areas, l: Line, pen: Pen) !void {
     }
     if (first.items.len > 0) try a.trace(first.items, false, pen);
 }
+
+/// Collects outlines that are drawn step by step, as fonts do, through (a·x + c·y + e, b·x + d·y + f). All of
+/// them are one group, where the direction makes holes.
+pub const Builder = struct {
+    gpa: Allocator,
+    m: [6]f64 = .{ 1, 0, 0, 1, 0, 0 },
+    all: std.ArrayList(Outline) = .empty,
+    now: std.ArrayList(Node) = .empty,
+    /// The last point, before `m`.
+    at: Point = @splat(0),
+
+    pub fn deinit(b: *Builder) void {
+        for (b.all.items) |o| b.gpa.free(o.nodes);
+        b.all.deinit(b.gpa);
+        b.now.deinit(b.gpa);
+    }
+
+    /// The caller owns the result.
+    pub fn take(b: *Builder) ![]const Outline {
+        try b.close();
+        return b.all.toOwnedSlice(b.gpa);
+    }
+
+    fn turn(b: *const Builder, x: f64, y: f64) [2]f32 {
+        return .{ @floatCast(b.m[0] * x + b.m[2] * y), @floatCast(b.m[1] * x + b.m[3] * y) };
+    }
+
+    fn add(b: *Builder, x: f64, y: f64) !void {
+        const p = b.turn(x, y);
+        try b.now.append(b.gpa, .{ @floatCast(p[0] + b.m[4]), @floatCast(p[1] + b.m[5]), 0, 0, 0, 0 });
+        b.at = .{ x, y };
+    }
+
+    pub fn move(b: *Builder, x: f64, y: f64) !void {
+        try b.close();
+        try b.add(x, y);
+    }
+
+    pub fn line(b: *Builder, x: f64, y: f64) !void {
+        if (b.now.items.len == 0) try b.add(b.at[0], b.at[1]);
+        try b.add(x, y);
+    }
+
+    pub fn cubic(b: *Builder, c: Point, d: Point, to: Point) !void {
+        if (b.now.items.len == 0) try b.add(b.at[0], b.at[1]);
+        const n = &b.now.items[b.now.items.len - 1];
+        n[4..6].* = b.turn(c[0] - b.at[0], c[1] - b.at[1]);
+        try b.add(to[0], to[1]);
+        b.now.items[b.now.items.len - 1][2..4].* = b.turn(d[0] - to[0], d[1] - to[1]);
+    }
+
+    pub fn quadratic(b: *Builder, c: Point, to: Point) !void {
+        const from = b.at;
+        try b.cubic(
+            .{ from[0] + (c[0] - from[0]) * 2 / 3, from[1] + (c[1] - from[1]) * 2 / 3 },
+            .{ to[0] + (c[0] - to[0]) * 2 / 3, to[1] + (c[1] - to[1]) * 2 / 3 },
+            to,
+        );
+    }
+
+    pub fn close(b: *Builder) !void {
+        const n = b.now.items;
+        if (n.len > 1) {
+            // The end is often the start again.
+            const end = n[n.len - 1];
+            if (@abs(end[0] - n[0][0]) < 1e-4 and @abs(end[1] - n[0][1]) < 1e-4) {
+                n[0][2..4].* = end[2..4].*;
+                b.now.items.len -= 1;
+            }
+        }
+        if (b.now.items.len > 1) {
+            const own = try b.gpa.dupe(Node, b.now.items);
+            errdefer b.gpa.free(own);
+            try b.all.append(b.gpa, .{ .op = if (b.all.items.len == 0) .add else .same, .nodes = own });
+        }
+        b.now.clearRetainingCapacity();
+    }
+};

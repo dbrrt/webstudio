@@ -52,6 +52,9 @@ pub const Error = error{
     NoSuchVersion,
     NoSuchPattern,
     OpenPath,
+    NoLetters,
+    ManyColors,
+    LongText,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {

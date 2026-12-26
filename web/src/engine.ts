@@ -80,9 +80,30 @@ export interface Text {
   font: string;
   size: number;
   color: number[];
-  alignment: "left" | "center" | "right";
+  alignment: "left" | "center" | "right" | "justify";
   line_height: number;
   spacing: number;
+  /** Width of the box in which lines wrap, or 0. */
+  width: number;
+  indent: number;
+  before: number;
+  after: number;
+  kerning: boolean;
+  ligatures: boolean;
+  styles: TextSpan[];
+  /** The outline that the letters stand on, or nothing. */
+  path: Outline[];
+  start: number;
+  flip: boolean;
+}
+
+/** How some letters differ from the rest. Positions count characters. */
+export interface TextSpan {
+  from: number;
+  to: number;
+  font?: string | null;
+  size?: number | null;
+  color?: number[] | null;
 }
 
 /** The effects of a layer. Those left out are off. See `Style` in the engine for what the settings mean. */
@@ -321,7 +342,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 11) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 12) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 

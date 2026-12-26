@@ -12,7 +12,7 @@ export interface Action {
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "shape" | "below" | "group" | "filters" | "filter-mask";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "shape" | "text" | "below" | "group" | "filters" | "filter-mask";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -48,6 +48,7 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "below") return !!app.layer && app.doc.layers.find((l) => l.parent === app.layer!.parent) !== app.layer;
   if (a.needs === "group") return !!app.layer && (app.layer.kind === "group" || !!(app.layer.style || app.layer.mask));
   if (a.needs === "generated") return !!(app.layer?.shape || app.layer?.text || app.layer?.cover);
+  if (a.needs === "text") return !!app.layer?.text;
   if (a.needs === "shape") return !!app.layer?.shape && app.layer.shape.kind !== "path";
   if (a.needs === "mask") return !!app.layer?.mask;
   if (a.needs === "filters") return !!app.layer?.filters.length;
@@ -235,7 +236,7 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
 }
 
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : "image/png,image/jpeg,image/webp,.psd,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -617,6 +618,13 @@ export function actions(app: App): Action[] {
     { id: "filter-mask-delete", title: "Delete filter mask", needs: "filter-mask", run: run("layer.delete_filter_mask", () => ({ id: id() })) },
     { id: "filter-mask-edit", title: "Paint on filter mask or on layer", needs: "filter-mask", run: () => app.paintOn(app.editFilterMask ? "pixels" : "filter_mask") },
     { id: "text-add", title: "Add text", needs: "document", run: () => addText(app, Math.round(app.doc!.width / 10), Math.round(app.doc!.height / 10)) },
+    { id: "text-shape", title: "Turn text into shape", needs: "text", run: run("text.to_shape", () => ({ id: id() })) },
+    { id: "text-path", title: "Put text on path", needs: "layer", run: () => {
+      const text = app.chosen.find((l) => l.text);
+      const shape = app.chosen.find((l) => l.shape);
+      if (!text || !shape) return app.notice("Choose a text layer and a layer with a shape first. Ctrl+click in the Layers panel adds a layer.");
+      if (app.run("text.on_path", { id: text.id, shape: shape.id })) app.choose(text.id);
+    } },
     { id: "font-add", title: "Add a font", asks: true, run: () => openPicker(app, "font") },
     { id: "shape-add", title: "Add shape by numbers", asks: true, needs: "document", run: () => shapeExact(app) },
     { id: "shape-path", title: "Turn shape into path", needs: "shape", run: run("shape.to_path", () => ({ id: id() })) },
