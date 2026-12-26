@@ -1,5 +1,6 @@
 //! WebAssembly interface, which the server also calls natively.
 const std = @import("std");
+const heap = @import("heap.zig");
 const tile = @import("tile.zig");
 const doc = @import("document.zig");
 const Document = doc.Document;
@@ -27,9 +28,28 @@ const Mode = @import("blend.zig").Mode;
 const Session = @import("session.zig").Session;
 
 const builtin = @import("builtin");
-const gpa = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.smp_allocator;
+const in_browser = builtin.target.cpu.arch.isWasm();
+var memory: heap.Heap(heap.Wasm) = .{};
+const gpa = if (in_browser) memory.allocator() else if (builtin.is_test) std.testing.allocator else std.heap.smp_allocator;
 var session: Session = .{ .gpa = gpa };
 var result: []u8 = &.{};
+
+/// Keeps a part of the memory back while something is changed, opened or exported, so that saving still works
+/// after that did not fit. Ends with `spend`.
+fn spare() void {
+    if (in_browser) memory.hold();
+}
+
+fn spend() void {
+    if (in_browser) memory.release();
+}
+
+/// Sets the most memory that the engine takes, in pages of 64 KB. Returns how many it has now.
+export fn ws_limit(pages: u32) u32 {
+    if (!in_browser) return 0;
+    if (pages > 0) memory.limit = @min(pages, heap.max_pages);
+    return heap.Wasm.pages();
+}
 
 fn setResult(bytes: []u8) void {
     gpa.free(result);
@@ -48,7 +68,7 @@ pub fn reset() void {
 
 fn message(e: doc.Error) []const u8 {
     return switch (e) {
-        error.OutOfMemory => "There is not enough memory for this. Nothing was changed.",
+        error.OutOfMemory => "There is not enough memory for this. Nothing was changed. Close other documents or clear the undo history to make room.",
         error.TooLarge => "This is too large. The limit is 16384 pixels per side and 100 megapixels in total.",
         error.NoDocument => "No document is open.",
         error.NoSuchLayer => "Choose a layer first.",
@@ -102,9 +122,11 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 15;
+    return 16;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
+    spare();
+    defer spend();
     return (gpa.alloc(u8, len) catch return null).ptr;
 }
 export fn ws_free(ptr: [*]u8, len: usize) void {
@@ -118,17 +140,23 @@ pub export fn ws_result_len() usize {
 }
 
 pub export fn ws_command(ptr: ?[*]const u8, len: usize) u32 {
+    spare();
+    defer spend();
     return finish(commands.run(&session, slice(ptr, len)));
 }
 
 /// Starts a command that is made in steps. Returns 0 when it is finished already, 1 after an error, 2 when there is more.
 export fn ws_change_start(ptr: ?[*]const u8, len: usize) u32 {
+    spare();
+    defer spend();
     const more = commands.start(&session, slice(ptr, len)) catch |e| return finish(e);
     return if (more) 2 else 0;
 }
 
 /// Does a few milliseconds of work, with the same results as `ws_change_start`. An error ends the change.
 export fn ws_change_step() u32 {
+    spare();
+    defer spend();
     const done = session.stepChange() catch |e| return finish(e);
     return if (done) 0 else 2;
 }
@@ -300,6 +328,8 @@ fn addImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8,
 }
 
 pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, file: ?[*]const u8, file_len: usize, as_document: u32) u32 {
+    spare();
+    defer spend();
     doc.checkSize(w, h) catch |e| return finish(e);
     return finish(addImage(slice(ptr, @intCast(w * h * 4)), &.{}, w, h, slice(name, name_len), as_document != 0, slice(file, file_len)));
 }
@@ -315,6 +345,8 @@ fn addInfo(file: []const u8, location: bool) doc.Error!void {
 }
 
 export fn ws_add_info(ptr: ?[*]const u8, len: usize, location: u32) u32 {
+    spare();
+    defer spend();
     return finish(addInfo(slice(ptr, len), location != 0));
 }
 
@@ -352,6 +384,8 @@ fn open(bytes: []const u8, name: []const u8, as_document: bool) doc.Error!void {
 }
 
 pub export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
+    spare();
+    defer spend();
     return finish(open(slice(ptr, len), slice(name, name_len), as_document != 0));
 }
 
@@ -393,6 +427,8 @@ var job_size: [2]i32 = .{ 0, 0 };
 fn jobStart(kind: u32, options: []const u8) doc.Error!void {
     if (kind >= std.meta.fields(jobs.Kind).len) return error.InvalidParams;
     const k: jobs.Kind = @enumFromInt(kind);
+    if (k != .save) spare();
+    defer spend();
     ws_job_cancel(slot(k));
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -413,6 +449,8 @@ fn jobPixels(kind: u32, px: []const u8, w: i32, h: i32) doc.Error!void {
 
 /// Starts to turn pixels into a file, which takes the place of an export that is running.
 export fn ws_job_pixels(ptr: ?[*]const u8, len: usize, w: i32, h: i32, kind: u32) u32 {
+    spare();
+    defer spend();
     return finish(jobPixels(kind, slice(ptr, len), w, h));
 }
 
@@ -424,13 +462,20 @@ export fn ws_job_height() i32 {
     return job_size[1];
 }
 
-/// Does a few milliseconds of work. Returns 0 when the result is ready, 1 after an error, 2 when there is more.
+/// Does a few milliseconds of work. Returns 0 when the result is ready, 1 after an error, 2 when there is more,
+/// and 3 when there is more, but the result already has the next piece of the file.
 export fn ws_job_step(which: u32) u32 {
     const j = (if (which < running.len) running[which] else null) orelse return finish(error.InvalidParams);
+    if (which == 0) spare();
+    defer spend();
     const out = j.step() catch |e| {
         ws_job_cancel(which);
         return finish(e);
     } orelse return 2;
+    if (j.piece_only) {
+        setResult(out);
+        return 3;
+    }
     job_size = .{ j.w, j.h };
     ws_job_cancel(which);
     setResult(out);
@@ -454,6 +499,8 @@ fn exportPng(scale: f64) doc.Error!void {
 }
 
 pub export fn ws_export_png(scale: f64) u32 {
+    spare();
+    defer spend();
     return finish(exportPng(scale));
 }
 
@@ -607,6 +654,8 @@ fn addFont(bytes: []const u8) doc.Error!void {
 
 /// Makes a TrueType font available to text, until the engine is unloaded.
 export fn ws_add_font(ptr: ?[*]const u8, len: usize) u32 {
+    spare();
+    defer spend();
     return finish(addFont(slice(ptr, len)));
 }
 
@@ -654,6 +703,8 @@ fn behindModes(arena: std.mem.Allocator, n: *const doc.Node) ![]const Mode {
 
 /// Makes a pattern from the one that a layer's style has, for use in other documents.
 export fn ws_tip_from_style(id: u32) u32 {
+    spare();
+    defer spend();
     return finish(styleTip(id));
 }
 
@@ -674,6 +725,8 @@ fn tipState(id: u32) doc.Error!void {
 
 /// Makes a brush tip, or a pattern when `kind` is 1, from the visible part of the selection, until the engine is unloaded.
 export fn ws_tip_from_document(kind: u32) u32 {
+    spare();
+    defer spend();
     if (kind > 1) return finish(error.InvalidParams);
     const d = session.visible() catch |e| return finish(e);
     return finish(tipState(tips.fromDocument(gpa, @enumFromInt(kind), d) catch |e| return finish(e)));
@@ -681,6 +734,8 @@ export fn ws_tip_from_document(kind: u32) u32 {
 
 /// Adds a tip that was read with `ws_tip` before. Holds one byte for each pixel, or four for a pattern.
 export fn ws_tip_add(ptr: ?[*]const u8, len: usize, w: i32, h: i32) u32 {
+    spare();
+    defer spend();
     return finish(tipState(tips.add(gpa, w, h, slice(ptr, len)) catch |e| return finish(e)));
 }
 
@@ -698,13 +753,19 @@ fn strokeBegin(bytes: []const u8) doc.Error!void {
 }
 
 export fn ws_stroke_begin(ptr: ?[*]const u8, len: usize) u32 {
+    spare();
+    defer spend();
     return finish(strokeBegin(slice(ptr, len)));
 }
 export fn ws_stroke_point(x: f32, y: f32, pressure: f32) u32 {
+    spare();
+    defer spend();
     return finish(session.strokePoint(x, y, pressure));
 }
 /// With `keep`, this can leave a change to finish; the results are those of `ws_change_start`.
 export fn ws_stroke_end(keep: u32) u32 {
+    spare();
+    defer spend();
     if (keep != 0) {
         session.leaveStroke() catch |e| return finish(e);
         return 2;

@@ -26,6 +26,15 @@ Without [just](https://just.systems): `bun install`, `bun run build`, `bun run s
 
 `dist/` can be served by any static file host. The included server is optional.
 
+## Edit many files at once
+
+Record the steps in the editor (File menu, Recordings), and save the recording as a file. Then play it on any
+number of images without a browser. The results have the same pixels as in the editor:
+
+```sh
+bun web/cli.ts look.json --as jpeg --to small photos/*.jpg     # --help lists the options
+```
+
 ## Call the engine from a program
 
 The server, built on [Bolt](https://github.com/dbrrt/bolt), also offers the engine as a gRPC service
@@ -62,6 +71,7 @@ moon run :check :test    # everything, as bun run test does
 |------|---------|
 | `engine/src/` | Zig engine: documents, history, compositing, painting, filters, merging, shapes, text, file formats |
 | `server/` | Optional server in Zig: static files and the gRPC service |
+| `web/cli.ts` | Plays recordings on files from the command line |
 | `web/src/` | Svelte interface in `components/`, plus input, WebGL, recordings and recovery |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |

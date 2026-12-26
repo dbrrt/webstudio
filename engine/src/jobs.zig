@@ -18,6 +18,8 @@ const transform = @import("transform.zig");
 pub const Kind = enum(u32) { png, rgba, save, psd, svg, tiff, gif };
 
 const strip = 64;
+/// Files that come in pieces have at least this much in each but the last.
+const piece_bytes = 4 << 20;
 
 pub const Options = struct {
     scale: f64 = 1,
@@ -38,6 +40,8 @@ pub const Options = struct {
     dither: bool = true,
     /// For PNG, TIFF and PSD: 16 keeps everything that a document with 16 bits has.
     bits: u8 = 8,
+    /// For native files: hands the file out in pieces, which take less memory than all of it.
+    pieces: bool = false,
 };
 
 const Frame = struct { id: u32, delay: u32 };
@@ -74,6 +78,8 @@ pub const Job = struct {
     frame: usize = 0,
     /// Whether the rows of the current frame are being written.
     begun: bool = false,
+    /// Whether the last result was only a piece of the file.
+    piece_only: bool = false,
     options: Options,
 
     pub fn create(gpa: Allocator, d: *const Document, kind: Kind, scale: f64, fill: ?[3]u8) doc.Error!*Job {
@@ -237,7 +243,11 @@ pub const Job = struct {
     /// Returns the finished file or pixels, which the caller owns, or null when there is more to do.
     pub fn step(j: *Job) doc.Error!?[]u8 {
         const gpa = j.gpa;
-        if (j.writer) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
+        if (j.writer) |*w| {
+            j.piece_only = try w.step();
+            if (j.piece_only and !(j.options.pieces and w.out.items.len >= piece_bytes)) return null;
+            return try w.out.toOwnedSlice(gpa);
+        }
         if (j.drawing) |*w| return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
         return if (j.deep) j.advance(u16) else j.advance(u8);
     }

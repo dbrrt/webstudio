@@ -25,6 +25,8 @@ test("the histogram panel counts the image and follows changes", async () => {
 
 test("counting a large image does not hold up the interface", async () => {
   await fresh(4000, 3000, [100, 120, 140]);
+  // The first drawing on a new page waits for the graphics to start, and is not about counting.
+  await page.run(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
   const longest = await page.run(async () => {
     const { app } = (globalThis as any).webstudio;
     let [last, longest, done] = [performance.now(), 0, false];

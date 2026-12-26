@@ -177,6 +177,7 @@ const registry = .{
     command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
+    command("history.clear", "Clear undo history", clearHistory),
     command("batch", "Change layers", batch),
     command("layer.distort", "Distort", distortLayer),
     command("layer.warp", "Bend", warpLayer),
@@ -370,6 +371,10 @@ fn closeDocument(_: Allocator, s: *Session, p: Id) doc.Error!void {
 
 fn undo(_: Allocator, s: *Session, _: None) doc.Error!void {
     try s.undo();
+}
+
+fn clearHistory(_: Allocator, s: *Session, _: None) doc.Error!void {
+    try s.clearHistory();
 }
 
 fn redo(_: Allocator, s: *Session, _: None) doc.Error!void {

@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { EngineError, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
+import { EngineError, NO_MEMORY, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
@@ -324,7 +324,9 @@ export class App {
 
   fail(e: unknown): void {
     if (e instanceof EngineError && (e.code === "NothingToUndo" || e.code === "NothingToRedo")) return this.notice(e.message);
-    this.notice(e instanceof Error ? e.message : String(e), "error");
+    // The browser also runs out of memory, for example for the pixels of a photo.
+    const full = e instanceof RangeError && /alloc|memory/i.test(e.message);
+    this.notice(full ? NO_MEMORY : e instanceof Error ? e.message : String(e), "error");
   }
 
   /** Runs an engine command. Returns whether it worked. */

@@ -31,6 +31,7 @@ test {
     _ = @import("deep_tests.zig");
     _ = @import("file_tests.zig");
     _ = @import("inflate.zig");
+    _ = @import("heap.zig");
 }
 
 fn run(s: *Session, comptime name: []const u8, params: anytype) !void {

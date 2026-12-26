@@ -16,6 +16,8 @@ const style = @import("style.zig");
 pub const max_entries = 101;
 /// Undo history gives up its oldest entries above this much pixel data.
 pub const history_bytes = 1536 * 1024 * 1024;
+/// This many steps stay, because the documents alone can be larger than that.
+pub const least_steps = 5;
 
 const Entry = struct {
     doc: Document,
@@ -243,11 +245,23 @@ pub const Session = struct {
             o.pos += 1;
         }
         o.revision += 1;
-        while (o.pos > 0 and (o.entries.items.len > max_entries or tile.live_bytes > history_bytes)) {
+        while (o.pos > 0 and (o.entries.items.len > max_entries or (o.pos > least_steps and tile.live_bytes > history_bytes))) {
             var e = o.entries.orderedRemove(0);
             e.doc.deinit(s.gpa);
             o.pos -= 1;
         }
+    }
+
+    /// Forgets every state but the current one, to make room.
+    pub fn clearHistory(s: *Session) !void {
+        try s.idle();
+        const o = try s.open();
+        const list = o.entries.items;
+        std.mem.swap(Entry, &list[0], &list[o.pos]);
+        for (list[1..]) |*e| e.doc.deinit(s.gpa);
+        o.entries.shrinkRetainingCapacity(1);
+        list[0].coalesce = 0;
+        o.pos = 0;
     }
 
     pub fn undo(s: *Session) !void {

@@ -12,7 +12,7 @@ export interface Action {
   title: string;
   /** Such as "Mod+Shift+Z"; Mod is Command on a Mac and Control elsewhere. */
   keys?: string;
-  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "pixels" | "looks" | "generated" | "shape" | "text" | "below" | "group" | "filters" | "filter-mask";
+  needs?: "document" | "layer" | "selection" | "mask" | "undo" | "redo" | "history" | "pixels" | "looks" | "generated" | "shape" | "text" | "below" | "group" | "filters" | "filter-mask";
   /** Opens a form or file picker first, which menus show with an ellipsis. */
   asks?: true;
   /** For actions that turn something on and off. */
@@ -56,6 +56,7 @@ export function available(app: App, a: Action): boolean {
   if (a.needs === "filter-mask") return !!app.layer?.filter_mask;
   if (a.needs === "undo") return !!app.doc.undo;
   if (a.needs === "redo") return !!app.doc.redo;
+  if (a.needs === "history") return !!(app.doc.undo || app.doc.redo);
   return true;
 }
 
@@ -406,7 +407,7 @@ export async function save(app: App): Promise<void> {
   // Changes made while the file is written are not in it, so they stay unsaved.
   const revision = app.state.documents.find((d) => d.id === id)!.revision;
   try {
-    download(new Blob([await app.engine.job("save")], { type: "application/octet-stream" }), `${name}.webstudio`);
+    download(new Blob(await app.engine.native(), { type: "application/octet-stream" }), `${name}.webstudio`);
     app.saved.set(id, revision);
   } catch (e) {
     if (!(e instanceof EngineError && e.code === "Canceled")) app.fail(e);
@@ -596,6 +597,9 @@ export function actions(app: App): Action[] {
     { id: "recording-manage", title: "Manage recordings", asks: true, run: () => manageRecordings(app) },
     { id: "undo", title: "Undo", keys: "Mod+Z", needs: "undo", run: () => (app.engine.changing ? app.cancelChange() : app.run("history.undo")) },
     { id: "redo", title: "Redo", keys: "Mod+Shift+Z", needs: "redo", run: run("history.redo") },
+    { id: "clear-history", title: "Clear undo history", needs: "history", run: async () => {
+      if (await app.ask({ title: "Clear undo history", submit: "Clear", note: "This makes room in memory. The image stays as it is, but you cannot undo earlier changes any more.", fields: [] })) app.run("history.clear");
+    } },
     { id: "image-size", title: "Image size", asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: "Canvas size", asks: true, needs: "document", run: () => resize(app, false) },
     { id: "slice-selection", title: "Slice from the selection", asks: true, needs: "selection", run: async () => {

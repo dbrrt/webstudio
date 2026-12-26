@@ -281,6 +281,8 @@ export class EngineError extends Error {
   }
 }
 
+export const NO_MEMORY = "There is not enough memory for this. Nothing was changed. Close other documents or clear the undo history to make room.";
+
 const JOBS = ["png", "rgba", "save", "psd", "svg", "tiff", "gif"] as const;
 export type Job = (typeof JOBS)[number];
 /** A file or pixels, with the size of the picture. */
@@ -337,6 +339,7 @@ interface Exports {
   ws_open(ptr: number, len: number, name: number, nameLen: number, asDocument: number): number;
   ws_save(encoding: number): number;
   ws_job_start(ptr: number, len: number, kind: number): number;
+  ws_limit(pages: number): number;
   ws_job_width(): number;
   ws_job_height(): number;
   ws_job_step(slot: number): number;
@@ -385,7 +388,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 15) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 16) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -405,7 +408,7 @@ export class Engine {
       for (const input of inputs) {
         const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
         const ptr = data.length ? this.#x.ws_alloc(data.length) : 0;
-        if (data.length && !ptr) throw new EngineError("OutOfMemory", "There is not enough memory for this. Nothing was changed.");
+        if (data.length && !ptr) throw new EngineError("OutOfMemory", NO_MEMORY);
         buffers.push([ptr, data.length]);
         if (data.length) this.bytes(ptr, data.length).set(data);
       }
@@ -423,7 +426,7 @@ export class Engine {
   #check(status: number): void {
     if (status === 0) return;
     const text = new TextDecoder().decode(this.#result());
-    const e = text ? JSON.parse(text) : { error: "OutOfMemory", message: "There is not enough memory for this." };
+    const e = text ? JSON.parse(text) : { error: "OutOfMemory", message: NO_MEMORY };
     throw new EngineError(e.error, e.message);
   }
 
@@ -538,15 +541,29 @@ export class Engine {
     return this.#work(0, () => this.#with([px], (p, n) => this.#x.ws_job_pixels(p!, n!, w, h, JOBS.indexOf(kind))), progress);
   }
 
-  async #work(slot: 0 | 1, start: () => number, progress?: (part: number) => void): Promise<Sized> {
+  /** Saves the active document. The file comes in pieces, because a large one may not fit into memory twice. */
+  async native(progress?: (part: number) => void): Promise<Uint8Array<ArrayBuffer>[]> {
+    const pieces: Uint8Array<ArrayBuffer>[] = [];
+    const last = await this.#work(1, () => this.#with([JSON.stringify({ pieces: true })], (p, n) => this.#x.ws_job_start(p!, n!, JOBS.indexOf("save"))), progress, pieces);
+    return [...pieces, last];
+  }
+
+  /** Limits the memory of the engine, in MB, and returns how many MB it has now. */
+  limitMemory(most: number): number {
+    return this.#x.ws_limit(most * 16) / 16;
+  }
+
+  async #work(slot: 0 | 1, start: () => number, progress?: (part: number) => void, pieces: Uint8Array<ArrayBuffer>[] = []): Promise<Sized> {
     const mine = (this.#jobs[slot] = {});
     this.#check(start());
     for (;;) {
       const end = performance.now() + 6;
       let status: number;
-      do status = this.#x.ws_job_step(slot);
-      while (status === 2 && performance.now() < end);
-      if (status !== 2) this.#check(status);
+      do {
+        status = this.#x.ws_job_step(slot);
+        if (status === 3) pieces.push(this.#result().slice());
+      } while (status >= 2 && performance.now() < end);
+      if (status < 2) this.#check(status);
       if (status === 0) return Object.assign(this.#result().slice(), { size: [this.#x.ws_job_width(), this.#x.ws_job_height()] as [number, number] });
       progress?.(this.#x.ws_job_progress(slot));
       await pause();

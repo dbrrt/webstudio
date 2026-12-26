@@ -8,6 +8,7 @@ const composite = @import("composite.zig");
 const doc = @import("document.zig");
 const jobs = @import("jobs.zig");
 const png = @import("png.zig");
+const format = @import("format.zig");
 const probe = @import("probe.zig");
 const psd = @import("psd.zig");
 const tiff = @import("tiff.zig");
@@ -302,4 +303,57 @@ test "damaged files with 16 bits are refused without crashing" {
             } else |e| try t.expect(e != error.OutOfMemory);
         }
     }
+}
+
+test "a file in pieces is the same as in one" {
+    var d: doc.Document = .{ .w = 1536, .h = 1536 };
+    defer d.deinit(gpa);
+    // Noise, because it does not get smaller.
+    const px = try gpa.alloc(u8, 1536 * 1536 * 4);
+    defer gpa.free(px);
+    var rng = std.Random.DefaultPrng.init(1);
+    rng.random().bytes(px);
+    const n = try d.add(gpa, .pixel, "Noise");
+    try n.pixels.write(gpa, .{ .x = 0, .y = 0, .w = 1536, .h = 1536 }, px);
+    const whole = try format.save(gpa, &d, .compressed);
+    defer gpa.free(whole);
+    const j = try jobs.Job.start(gpa, &d, .save, .{ .pieces = true });
+    defer j.destroy();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    var count: usize = 0;
+    while (true) if (try j.step()) |piece| {
+        defer gpa.free(piece);
+        try out.appendSlice(gpa, piece);
+        count += 1;
+        if (!j.piece_only) break;
+        try t.expect(piece.len >= 4 << 20 and piece.len < 6 << 20);
+    };
+    try t.expect(count >= 2);
+    try t.expectEqualSlices(u8, whole, out.items);
+}
+
+test "clearing the history keeps the image and frees the rest" {
+    var s: Session = .{ .gpa = gpa };
+    defer s.deinit();
+    const start = tile.live_bytes;
+    try commands.run(&s, "{\"name\":\"document.create\",\"params\":{\"width\":600,\"height\":600,\"background\":[1,2,3]}}");
+    for (0..6) |i| {
+        var buf: [120]u8 = undefined;
+        try commands.run(&s, try std.fmt.bufPrint(&buf, "{{\"name\":\"paint.fill\",\"params\":{{\"layer\":1,\"color\":[{d},200,210]}}}}", .{200 + i}));
+    }
+    try s.undo();
+    const o = try s.open();
+    const revision = o.revision;
+    const full = tile.live_bytes - start;
+    try commands.run(&s, "{\"name\":\"history.clear\"}");
+    try t.expect((tile.live_bytes - start) * 3 < full);
+    try t.expectEqual(revision, o.revision);
+    var px: [4]u8 = undefined;
+    try composite.render(gpa, o.current(), .{ .x = 9, .y = 9, .w = 1, .h = 1 }, &px);
+    try t.expectEqual([4]u8{ 204, 200, 210, 255 }, px);
+    try t.expectError(error.NothingToUndo, s.undo());
+    try t.expectError(error.NothingToRedo, s.redo());
+    try commands.run(&s, "{\"name\":\"paint.fill\",\"params\":{\"layer\":1,\"color\":[9,200,210]}}");
+    try s.undo();
 }
