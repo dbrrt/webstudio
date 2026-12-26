@@ -1,9 +1,11 @@
 //! Identifies files and reads image dimensions before anything is decoded.
 const std = @import("std");
 const doc = @import("document.zig");
+const gif = @import("gif.zig");
 const svg = @import("svg.zig");
+const tiff = @import("tiff.zig");
 
-pub const Format = enum { png, jpeg, webp, psd, native, svg };
+pub const Format = enum { png, jpeg, webp, psd, native, svg, tiff, gif, avif };
 pub const Info = struct { format: Format, width: u32 = 0, height: u32 = 0 };
 
 pub fn probe(b: []const u8) doc.Error!Info {
@@ -24,8 +26,48 @@ fn detect(b: []const u8) doc.Error!Info {
         return .{ .format = .psd, .height = be(u32, b[14..]), .width = be(u32, b[18..]) };
     }
     if (std.mem.startsWith(u8, b, "WSTUDIO")) return .{ .format = .native };
+    if (tiff.detect(b)) {
+        const s = try tiff.size(b);
+        return .{ .format = .tiff, .width = s[0], .height = s[1] };
+    }
+    if (gif.detect(b)) {
+        const s = try gif.size(b);
+        return .{ .format = .gif, .width = s[0], .height = s[1] };
+    }
+    if (b.len >= 12 and std.mem.eql(u8, b[4..8], "ftyp") and (std.mem.eql(u8, b[8..12], "avif") or std.mem.eql(u8, b[8..12], "avis"))) return avif(b);
     if (svg.detect(b)) return .{ .format = .svg };
     return error.Unsupported;
+}
+
+/// The largest size that is named, because pictures in tiles name the size of a tile as well.
+fn avif(b: []const u8) doc.Error!Info {
+    var info: Info = .{ .format = .avif };
+    var i: usize = 0;
+    // Boxes in boxes: only these lead to the size.
+    while (b.len - i >= 8) {
+        const n: usize = be(u32, b[i..]);
+        const name = b[i + 4 ..][0..4];
+        if (std.mem.eql(u8, name, "meta")) {
+            i += 12;
+        } else if (std.mem.eql(u8, name, "iprp") or std.mem.eql(u8, name, "ipco")) {
+            i += 8;
+        } else {
+            // The rest of the file, or a box with a long size, which only pixels need.
+            if (n < 8) break;
+            if (n > b.len - i) break;
+            if (std.mem.eql(u8, name, "ispe") and n >= 20) {
+                const w = be(u32, b[i + 12 ..]);
+                const h = be(u32, b[i + 16 ..]);
+                if (@as(u64, w) * h > @as(u64, info.width) * info.height) {
+                    info.width = w;
+                    info.height = h;
+                }
+            }
+            i += n;
+        }
+        if (i > b.len) break;
+    }
+    return if (info.width == 0) error.BadFile else info;
 }
 
 fn be(comptime T: type, b: []const u8) T {

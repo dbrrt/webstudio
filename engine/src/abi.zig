@@ -14,6 +14,9 @@ const paint = @import("paint.zig");
 const probe = @import("probe.zig");
 const psd = @import("psd.zig");
 const svg = @import("svg.zig");
+const gif = @import("gif.zig");
+const exif = @import("exif.zig");
+const tiff = @import("tiff.zig");
 const source = @import("source.zig");
 const transform = @import("transform.zig");
 const Style = @import("style.zig").Style;
@@ -78,6 +81,7 @@ fn message(e: doc.Error) []const u8 {
         error.NoLetters => "This text has no letters to draw.",
         error.ManyColors => "A shape has one color. Give all letters the same color first.",
         error.LongText => "This text is too long to become one shape. Split it into several texts first.",
+        error.NothingShown => "This shows nothing, so there is no file to make.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -96,7 +100,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 12;
+    return 13;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     return (gpa.alloc(u8, len) catch return null).ptr;
@@ -166,6 +170,7 @@ const LayerState = struct {
     lock_pixels: bool,
     lock_position: bool,
     link: u32,
+    delay: u32,
     adjustment: ?commands.Settings,
     shape: ?source.Shape,
     text: ?source.Text,
@@ -217,6 +222,7 @@ fn state() doc.Error!void {
         .lock_pixels = n.lock_pixels,
         .lock_position = n.lock_position,
         .link = n.link,
+        .delay = n.delay,
         .adjustment = if (n.adjustment) |*a| commands.settingsOf(a) else null,
         .shape = if (n.source) |s| (if (s.what == .shape) s.what.shape else null) else null,
         .matrix = if (n.source) |s| s.matrix else null,
@@ -251,6 +257,8 @@ fn state() doc.Error!void {
         .saved = saved,
         .versions = versions,
         .guides = d.guides.items,
+        .slices = d.slices.items,
+        .info = if (d.info.len == 0) null else exif.located(d.info),
         .undo = if (o.pos > 0) items[o.pos].label else null,
         .redo = if (o.pos + 1 < items.len) items[o.pos + 1].label else null,
     } });
@@ -264,7 +272,8 @@ export fn ws_probe(ptr: ?[*]const u8, len: usize) u32 {
     return finish(if (probe.probe(slice(ptr, len))) |i| json(i) else |e| e);
 }
 
-fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool) doc.Error!void {
+/// `file` is where the pixels come from, for the photo information in it. It can be empty.
+fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool, file: []const u8) doc.Error!void {
     try session.idle();
     var d: Document = if (as_document) .{ .w = w, .h = h } else try (try session.open()).current().clone(gpa);
     {
@@ -278,28 +287,61 @@ fn addImage(px: []const u8, w: i32, h: i32, name: []const u8, as_document: bool)
         try n.pixels.write(gpa, .{ .x = 0, .y = 0, .w = w, .h = h }, px);
         n.pixels.trim(gpa);
     }
+    if (as_document) if (exif.find(file)) |i| {
+        errdefer d.deinit(gpa);
+        d.info = try gpa.dupe(u8, i);
+    };
     if (as_document) try session.addDocument(d, if (name.len > 0) name else "Untitled") else try session.commit(d, "Add image", 0);
 }
 
-pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
+pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, file: ?[*]const u8, file_len: usize, as_document: u32) u32 {
     doc.checkSize(w, h) catch |e| return finish(e);
-    return finish(addImage(slice(ptr, @intCast(w * h * 4)), w, h, slice(name, name_len), as_document != 0));
+    return finish(addImage(slice(ptr, @intCast(w * h * 4)), w, h, slice(name, name_len), as_document != 0, slice(file, file_len)));
 }
 
-fn open(bytes: []const u8, name: []const u8) doc.Error!void {
+/// Puts the photo information of the document into a finished file.
+fn addInfo(file: []const u8, location: bool) doc.Error!void {
+    const d = (try session.open()).current();
+    if (d.info.len == 0) return setResult(try gpa.dupe(u8, file));
+    const size = try probe.probe(file);
+    const info = try exif.clean(gpa, d.info, location, size.width, size.height);
+    defer gpa.free(info);
+    setResult(try exif.insert(gpa, file, info));
+}
+
+export fn ws_add_info(ptr: ?[*]const u8, len: usize, location: u32) u32 {
+    return finish(addInfo(slice(ptr, len), location != 0));
+}
+
+fn open(bytes: []const u8, name: []const u8, as_document: bool) doc.Error!void {
     var warnings: psd.Warnings = .{};
     const d = switch ((try probe.probe(bytes)).format) {
         .native => try format.load(gpa, bytes),
         .psd => try psd.load(gpa, bytes, &warnings),
         .svg => try svg.load(gpa, bytes, &warnings),
+        .tiff => {
+            const p = try tiff.read(gpa, bytes);
+            defer gpa.free(p.px);
+            if (tiff.more(bytes)) warnings.add("Only the first picture of the file was opened.");
+            try addImage(p.px, p.w, p.h, name, as_document, "");
+            return json(.{ .warnings = warnings.items[0..warnings.len] });
+        },
+        .gif => if (as_document) try gif.load(gpa, bytes) else {
+            var r = try gif.Reader.init(gpa, bytes);
+            defer r.deinit();
+            _ = try r.next();
+            try addImage(r.px, @intCast(r.w), @intCast(r.h), name, false, "");
+            if (try r.next()) warnings.add("Only the first frame was placed. Open the file to get them all.");
+            return json(.{ .warnings = warnings.items[0..warnings.len] });
+        },
         else => return error.Unsupported,
     };
     try session.addDocument(d, name);
     try json(.{ .warnings = warnings.items[0..warnings.len] });
 }
 
-pub export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize) u32 {
-    return finish(open(slice(ptr, len), slice(name, name_len)));
+pub export fn ws_open(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize, as_document: u32) u32 {
+    return finish(open(slice(ptr, len), slice(name, name_len), as_document != 0));
 }
 
 fn save(encoding: u32) doc.Error!void {
@@ -334,17 +376,41 @@ fn slot(kind: jobs.Kind) u32 {
     return if (kind == .save) 1 else 0;
 }
 
-fn jobStart(kind: u32, scale: f64, fill: u32) doc.Error!void {
+/// The size of the newest result in pixels.
+var job_size: [2]i32 = .{ 0, 0 };
+
+fn jobStart(kind: u32, options: []const u8) doc.Error!void {
     if (kind >= std.meta.fields(jobs.Kind).len) return error.InvalidParams;
     const k: jobs.Kind = @enumFromInt(kind);
     ws_job_cancel(slot(k));
-    const color: ?[3]u8 = if (fill > 0xffffff) null else .{ @truncate(fill >> 16), @truncate(fill >> 8), @truncate(fill) };
-    running[slot(k)] = try .create(gpa, (try session.open()).current(), k, scale, color);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const o = std.json.parseFromSliceLeaky(jobs.Options, arena.allocator(), options, .{}) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.InvalidParams;
+    running[slot(k)] = try .start(gpa, (try session.open()).current(), k, o);
 }
 
-/// Starts work on a copy of the document. `fill` is 0xRRGGBB, or anything larger to keep transparency.
-export fn ws_job_start(kind: u32, scale: f64, fill: u32) u32 {
-    return finish(jobStart(kind, scale, fill));
+/// Starts work on a copy of the document. The options are JSON; see `jobs.Options`.
+export fn ws_job_start(ptr: ?[*]const u8, len: usize, kind: u32) u32 {
+    return finish(jobStart(kind, slice(ptr, len)));
+}
+
+fn jobPixels(kind: u32, px: []const u8, w: i32, h: i32) doc.Error!void {
+    if (kind >= std.meta.fields(jobs.Kind).len) return error.InvalidParams;
+    ws_job_cancel(0);
+    running[0] = try .of(gpa, px, w, h, @enumFromInt(kind));
+}
+
+/// Starts to turn pixels into a file, which takes the place of an export that is running.
+export fn ws_job_pixels(ptr: ?[*]const u8, len: usize, w: i32, h: i32, kind: u32) u32 {
+    return finish(jobPixels(kind, slice(ptr, len), w, h));
+}
+
+export fn ws_job_width() i32 {
+    return job_size[0];
+}
+
+export fn ws_job_height() i32 {
+    return job_size[1];
 }
 
 /// Does a few milliseconds of work. Returns 0 when the result is ready, 1 after an error, 2 when there is more.
@@ -354,6 +420,7 @@ export fn ws_job_step(which: u32) u32 {
         ws_job_cancel(which);
         return finish(e);
     } orelse return 2;
+    job_size = .{ j.w, j.h };
     ws_job_cancel(which);
     setResult(out);
     return 0;

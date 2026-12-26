@@ -237,7 +237,7 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
 }
 
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio,.cube" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.svg,.webstudio,.cube" });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -483,7 +483,7 @@ async function playFiles(app: App): Promise<void> {
     { key: "quality", label: "Quality of JPEG and WebP (%)", value: 90, min: 1, max: 100 },
   ], "Your files stay as they are. The results are saved as downloads.");
   if (!c) return;
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,.psd,.svg,.webstudio" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.svg,.webstudio" });
   input.onchange = () => void app.recorder.playFiles(c.recording, [...(input.files ?? [])], { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
   input.click();
 }
@@ -552,6 +552,27 @@ function step(app: App, by: 1 | -1): void {
   app.run("layer.arrange", { id: l.id, parent: l.parent, above: to === 0 ? 0 : others[to - 1]!.id });
 }
 
+export function sliceName(app: App): string {
+  let n = 1;
+  while (app.doc!.slices.some((s) => s.name === `Slice ${n}`)) n++;
+  return `Slice ${n}`;
+}
+
+export async function changeSlice(app: App, index: number): Promise<void> {
+  const s = app.doc!.slices[index];
+  if (!s) return;
+  const far = 2 ** 20;
+  const v = await app.ask({ title: "Change slice", submit: "Change", fields: [
+    { key: "name", label: "Name", value: s.name },
+    { key: "x", label: "From the left (px)", value: s.x, min: -far, max: far }, { key: "y", label: "From the top (px)", value: s.y, min: -far, max: far },
+    { key: "width", label: "Width (px)", value: s.width, min: 1, max: 30000 }, { key: "height", label: "Height (px)", value: s.height, min: 1, max: 30000 },
+    { key: "remove", label: "Remove this slice", value: false }] });
+  if (!v) return;
+  const { remove, ...slice } = v;
+  const { slices } = app.doc!;
+  app.run("slices.set", { slices: remove ? slices.toSpliced(index, 1) : slices.with(index, slice as unknown as typeof s) });
+}
+
 export function actions(app: App): Action[] {
   const id = () => app.layer!.id;
   const run = (command: string, params: () => object = () => ({})) => () => app.run(command, params());
@@ -577,6 +598,27 @@ export function actions(app: App): Action[] {
     { id: "redo", title: "Redo", keys: "Mod+Shift+Z", needs: "redo", run: run("history.redo") },
     { id: "image-size", title: "Image size", asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: "Canvas size", asks: true, needs: "document", run: () => resize(app, false) },
+    { id: "slice-selection", title: "Slice from the selection", asks: true, needs: "selection", run: async () => {
+      const v = await app.ask({ title: "Slice from the selection", submit: "Add", fields: [{ key: "name", label: "Name", value: sliceName(app) }] });
+      if (v && app.run("slices.add_selection", v)) app.tool = "slice";
+    } },
+    { id: "slices-guides", title: "Slices between the guides", needs: "document", run: () => {
+      const { guides, width, height } = app.doc!;
+      const along = (axis: "x" | "y", end: number) => [...new Set([0, ...guides.filter((g) => g.axis === axis && g.at > 0 && g.at < end).map((g) => g.at), end])].sort((a, b) => a - b);
+      const [xs, ys] = [along("x", width), along("y", height)];
+      if (xs.length + ys.length === 4) return app.notice("No guide crosses the image. Drag one from a ruler, or choose “Add a guide” in the View menu.");
+      const count = (xs.length - 1) * (ys.length - 1);
+      if (count > 1000) return app.notice(`The guides would make ${count} slices, and there is room for 1000.`, "error");
+      const slices = ys.slice(1).flatMap((bottom, r) => xs.slice(1).map((right, c) => ({ name: `Row ${r + 1}, column ${c + 1}`, x: xs[c]!, y: ys[r]!, width: right - xs[c]!, height: bottom - ys[r]! })));
+      if (app.run("slices.set", { slices })) app.tool = "slice";
+    } },
+    { id: "slice-change", title: "Change or remove a slice", asks: true, needs: "document", run: async () => {
+      const { slices } = app.doc!;
+      if (!slices.length) return app.notice("This document has no slices. Draw one with the slice tool, or choose “Slice from the selection” in the Image menu.");
+      const which = slices.length === 1 ? { which: "0" } : await app.ask({ title: "Change or remove a slice", submit: "Continue", fields: [{ key: "which", label: "Slice", value: "0", options: slices.map((s, i): [string, string] => [String(i), s.name]) }] });
+      if (which) await changeSlice(app, Number(which.which));
+    } },
+    { id: "slices-clear", title: "Remove all slices", needs: "document", run: () => app.doc!.slices.length && app.run("slices.set", { slices: [] }) },
     { id: "crop-selection", title: "Crop to selection", needs: "selection", run: () => app.run("document.crop_to_selection") && app.fit() },
     { id: "rotate-right", title: "Turn image to the right", needs: "document", run: () => app.run("document.rotate", { turns: 1 }) && app.fit() },
     { id: "rotate-left", title: "Turn image to the left", needs: "document", run: () => app.run("document.rotate", { turns: 3 }) && app.fit() },
@@ -741,6 +783,10 @@ export function actions(app: App): Action[] {
     { id: "layer-link", title: "Link layers, so that they move together", needs: "layer", run: () =>
       app.also.length ? void app.run("layer.link", { ids: app.chosen.map((l) => l.id) }) : app.notice("Choose at least two layers first, with Ctrl and a click in the Layers panel.") },
     { id: "layer-unlink", title: "Unlink layers", needs: "layer", run: () => void app.run("layer.unlink", { ids: app.chosen.map((l) => l.id) }) },
+    { id: "layer-time", title: "Frame time of layer", asks: true, needs: "layer", run: async () => {
+      const v = await app.ask({ title: "Frame time", submit: "Set", note: "Layers with a time become the frames of an animation when you export a GIF file. With 0, a layer shows in all frames.", fields: [{ key: "delay", label: "Time (ms)", value: app.layer!.delay || 100, min: 0, max: 655350, step: 10 }] });
+      if (v) app.setLayers(v);
+    } },
     { id: "layer-label", title: "Color label of layer", asks: true, needs: "layer", run: async () => {
       const v = await app.ask({ title: "Color label", submit: "Set", fields: [{ key: "label", label: "Label", value: app.layer!.label, options: LABELS.map((l): [string, string] => [l, l[0]!.toUpperCase() + l.slice(1)]) }] });
       if (v) app.setLayers(v);

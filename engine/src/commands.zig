@@ -90,6 +90,7 @@ const SetLayer = struct {
     lock_alpha: ?bool = null,
     lock_pixels: ?bool = null,
     lock_position: ?bool = null,
+    delay: ?u32 = null,
 };
 /// Moves `also` as well, and what is linked to any of them.
 const MoveBy = struct { id: u32, dx: i32, dy: i32, also: []const u32 = &.{} };
@@ -169,6 +170,8 @@ const registry = .{
     command("document.rotate", "Turn image", rotateImage),
     command("document.flip", "Flip image", flipImage),
     command("guides.set", "Change guides", setGuides),
+    command("slices.set", "Change slices", setSlices),
+    command("slices.add_selection", "Add slice", sliceSelection),
     command("document.flatten", "Flatten image", flatten),
     command("history.undo", "Undo", undo),
     command("history.redo", "Redo", redo),
@@ -467,7 +470,7 @@ fn crop(gpa: Allocator, d: *Document, p: Area) doc.Error!void {
         n.y -= p.y;
     }
     d.shiftVersions(0, .{ -p.x, -p.y });
-    mapGuides(d, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
+    mapMarks(d, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, .{ .e = @floatFromInt(-p.x), .f = @floatFromInt(-p.y) });
     d.w = p.width;
     d.h = p.height;
@@ -477,6 +480,19 @@ fn cropToSelection(gpa: Allocator, d: *Document, _: None) doc.Error!void {
     const s = if (d.selection) |*p| transform.content(p) else null;
     const r = (s orelse return error.NoSelection).intersect(d.canvas());
     try crop(gpa, d, .{ .x = r.x, .y = r.y, .width = r.w, .height = r.h });
+}
+
+fn sliceSelection(gpa: Allocator, d: *Document, p: struct { name: []const u8 }) doc.Error!void {
+    const s = if (d.selection) |*m| transform.content(m) else null;
+    const r = (s orelse return error.NoSelection).intersect(d.canvas());
+    if (d.slices.items.len == doc.max_slices) return error.InvalidParams;
+    const new: doc.Slice = .{ .name = p.name, .x = r.x, .y = r.y, .width = r.w, .height = r.h };
+    if (!new.valid()) return error.InvalidParams;
+    const all = try gpa.alloc(doc.Slice, d.slices.items.len + 1);
+    defer gpa.free(all);
+    @memcpy(all[0 .. all.len - 1], d.slices.items);
+    all[all.len - 1] = new;
+    try d.setSlices(gpa, all);
 }
 
 fn resizeCanvas(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
@@ -493,7 +509,7 @@ fn resizeImage(gpa: Allocator, d: *Document, p: Size) doc.Error!void {
     };
     try transform.nodes(gpa, d, 0, m);
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);
-    mapGuides(d, m);
+    mapMarks(d, m);
     d.w = p.width;
     d.h = p.height;
 }
@@ -506,18 +522,40 @@ fn setGuides(gpa: Allocator, d: *Document, p: struct { guides: []const doc.Guide
     d.guides.appendSliceAssumeCapacity(p.guides);
 }
 
-/// Takes the guides along when the whole image is scaled, moved or turned by quarters.
-fn mapGuides(d: *Document, m: transform.Matrix) void {
+fn near(v: f64) i32 {
+    return @intFromFloat(@round(std.math.clamp(v, -(1 << 20), 1 << 20)));
+}
+
+fn setSlices(gpa: Allocator, d: *Document, p: struct { slices: []const doc.Slice }) doc.Error!void {
+    if (p.slices.len > doc.max_slices) return error.InvalidParams;
+    for (p.slices) |s| if (!s.valid()) return error.InvalidParams;
+    try d.setSlices(gpa, p.slices);
+}
+
+/// Takes the guides and slices along when the whole image is scaled, moved or turned by quarters.
+fn mapMarks(d: *Document, m: transform.Matrix) void {
     for (d.guides.items) |*g| {
         const at: f64 = @floatFromInt(g.at);
         const stays = m.a != 0;
         const to = if ((g.axis == .x) == stays) (if (g.axis == .x) m.a * at else m.c * at) + m.e else (if (g.axis == .x) m.b * at else m.d * at) + m.f;
-        g.* = .{ .axis = if (stays) g.axis else if (g.axis == .x) .y else .x, .at = @intFromFloat(@round(std.math.clamp(to, -(1 << 20), 1 << 20))) };
+        g.* = .{ .axis = if (stays) g.axis else if (g.axis == .x) .y else .x, .at = near(to) };
+    }
+    for (d.slices.items) |*s| {
+        const a = m.map(@floatFromInt(s.x), @floatFromInt(s.y));
+        const b = m.map(@floatFromInt(@as(i64, s.x) + s.width), @floatFromInt(@as(i64, s.y) + s.height));
+        const lo = [2]i32{ near(@min(a[0], b[0])), near(@min(a[1], b[1])) };
+        s.* = .{
+            .name = s.name,
+            .x = lo[0],
+            .y = lo[1],
+            .width = std.math.clamp(near(@max(a[0], b[0])) - lo[0], 1, doc.max_side),
+            .height = std.math.clamp(near(@max(a[1], b[1])) - lo[1], 1, doc.max_side),
+        };
     }
 }
 
 fn turn(gpa: Allocator, d: *Document, m: transform.Matrix) doc.Error!void {
-    mapGuides(d, m);
+    mapMarks(d, m);
     try transform.nodes(gpa, d, 0, m);
     if (d.selection) |*s| try mapPlane(gpa, s, m);
     for (d.saved.items) |*s| try mapPlane(gpa, &s.plane, m);
@@ -952,6 +990,10 @@ fn setLayer(gpa: Allocator, d: *Document, p: SetLayer) doc.Error!void {
     if (p.lock_alpha) |v| n.lock_alpha = v;
     if (p.lock_pixels) |v| n.lock_pixels = v;
     if (p.lock_position) |v| n.lock_position = v;
+    if (p.delay) |v| {
+        if (v > doc.max_delay) return error.InvalidParams;
+        n.delay = v;
+    }
     if (p.opacity) |v| {
         if (!(v >= 0 and v <= 1)) return error.InvalidParams;
         n.opacity = v;

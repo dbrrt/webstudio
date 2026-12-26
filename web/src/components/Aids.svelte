@@ -41,6 +41,14 @@
       {/if}
     {/each}
   {/if}
+  {#if app.tool === "slice"}
+    {#each doc.slices as s, i (i)}
+      <g transform="translate({app.screen([s.x, s.y]).join(' ')})">
+        <rect class="slice" data-slice={i} width={s.width * k} height={s.height * k} />
+        <text class="slice" x="5" y="15">{s.name}</text>
+      </g>
+    {/each}
+  {/if}
   {#each aids.lines as l (l.axis)}<line class="hit" {...ends(l)} />{/each}
   {#if line}
     <line class="measure" x1={line[0]![0]} y1={line[0]![1]} x2={line[1]![0]} y2={line[1]![1]} />

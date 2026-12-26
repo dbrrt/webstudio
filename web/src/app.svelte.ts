@@ -6,6 +6,7 @@ import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
 import { Brushes, START } from "./brushes.svelte.ts";
 import { Pen } from "./pen.svelte.ts";
+import { Presets } from "./presets.svelte.ts";
 import { Swatches } from "./swatches.svelte.ts";
 import { Shortcuts } from "./shortcuts.svelte.ts";
 import { Styles } from "./styles.svelte.ts";
@@ -21,7 +22,7 @@ export const DEFAULT_FONT = "Liberation Sans";
 
 export type Look = "system" | "dark" | "light";
 
-export type ToolName = "hand" | "turn" | "measure" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
+export type ToolName = "hand" | "turn" | "measure" | "slice" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text";
 
 /** What can be saved as a brush. */
@@ -151,6 +152,7 @@ export class App {
   readonly styles: Styles;
   readonly pen = new Pen(this);
   readonly swatches: Swatches;
+  readonly presets: Presets;
   readonly shortcuts = new Shortcuts(this);
   readonly aids = new Aids(this);
   readonly thumbs = new Thumbs(this);
@@ -175,6 +177,7 @@ export class App {
     this.brushes = new Brushes(this);
     this.styles = new Styles(this);
     this.swatches = new Swatches(this);
+    this.presets = new Presets(this);
   }
 
   get doc(): Doc | null {
@@ -545,12 +548,12 @@ export class App {
           continue;
         }
         const info = this.engine.probe(bytes);
-        if (info.format === "native" || info.format === "psd" || info.format === "svg") {
-          const warnings = this.engine.open(bytes, name);
+        if (info.format === "native" || info.format === "psd" || info.format === "svg" || info.format === "tiff" || info.format === "gif") {
+          const warnings = this.engine.open(bytes, name, place === "document" || !this.doc);
           if (warnings.length) this.notice(`Some of ${file.name} could not be kept. ${warnings.join(" ")}`);
         } else {
           const px = await decode(new Blob([bytes], { type: `image/${info.format}` }));
-          this.engine.addImage(px.data, px.width, px.height, name, place === "document" || !this.doc);
+          this.engine.addImage(px.data, px.width, px.height, name, place === "document" || !this.doc, bytes);
         }
         this.refresh();
       } catch (e) {

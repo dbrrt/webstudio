@@ -54,7 +54,19 @@ function readCanvas(bitmap: ImageBitmap): Pixels {
   return { data: new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
 }
 
-async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: "image/jpeg" | "image/webp", quality: number): Promise<Blob> {
+const writable = new Map<string, Promise<boolean>>();
+/** Whether the browser can write a kind of file. Browsers answer with a PNG file where they cannot. */
+export function canWrite(type: string): Promise<boolean> {
+  let known = writable.get(type);
+  if (!known) {
+    const canvas = new OffscreenCanvas(1, 1);
+    canvas.getContext("2d");
+    writable.set(type, (known = canvas.convertToBlob({ type }).then((b) => b.type === type, () => false)));
+  }
+  return known;
+}
+
+export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: string, quality: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("There is not enough memory to export this image.");

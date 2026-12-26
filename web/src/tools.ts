@@ -1,6 +1,7 @@
 /** Pointer input on the canvas. */
+import { sliceName } from "./actions.ts";
 import { DEFAULT_FONT, type App, type ToolName } from "./app.svelte.ts";
-import type { Effect, Shape } from "./engine.ts";
+import type { Area, Effect, Shape } from "./engine.ts";
 import type { Hold } from "./aids.svelte.ts";
 import { straight } from "./aids.ts";
 import type { Box } from "./handles.ts";
@@ -20,6 +21,7 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
   { name: "picker", label: "Pick", key: "i", icon: "picker" },
   { name: "measure", label: "Measure", icon: "measure" },
+  { name: "slice", label: "Slice", icon: "slice" },
   { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
   { name: "pencil", label: "Pencil", key: "f", icon: "pencil" },
   { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
@@ -94,6 +96,9 @@ const SNAP = 10;
 const FINGERS = 90;
 const STILL = 6;
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };
+
+/** Goes around an area. */
+const corners = (b: Area): Point[] => [{ x: b.x, y: b.y }, { x: b.x + b.width, y: b.y }, { x: b.x + b.width, y: b.y + b.height }, { x: b.x, y: b.y + b.height }];
 
 export class Tools {
   #drag: Drag | null = null;
@@ -418,6 +423,7 @@ export class Tools {
     else if (tool === "turn") this.#drag = this.#turn(e);
     else if (tool === "measure") this.#drag = this.#measure(e);
     else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
+    else if (tool === "slice") this.#drag = this.#slice(e, start);
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
     else if (tool === "pen") {
       const d = app.pen.down([start.x, start.y]);
@@ -500,6 +506,45 @@ export class Tools {
     };
     show(e);
     return { move: show, end: () => {}, cancel: () => (aids.line = before) };
+  }
+
+  /** Draws a new slice, or moves the one under the pointer. */
+  #slice(e: PointerEvent, start: Point): Drag {
+    const { app } = this;
+    const { slices } = app.doc!;
+    const index = slices.findLastIndex((s) => start.x >= s.x && start.y >= s.y && start.x < s.x + s.width && start.y < s.y + s.height);
+    const old = slices[index];
+    if (old && !e.shiftKey) {
+      let to = old;
+      return {
+        move: (m) => {
+          const p = this.#at(m);
+          to = { ...old, x: Math.round(old.x + p.x - start.x), y: Math.round(old.y + p.y - start.y) };
+          this.#outline(corners(to));
+        },
+        end: () => {
+          this.overlay.replaceChildren();
+          if (to.x !== old.x || to.y !== old.y) app.run("slices.set", { slices: slices.with(index, to) });
+        },
+        cancel: () => this.overlay.replaceChildren(),
+      };
+    }
+    const hold = app.aids.hold();
+    const a = this.#pin(hold, e);
+    let box = { x: 0, y: 0, width: 0, height: 0 };
+    return {
+      move: (m) => {
+        const b = this.#pin(hold, m);
+        const [x, y] = [Math.round(Math.min(a.x, b.x)), Math.round(Math.min(a.y, b.y))];
+        box = { x, y, width: Math.round(Math.max(a.x, b.x)) - x, height: Math.round(Math.max(a.y, b.y)) - y };
+        this.#outline(corners(box));
+      },
+      end: () => {
+        this.overlay.replaceChildren();
+        if (box.width && box.height) app.run("slices.set", { slices: [...slices, { name: sliceName(app), ...box }] });
+      },
+      cancel: () => this.overlay.replaceChildren(),
+    };
   }
 
   #move(start: { x: number; y: number }): Drag | null {

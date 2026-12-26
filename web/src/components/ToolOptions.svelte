@@ -124,6 +124,11 @@
     {/each}
     <output>{#if app.aids.line}Distance {size.distance.toFixed(1)} px, angle {size.angle.toFixed(1)}°, {size.width} × {size.height} px{:else}Drag from one point to another.{/if}</output>
   {/if}
+  {#if t === "slice"}
+    <span>Drag to draw a slice, or drag one to move it. With Shift, a new one starts on top of another.</span>
+    <ActionButton {app} action={action("slice-change")} text="Change or remove" />
+    <ActionButton {app} action={action("export")} text="Export" />
+  {/if}
   {#if t === "crop"}<span>Drag over the area to keep.</span>{/if}
   {#if t === "move"}
     <ActionButton {app} action={action("transform")} text="Scale and rotate" />

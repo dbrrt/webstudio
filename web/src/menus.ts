@@ -41,6 +41,7 @@ export const MENUS: Menu[] = [
     ...list("-", "clone-source", "font-add", "-", "colors-swap", "colors-reset", "-", "shortcuts", "typed-keys"),
   ] },
   { title: "Image", items: [{ title: "Adjustments", items: ADJUSTMENTS }, ...list("auto-levels", "auto-contrast", "auto-color", "match-colors", "-", "image-size", "canvas-size", "crop-selection"),
+    { title: "Slices", items: list("slice-selection", "slices-guides", "slice-change", "-", "slices-clear") },
     { title: "Turn image", items: list("rotate-right", "rotate-left", "rotate-half", "-", "flip-image-h", "flip-image-v") }] },
   { title: "Layer", items: [
     ...list("layer-add"),
@@ -60,7 +61,7 @@ export const MENUS: Menu[] = [
     { title: "Arrange", items: list("layer-up", "layer-down", "-", "nudge") },
     { title: "Align", items: list("align-left", "align-center", "align-right", "-", "align-top", "align-middle", "align-bottom", "-", "distribute-horizontal", "distribute-vertical") },
     { title: "Lock", items: list("toggle-lock", "-", "lock-alpha", "lock-pixels", "lock-position") },
-    { title: "Choose and link", items: list("choose-all", "choose-one", "-", "layer-link", "layer-unlink", "layer-label") },
+    { title: "Choose and link", items: list("choose-all", "choose-one", "-", "layer-link", "layer-unlink", "layer-label", "layer-time") },
     { title: "Versions", items: list("version-save", "version-switch") },
     ...list("-", "merge-down", "merge-group", "merge-copy", "flatten"),
   ] },

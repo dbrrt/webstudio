@@ -5,6 +5,7 @@ const flate = std.compress.flate;
 const tile = @import("tile.zig");
 const Plane = tile.Plane;
 const doc = @import("document.zig");
+const exif = @import("exif.zig");
 const source = @import("source.zig");
 const style = @import("style.zig");
 const Kept = @import("kept.zig").Kept;
@@ -53,6 +54,7 @@ const NodeInfo = struct {
     lock_position: bool = false,
     label: doc.Label = .none,
     link: u32 = 0,
+    delay: u32 = 0,
 };
 const SavedInfo = struct { name: []const u8, plane: PlaneInfo };
 const Manifest = struct {
@@ -66,6 +68,8 @@ const Manifest = struct {
     saved: []const SavedInfo = &.{},
     versions: []const doc.Version = &.{},
     guides: []const doc.Guide = &.{},
+    slices: []const doc.Slice = &.{},
+    info: []const u8 = &.{},
 };
 
 fn put(gpa: Allocator, out: *std.ArrayList(u8), v: u32) !void {
@@ -136,6 +140,7 @@ pub const Writer = struct {
             .lock_position = n.lock_position,
             .label = n.label,
             .link = n.link,
+            .delay = n.delay,
             .filter_mask = if (n.filter_mask) |*m| try describe(arena, m, &w.tiles) else null,
         };
         const saved = try arena.alloc(SavedInfo, d.saved.items.len);
@@ -150,6 +155,8 @@ pub const Writer = struct {
             .saved = saved,
             .versions = d.versions.items,
             .guides = d.guides.items,
+            .slices = d.slices.items,
+            .info = d.info,
         }, .{});
         try w.out.appendSlice(gpa, magic);
         try put(gpa, &w.out, @intCast(json.len));
@@ -304,6 +311,8 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
         o.lock_position = n.lock_position;
         o.label = n.label;
         o.link = n.link;
+        if (n.delay > doc.max_delay) return error.BadFile;
+        o.delay = n.delay;
         if (@as(u8, @intFromBool(n.shape != null)) + @intFromBool(n.text != null) + @intFromBool(n.cover != null) > 1) return error.BadFile;
         const matrix = n.matrix orelse transform.Matrix{};
         if (n.cover) |s| o.source = .{ .matrix = matrix, .what = .{ .cover = s } };
@@ -313,6 +322,10 @@ pub fn load(gpa: Allocator, bytes: []const u8) doc.Error!Document {
     if (m.selection) |i| d.selection = try restore(gpa, i, 1, &tiles);
     if (m.guides.len > doc.max_guides) return error.BadFile;
     try d.guides.appendSlice(gpa, m.guides);
+    if (m.slices.len > doc.max_slices) return error.BadFile;
+    try d.setSlices(gpa, m.slices);
+    if (m.info.len > 0 and !exif.valid(m.info)) return error.BadFile;
+    d.info = try gpa.dupe(u8, m.info);
     for (m.versions) |v| {
         if (d.version(v.name) != null) return error.BadFile;
         d.keepVersion(gpa, v) catch |e| return if (e == error.OutOfMemory) e else error.BadFile;

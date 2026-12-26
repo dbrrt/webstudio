@@ -1,24 +1,29 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { documentName, download } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { fromHex } from "../color.ts";
-  import { encodeDocument } from "../images.ts";
+  import { informed, layered, make, TYPES, WHAT, type FileType, type Made, type Settings } from "../export.ts";
+  import { canWrite } from "../images.ts";
   import Modal from "./Modal.svelte";
   let { app, done }: { app: App; done: () => void } = $props();
 
-  let format = $state<"png" | "jpeg" | "webp" | "psd" | "svg">("png");
-  let scale = $state(100);
-  let quality = $state(90);
-  let fill = $state("#ffffff");
-  let blob: Blob | null = $state.raw(null);
+  const s: Settings = $state(untrack(() => ({ ...app.presets.last })));
+  let preset = $state("");
+  let name = $state("");
+  let made: Made | null = $state.raw(null);
   let status = $state("");
+  let said = $state("");
+  let avif = $state(true);
+  void canWrite(TYPES.avif.mime).then((can) => (avif = can));
 
-  /** These keep the size of the document. */
-  const layered = $derived(format === "psd" || format === "svg");
+  const doc = $derived(app.doc!);
+  const whole = $derived(layered(s.type));
+  const what = $derived(whole ? "image" : s.what);
+  const timed = $derived(doc.layers.some((l) => l.delay && !l.parent));
   /** What another program will not find in the file. */
   const losses = $derived.by(() => {
-    const all = app.doc!.layers;
-    if (format === "svg") return [
+    const all = doc.layers;
+    if (s.type === "svg") return [
       all.some((l) => l.kind === "pixel" && (l.filters.length || (!l.text && !l.shape && !l.cover))) && "Layers with pixels or filters become pictures inside the file, which this editor leaves out when it opens SVG files.",
       all.some((l) => l.text) && "Text becomes shapes.",
       all.some((l) => l.adjustment) && "Adjustment layers are left out.",
@@ -35,26 +40,20 @@
 
   // The file is made before saving, so that its real size can be shown.
   $effect(() => {
-    const [type, s, q, color] = [format, layered ? 1 : scale / 100, quality / 100, fill];
-    const doc = app.doc!;
+    const now = { ...$state.snapshot(s), what };
+    const from = app.doc!;
     let stale = false;
-    blob = null;
+    made = null;
     status = "Preparing the image…";
     const timer = setTimeout(async () => {
       try {
-        const w = Math.max(1, Math.round(doc.width * s));
-        const h = Math.max(1, Math.round(doc.height * s));
-        const progress = (part: number) => {
+        const out = await make(app.engine, from, documentName(app), now, (part) => {
           if (!stale) status = `Preparing the image, ${Math.round(part * 100)}%`;
-        };
-        const out = type === "psd"
-          ? new Blob([await app.engine.job("psd", { progress })], { type: "image/vnd.adobe.photoshop" })
-          : type === "svg" ? new Blob([await app.engine.job("svg", { progress })], { type: "image/svg+xml" })
-          : await encodeDocument(app.engine, doc, type, { scale: s, quality: q, fill: fromHex(color), progress });
+        });
         if (stale) return;
-        blob = out;
-        const kb = out.size / 1024;
-        status = `${w} × ${h} px, ${kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(2)} MB`}`;
+        made = out;
+        const kb = out.blob.size / 1024;
+        status = `${out.about}${out.about.endsWith(".") ? " " : ", "}${kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(2)} MB`}`;
       } catch (e) {
         if (!stale) status = e instanceof Error ? e.message : String(e);
       }
@@ -65,22 +64,82 @@
       app.engine.cancelExport();
     };
   });
+
+  function choose() {
+    const p = app.presets.list.find((p) => p.name === preset);
+    if (p) Object.assign(s, p.settings);
+  }
+  function keep() {
+    const n = name.trim();
+    if (!n || !app.presets.save(n, $state.snapshot(s))) return;
+    [preset, name, said] = [n, "", `Saved the preset “${n}”.`];
+  }
+  function finish() {
+    if (!made) return;
+    app.presets.last = $state.snapshot(s);
+    download(made.blob, made.name);
+  }
 </script>
 
 <Modal label="Export image" onclose={done}>
-  <form method="dialog" onsubmit={() => blob && download(blob, `${documentName(app)}.${format === "jpeg" ? "jpg" : format}`)}>
+  <form method="dialog" onsubmit={finish}>
     <h2>Export image</h2>
+    {#if app.presets.list.length}
+      <label class="row"><span>Preset</span>
+        <select bind:value={preset} onchange={choose}><option value="">None</option>{#each app.presets.list as p (p.name)}<option>{p.name}</option>{/each}</select>
+      </label>
+    {/if}
     <label class="row"><span>Format</span>
-      <select bind:value={format}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option><option value="psd">PSD (with layers)</option><option value="svg">SVG (sharp shapes)</option></select>
+      <select id="export-type" bind:value={s.type}>
+        {#each Object.entries(TYPES) as [type, { title }] (type)}<option value={type as FileType} disabled={type === "avif" && !avif}>{title}{type === "avif" && !avif ? " (not in this browser)" : ""}</option>{/each}
+      </select>
     </label>
-    {#if !layered}<label class="row"><span>Scale (%)</span><input type="number" min="1" max="400" required bind:value={scale} /></label>{/if}
-    {#if layered && losses}<p class="note" id="losses">{losses} Save the document as well to keep everything.</p>{/if}
-    {#if format === "jpeg" || format === "webp"}<label class="row"><span>Quality</span><input type="range" min="1" max="100" bind:value={quality} /></label>{/if}
-    {#if format === "jpeg"}<label class="row"><span>Fill transparent areas with</span><input type="color" bind:value={fill} /></label>{/if}
-    <p class="note" role="status">{status}</p>
+    {#if !whole}
+      <label class="row"><span>What to export</span>
+        <select id="export-what" bind:value={s.what}>{#each Object.entries(WHAT) as [value, text] (value)}<option {value}>{text}</option>{/each}</select>
+      </label>
+      <label class="row"><span>Scale (%)</span><input type="number" min="1" max="400" required bind:value={s.scale} /></label>
+    {/if}
+    {#if what === "layers" || what === "sheet"}
+      <label class="row"><span>Cut off transparent edges</span><input type="checkbox" bind:checked={s.trim} /></label>
+    {/if}
+    {#if what === "sheet"}<label class="row"><span>Space between (px)</span><input type="number" min="0" max="200" required bind:value={s.gap} /></label>{/if}
+    {#if whole && losses}<p class="note" id="losses">{losses} Save the document as well to keep everything.</p>{/if}
+    {#if s.type === "jpeg" || s.type === "webp" || s.type === "avif"}<label class="row"><span>Quality</span><input type="range" min="1" max="100" bind:value={s.quality} /></label>{/if}
+    {#if s.type === "jpeg"}<label class="row"><span>Fill transparent areas with</span><input type="color" bind:value={s.fill} /></label>{/if}
+    {#if s.type === "gif"}
+      {#if what === "image"}
+        <label class="row"><span>Animation with layers as frames</span><input type="checkbox" bind:checked={s.frames} /></label>
+        {#if s.frames}
+          {#if timed}
+            <p class="note">Layers with a frame time are the frames, from the lowest to the highest. Other visible layers show in all of them.</p>
+          {:else}
+            <label class="row"><span>Time of each frame (ms)</span><input type="number" min="20" max="655350" step="10" required bind:value={s.delay} /></label>
+          {/if}
+          <label class="row"><span>Repeat</span><input type="checkbox" bind:checked={s.loop} /></label>
+        {/if}
+        <label class="row"><span>Mix colors for soft transitions</span><input type="checkbox" bind:checked={s.dither} /></label>
+      {/if}
+      <p class="note">GIF has 255 colors for each frame. Pixels are either clear or solid.</p>
+    {/if}
+    {#if doc.info !== null}
+      {#if informed(s)}
+        <label class="row"><span>Keep photo information</span><input type="checkbox" bind:checked={s.info} /></label>
+        {#if s.info && doc.info}<label class="row"><span>Keep the place where it was taken</span><input type="checkbox" bind:checked={s.location} /></label>{/if}
+      {:else}
+        <p class="note">Photo information, such as the camera, is left out of these files.</p>
+      {/if}
+    {/if}
+    <p class="note" role="status" id="export-status">{status}</p>
+    <div class="row">
+      <input type="text" maxlength="60" placeholder="Name of a preset" aria-label="Name of a preset" bind:value={name} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); keep(); } }} />
+      <button type="button" disabled={!name.trim()} onclick={keep}>Save preset</button>
+      {#if preset}<button type="button" onclick={() => { app.presets.remove(preset); said = `Deleted the preset “${preset}”.`; preset = ""; }}>Delete preset</button>{/if}
+    </div>
+    <p class="note" role="status">{said}</p>
     <div class="buttons">
       <button type="button" onclick={(e) => e.currentTarget.closest("dialog")!.close()}>Cancel</button>
-      <button type="submit" class="primary" disabled={!blob}>Save image</button>
+      <button type="submit" class="primary" disabled={!made}>Save image</button>
     </div>
   </form>
 </Modal>

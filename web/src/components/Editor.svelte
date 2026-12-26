@@ -171,7 +171,7 @@
 {/if}
 {#if app.dialog?.kind === "ask"}
   <AskDialog {app} question={app.dialog.question} done={answered} />
-{:else if app.dialog?.kind === "export"}
+{:else if app.dialog?.kind === "export" && app.doc}
   <ExportDialog {app} done={() => (app.dialog = null)} />
 {:else if app.dialog?.kind === "finder"}
   <Finder {app} {all} done={() => app.dialog?.kind === "finder" && (app.dialog = null)} />

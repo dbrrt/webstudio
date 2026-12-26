@@ -16,6 +16,9 @@ const svg_write = @import("svg_write.zig");
 const vector = @import("vector.zig");
 const jobs = @import("jobs.zig");
 const psd = @import("psd.zig");
+const exif = @import("exif.zig");
+const gif = @import("gif.zig");
+const tiff = @import("tiff.zig");
 const source = @import("source.zig");
 const select = @import("select.zig");
 const find = @import("find.zig");
@@ -2272,6 +2275,447 @@ test "guides move with the image and stay in files" {
     try t.expectError(error.InvalidParams, run(&s, "guides.set", .{ .guides = &[_]Guide{.{ .axis = .x, .at = 1 << 22 }} }));
     try s.undo();
     try t.expectEqual(25, cur(&s).guides.items[0].at);
+}
+
+fn exported(d: *const doc.Document, kind: jobs.Kind, o: jobs.Options, size: *[2]i32) ![]u8 {
+    var j = try jobs.Job.start(gpa, d, kind, o);
+    defer j.destroy();
+    while (true) if (try j.step()) |f| {
+        size.* = .{ j.w, j.h };
+        return f;
+    };
+}
+
+test "a layer or an area is exported on its own" {
+    var s = try new(100, 80, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 20, .shape = .{ .kind = "rectangle", .width = 30, .height = 20, .fill = [3]u8{ 200, 0, 0 } } });
+    try run(&s, "layer.group", .{ .id = 2 });
+    try run(&s, "layer.add_shape", .{ .x = 60, .y = 50, .shape = .{ .kind = "rectangle", .width = 10, .height = 8, .fill = [3]u8{ 0, 0, 200 } } });
+    var size: [2]i32 = undefined;
+    // The rest of the image is see-through.
+    const whole = try exported(cur(&s), .rgba, .{ .layer = 2 }, &size);
+    defer gpa.free(whole);
+    try t.expectEqual([2]i32{ 100, 80 }, size);
+    try t.expectEqualSlices(u8, &.{ 200, 0, 0, 255 }, whole[(25 * 100 + 15) * 4 ..][0..4]);
+    try t.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, whole[(52 * 100 + 62) * 4 ..][0..4]);
+    try t.expectEqual(0, whole[3]);
+    // A hidden layer can be exported as well, cut to what it shows.
+    try run(&s, "layer.set", .{ .id = 2, .visible = false });
+    const cut = try exported(cur(&s), .rgba, .{ .layer = 2, .trim = true }, &size);
+    defer gpa.free(cut);
+    try t.expectEqual([2]i32{ 30, 20 }, size);
+    for (0..30 * 20) |i| try t.expectEqualSlices(u8, &.{ 200, 0, 0, 255 }, cut[i * 4 ..][0..4]);
+    const double = try exported(cur(&s), .rgba, .{ .layer = 2, .trim = true, .scale = 2 }, &size);
+    defer gpa.free(double);
+    try t.expectEqual([2]i32{ 60, 40 }, size);
+    try t.expectEqualSlices(u8, &.{ 200, 0, 0, 255 }, double[(20 * 60 + 30) * 4 ..][0..4]);
+    // An area of the image, which can go past its edge.
+    const part = try exported(cur(&s), .rgba, .{ .area = .{ .x = 65, .y = 55, .width = 40, .height = 5 } }, &size);
+    defer gpa.free(part);
+    try t.expectEqual([2]i32{ 40, 5 }, size);
+    try t.expectEqualSlices(u8, &.{ 0, 0, 200, 255 }, part[0..4]);
+    try t.expectEqualSlices(u8, &.{ 255, 255, 255, 255 }, part[5 * 4 ..][0..4]);
+    try t.expectEqual(0, part[36 * 4 + 3]);
+    // Nothing is left of an empty layer.
+    try run(&s, "layer.add", .{});
+    try t.expectError(error.NothingShown, exported(cur(&s), .rgba, .{ .layer = cur(&s).active, .trim = true }, &size));
+    try t.expectError(error.NoSuchLayer, exported(cur(&s), .png, .{ .layer = 99 }, &size));
+    try t.expectError(error.InvalidParams, exported(cur(&s), .png, .{ .area = .{ .x = 0, .y = 0, .width = 0, .height = 5 } }, &size));
+    // The document did not change.
+    try t.expect(!(try cur(&s).node(2)).visible and cur(&s).w == 100);
+}
+
+test "slices move with the image and stay in files" {
+    var s = try new(100, 80, .{ 255, 255, 255 });
+    defer s.deinit();
+    const Slice = doc.Slice;
+    const two = [_]Slice{ .{ .name = "Top", .x = 10, .y = 5, .width = 30, .height = 20 }, .{ .name = "Knopf ä", .x = 0, .y = 60, .width = 100, .height = 20 } };
+    try run(&s, "slices.set", .{ .slices = &two });
+    try run(&s, "document.crop", .{ .x = 5, .y = 5, .width = 90, .height = 70 });
+    try run(&s, "document.rotate", .{ .turns = 1 });
+    // What was at the left is at the top, counted from the right.
+    const got = cur(&s).slices.items;
+    try t.expectEqualDeep(Slice{ .name = "Top", .x = 50, .y = 5, .width = 20, .height = 30 }, got[0]);
+    try t.expectEqualDeep(Slice{ .name = "Knopf ä", .x = -5, .y = -5, .width = 20, .height = 100 }, got[1]);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expectEqualDeep(got, d.slices.items);
+    for ([_]Slice{ .{ .name = "", .x = 0, .y = 0, .width = 1, .height = 1 }, .{ .name = "a", .x = 0, .y = 0, .width = 0, .height = 1 }, .{ .name = "a", .x = 1 << 22, .y = 0, .width = 1, .height = 1 } }) |bad|
+        try t.expectError(error.InvalidParams, run(&s, "slices.set", .{ .slices = &[_]Slice{bad} }));
+    try t.expectEqual(2, cur(&s).slices.items.len);
+    try run(&s, "slices.set", .{ .slices = &[_]Slice{} });
+    try s.undo();
+    try t.expectEqualStrings("Top", cur(&s).slices.items[0].name);
+}
+
+test "TIFF files from another program" {
+    // Made with ImageMagick, together with the pixels that it reads from each of them.
+    inline for (.{ "none", "lzw", "zip", "packbits", "tiles", "planes", "big_endian", "gray", "palette", "mono", "deep", "alpha", "turned", "cmyk" }) |name| {
+        const file = @embedFile("samples/" ++ name ++ ".tif");
+        const want = @embedFile("samples/" ++ name ++ ".rgba");
+        const info = try probe.probe(file);
+        try t.expectEqual(.tiff, info.format);
+        const p = try tiff.read(gpa, file);
+        defer gpa.free(p.px);
+        try t.expectEqual([2]u32{ info.width, info.height }, .{ @as(u32, @intCast(p.w)), @as(u32, @intCast(p.h)) });
+        var worst: u32 = 0;
+        for (want, p.px) |a, b| worst = @max(worst, @abs(@as(i32, a) - b));
+        errdefer std.debug.print("{s} differs by {}\n", .{ name, worst });
+        // CMYK has no exact conversion, and the other program cuts palette colors of 16 bits off instead of rounding.
+        const close = std.mem.eql(u8, name, "cmyk") or std.mem.eql(u8, name, "palette");
+        try t.expect(p.px.len == want.len and worst <= @as(u32, if (close) 1 else 0));
+    }
+}
+
+test "TIFF round trip" {
+    for ([_]?[3]u8{ .{ 250, 240, 10 }, null }) |back| {
+        var s = try new(300, 170, back);
+        defer s.deinit();
+        try run(&s, "paint.stroke", .{ .brush = .{ .layer = 1, .color = [3]u8{ 200, 40, 90 }, .size = 80, .hardness = 0 }, .points = [_][3]f32{ .{ 20, 30, 1 }, .{ 280, 150, 1 } } });
+        const before = try image(&s);
+        defer gpa.free(before);
+        var size: [2]i32 = undefined;
+        const file = try exported(cur(&s), .tiff, .{}, &size);
+        defer gpa.free(file);
+        const p = try tiff.read(gpa, file);
+        defer gpa.free(p.px);
+        try t.expectEqual([2]i32{ 300, 170 }, .{ p.w, p.h });
+        try t.expectEqualSlices(u8, before, p.px);
+        try t.expect(!tiff.more(file));
+    }
+}
+
+test "damaged TIFF files are refused without crashing" {
+    var random: std.Random.DefaultPrng = .init(9);
+    const r = random.random();
+    inline for (.{ "lzw", "zip", "packbits", "tiles", "planes", "palette", "mono", "deep", "turned" }) |name| {
+        const file = @embedFile("samples/" ++ name ++ ".tif");
+        const buf = try gpa.dupe(u8, file);
+        defer gpa.free(buf);
+        for (0..60) |k| {
+            @memcpy(buf, file);
+            for (0..1 + k % 4) |_| buf[r.uintLessThan(usize, buf.len)] = r.int(u8);
+            const cut = buf[0..if (k % 3 == 0) r.uintLessThan(usize, buf.len) else buf.len];
+            if (tiff.read(gpa, cut)) |p| gpa.free(p.px) else |e| try t.expect(e == error.BadFile or e == error.Unsupported or e == error.TooLarge);
+        }
+        for (0..8) |n| try t.expectError(error.BadFile, tiff.read(gpa, file[0..n]));
+    }
+}
+
+test "GIF files from another program" {
+    // Made with ImageMagick, together with every frame as it is shown.
+    inline for (.{ "frames", "interlaced", "small_areas" }, .{ 4, 1, 3 }) |name, count| {
+        const file = @embedFile("samples/" ++ name ++ ".gif");
+        const want = @embedFile("samples/" ++ name ++ ".rgba");
+        try t.expectEqual(.gif, (try probe.probe(file)).format);
+        var r = try gif.Reader.init(gpa, file);
+        defer r.deinit();
+        var n: usize = 0;
+        while (try r.next()) : (n += 1) {
+            errdefer std.debug.print("{s}, frame {}\n", .{ name, n + 1 });
+            const w = want[n * r.px.len ..][0..r.px.len];
+            for (0..r.w * r.h) |i| {
+                try t.expectEqual(w[i * 4 + 3], r.px[i * 4 + 3]);
+                if (w[i * 4 + 3] > 0) try t.expectEqualSlices(u8, w[i * 4 ..][0..3], r.px[i * 4 ..][0..3]);
+            }
+        }
+        try t.expectEqual(count, n);
+    }
+    var d = try gif.load(gpa, @embedFile("samples/frames.gif"));
+    defer d.deinit(gpa);
+    try t.expectEqual(4, d.nodes.items.len);
+    for (d.nodes.items, [_]u32{ 70, 250, 1000, 120 }, 0..) |*n, ms, i| {
+        try t.expectEqual(ms, n.delay);
+        try t.expectEqual(i == 0, n.visible);
+    }
+    try t.expectEqualStrings("Frame 2", d.nodes.items[1].name);
+}
+
+test "frames are exported with their times" {
+    var s = try new(90, 70, null);
+    defer s.deinit();
+    // One layer under all frames, and three with a time.
+    for ([_][3]u8{ .{ 200, 10, 10 }, .{ 250, 0, 0 }, .{ 0, 250, 0 }, .{ 0, 0, 250 } }, 0..) |c, i| {
+        const k: f64 = @floatFromInt(i);
+        try run(&s, "layer.add_shape", .{ .x = 20 * k, .y = 10, .shape = .{ .kind = "rectangle", .width = 20, .height = 20, .fill = c } });
+        if (i > 0) try run(&s, "layer.set", .{ .id = cur(&s).active, .delay = @as(u32, @intCast(i * 130)) });
+    }
+    try run(&s, "layer.set", .{ .id = cur(&s).active, .visible = false });
+    var size: [2]i32 = undefined;
+    const file = try exported(cur(&s), .gif, .{ .frames = true }, &size);
+    defer gpa.free(file);
+    var r = try gif.Reader.init(gpa, file);
+    defer r.deinit();
+    for (1..4) |i| {
+        try t.expect(try r.next());
+        try t.expectEqual(i * 130, r.delay);
+        for (0..4) |k| {
+            const shown = k == 0 or k == i;
+            try t.expectEqual(@as(u8, if (shown) 255 else 0), r.px[(20 * 90 + 20 * k + 10) * 4 + 3]);
+        }
+        try t.expectEqual(250, r.px[(20 * 90 + 20 * i + 10) * 4 + i - 1]);
+    }
+    try t.expect(!try r.next());
+    // The times stay in files.
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expectEqual(390, d.nodes.items[d.nodes.items.len - 1].delay);
+    // Without times, every visible layer is a frame, together with what is clipped to it.
+    for (cur(&s).nodes.items) |n| try run(&s, "layer.set", .{ .id = n.id, .delay = @as(u32, 0) });
+    try run(&s, "layer.set", .{ .id = 3, .clip = true });
+    const plain = try exported(cur(&s), .gif, .{ .frames = true, .delay = 40, .scale = 0.5 }, &size);
+    defer gpa.free(plain);
+    try t.expectEqual([2]i32{ 45, 35 }, size);
+    var again = try gif.Reader.init(gpa, plain);
+    defer again.deinit();
+    var n: usize = 0;
+    while (try again.next()) : (n += 1) try t.expectEqual(40, again.delay);
+    // The empty layer at the bottom, and two others.
+    try t.expectEqual(3, n);
+    try t.expectError(error.InvalidParams, exported(cur(&s), .gif, .{ .frames = true, .trim = true }, &size));
+    try t.expectError(error.InvalidParams, exported(cur(&s), .png, .{ .frames = true }, &size));
+    try t.expectError(error.InvalidParams, run(&s, "layer.set", .{ .id = 1, .delay = @as(u32, 700_000) }));
+}
+
+test "GIF colors" {
+    // Few colors stay as they are, in codes of every width.
+    var random: std.Random.DefaultPrng = .init(4);
+    const r = random.random();
+    const w = 211;
+    const h = 130;
+    const px = try gpa.alloc(u8, w * h * 4);
+    defer gpa.free(px);
+    for (0..w * h) |i| {
+        const v = r.uintLessThan(u8, 255);
+        px[i * 4 ..][0..4].* = if (v == 7) .{ 0, 0, 0, 0 } else .{ v, 255 - v, v / 2, 255 };
+    }
+    // Runs make long texts.
+    @memset(px[0 .. w * 40 * 4], 200);
+    for (0..w * 40) |i| px[i * 4 + 3] = 255;
+    for ([_]bool{ true, false }) |many| {
+        if (many) for (0..w * h) |i| {
+            const x = i % w;
+            const y = i / w;
+            px[i * 4 ..][0..4].* = .{ @intCast(x), @intCast(y), @intCast((x + y) / 2), 255 };
+        };
+        defer for (0..w * h) |i| {
+            const v = r.uintLessThan(u8, 200);
+            px[i * 4 ..][0..4].* = .{ v, 3, v, 255 };
+        };
+        for ([_]bool{ true, false }) |dither| {
+            var g = try gif.Writer.init(gpa, w, h, 1, true, dither);
+            defer g.deinit();
+            try g.begin(px, 0);
+            while (try g.rows(px, 9)) {}
+            const file = try g.finish();
+            defer gpa.free(file);
+            var back = try gif.Reader.init(gpa, file);
+            defer back.deinit();
+            try t.expect(try back.next());
+            if (!many) {
+                try t.expectEqualSlices(u8, px, back.px);
+                continue;
+            }
+            var sum: u64 = 0;
+            for (px, back.px) |a, b| sum += @abs(@as(i32, a) - b);
+            // On average, colors move by a few steps out of 255.
+            try t.expect(sum < px.len * 5);
+        }
+    }
+}
+
+test "damaged GIF files are refused without crashing" {
+    var random: std.Random.DefaultPrng = .init(5);
+    const r = random.random();
+    inline for (.{ "frames", "interlaced", "small_areas" }) |name| {
+        const file = @embedFile("samples/" ++ name ++ ".gif");
+        const buf = try gpa.dupe(u8, file);
+        defer gpa.free(buf);
+        for (0..150) |k| {
+            @memcpy(buf, file);
+            // The size at the start stays, because a huge picture only takes long.
+            for (0..1 + k % 4) |_| buf[10 + r.uintLessThan(usize, buf.len - 10)] = r.int(u8);
+            const cut = buf[0..if (k % 3 == 0) r.uintLessThan(usize, buf.len) else buf.len];
+            if (gif.load(gpa, cut)) |d| {
+                var own = d;
+                own.deinit(gpa);
+            } else |e| try t.expect(e == error.BadFile or e == error.TooLarge);
+        }
+    }
+}
+
+/// Photo information as a camera writes it: maker, orientation, exposure with the size, location and a preview.
+fn photoInfo(b: *std.ArrayList(u8), order: std.builtin.Endian) !void {
+    const w = struct {
+        b: *std.ArrayList(u8),
+        order: std.builtin.Endian,
+        fn int(o: @This(), comptime T: type, v: T) !void {
+            var x: [@sizeOf(T)]u8 = undefined;
+            std.mem.writeInt(T, &x, v, o.order);
+            try o.b.appendSlice(gpa, &x);
+        }
+        fn entry(o: @This(), tag: u16, kind: u16, count: u32, v: u32) !void {
+            try o.int(u16, tag);
+            try o.int(u16, kind);
+            try o.int(u32, count);
+            if (kind == 3) {
+                try o.int(u16, @intCast(v));
+                try o.int(u16, 0);
+            } else try o.int(u32, v);
+        }
+    }{ .b = b, .order = order };
+    try b.appendSlice(gpa, if (order == .little) "II" else "MM");
+    try w.int(u16, 42);
+    try w.int(u32, 8);
+    // The main directory, 8 to 62.
+    try w.int(u16, 4);
+    try w.entry(0x10f, 2, 8, 62);
+    try w.entry(0x112, 3, 1, 6);
+    try w.entry(0x8825, 4, 1, 70);
+    try w.entry(0x8769, 4, 1, 112);
+    try w.int(u32, 142);
+    try b.appendSlice(gpa, "Kamera1\x00");
+    // The location, 70 to 88, with its value to 112.
+    try w.int(u16, 1);
+    try w.entry(2, 5, 3, 88);
+    try w.int(u32, 0);
+    try b.appendSlice(gpa, "47 degrees 33 minutes 9s");
+    // The exposure, 112 to 142.
+    try w.int(u16, 2);
+    try w.entry(0xa002, 4, 1, 4000);
+    try w.entry(0xa003, 3, 1, 3000);
+    try w.int(u32, 0);
+    // The preview, 142 to 172.
+    try w.int(u16, 2);
+    try w.entry(0x201, 4, 1, 172);
+    try w.entry(0x202, 4, 1, 7);
+    try w.int(u32, 0);
+    try b.appendSlice(gpa, "PREVIEW");
+}
+
+test "photo information is kept without the location" {
+    for ([_]std.builtin.Endian{ .little, .big }) |order| {
+        var info: std.ArrayList(u8) = .empty;
+        defer info.deinit(gpa);
+        try photoInfo(&info, order);
+        try t.expectEqual(179, info.items.len);
+        try t.expect(exif.valid(info.items) and exif.located(info.items));
+        const without = try exif.clean(gpa, info.items, false, 640, 480);
+        defer gpa.free(without);
+        try t.expect(!exif.located(without) and exif.valid(without));
+        try t.expectEqual(null, std.mem.indexOf(u8, without, "degrees"));
+        try t.expectEqual(null, std.mem.indexOf(u8, without, "PREVIEW"));
+        try t.expect(std.mem.indexOf(u8, without, "Kamera1") != null);
+        try t.expectEqual(3, std.mem.readInt(u16, without[8..10], order));
+        // Upright, and with the new size. The list ends after three entries.
+        try t.expectEqual(1, std.mem.readInt(u16, without[30..32], order));
+        try t.expectEqual(112, std.mem.readInt(u32, without[42..46], order));
+        try t.expectEqual(0, std.mem.readInt(u32, without[46..50], order));
+        try t.expectEqual(640, std.mem.readInt(u32, without[122..126], order));
+        try t.expectEqual(480, std.mem.readInt(u16, without[134..136], order));
+        const with = try exif.clean(gpa, info.items, true, 640, 480);
+        defer gpa.free(with);
+        try t.expect(exif.located(with) and std.mem.indexOf(u8, with, "degrees") != null and std.mem.indexOf(u8, with, "PREVIEW") == null);
+        inline for (.{ "plain.png", "plain.jpg", "plain.webp", "lossless.webp" }) |name| {
+            const file = @embedFile("samples/" ++ name);
+            const before = try probe.probe(file);
+            const out = try exif.insert(gpa, file, without);
+            defer gpa.free(out);
+            try t.expectEqual(before, try probe.probe(out));
+            try t.expectEqualSlices(u8, without, exif.find(out).?);
+        }
+    }
+    try t.expectError(error.Unsupported, exif.insert(gpa, "GIF89a", "x"));
+}
+
+test "damaged photo information does no harm" {
+    var random: std.Random.DefaultPrng = .init(11);
+    const r = random.random();
+    var info: std.ArrayList(u8) = .empty;
+    defer info.deinit(gpa);
+    try photoInfo(&info, .little);
+    const buf = try gpa.dupe(u8, info.items);
+    defer gpa.free(buf);
+    for (0..4000) |k| {
+        @memcpy(buf, info.items);
+        for (0..1 + k % 5) |_| buf[r.uintLessThan(usize, buf.len)] = if (k % 2 == 0) r.int(u8) else r.uintLessThan(u8, 180);
+        const cut = buf[0..if (k % 3 == 0) r.uintLessThan(usize, buf.len) else buf.len];
+        if (!exif.valid(cut)) {
+            try t.expectError(error.BadFile, exif.clean(gpa, cut, false, 5, 5));
+            continue;
+        }
+        const out = try exif.clean(gpa, cut, false, 5, 5);
+        defer gpa.free(out);
+        try t.expect(!exif.located(out));
+    }
+    inline for (.{ "plain.png", "plain.jpg", "plain.webp" }) |name| {
+        const file = @embedFile("samples/" ++ name);
+        for (0..file.len) |n| try t.expectEqual(null, exif.find(file[0..n]));
+    }
+}
+
+test "photo information stays in documents" {
+    var info: std.ArrayList(u8) = .empty;
+    defer info.deinit(gpa);
+    try photoInfo(&info, .big);
+    var s = try new(10, 10, .{ 255, 255, 255 });
+    defer s.deinit();
+    @constCast(cur(&s)).info = try gpa.dupe(u8, info.items);
+    try run(&s, "layer.add", .{});
+    try t.expectEqualSlices(u8, info.items, cur(&s).info);
+    const bytes = try format.save(gpa, cur(&s), .compressed);
+    defer gpa.free(bytes);
+    var d = try format.load(gpa, bytes);
+    defer d.deinit(gpa);
+    try t.expectEqualSlices(u8, info.items, d.info);
+}
+
+test "AVIF files are recognized" {
+    const file = "\x00\x00\x00\x18ftypavif\x00\x00\x00\x00avifmif1\x00\x00\x00\x30meta\x00\x00\x00\x00\x00\x00\x00\x24iprp\x00\x00\x00\x1cipco\x00\x00\x00\x14ispe\x00\x00\x00\x00\x00\x00\x01\x40\x00\x00\x00\xf0";
+    try t.expectEqual(probe.Info{ .format = .avif, .width = 320, .height = 240 }, try probe.probe(file));
+    for (12..file.len) |n| try t.expectError(error.BadFile, probe.probe(file[0..n]));
+}
+
+test "a layer is exported with what is clipped to it" {
+    var s = try new(60, 40, .{ 255, 255, 255 });
+    defer s.deinit();
+    try run(&s, "layer.add_shape", .{ .x = 10, .y = 10, .shape = .{ .kind = "rectangle", .width = 20, .height = 20, .fill = [3]u8{ 200, 0, 0 } } });
+    try run(&s, "layer.add_shape", .{ .x = 20, .y = 0, .shape = .{ .kind = "rectangle", .width = 40, .height = 40, .fill = [3]u8{ 0, 200, 0 } } });
+    try run(&s, "layer.set", .{ .id = 3, .clip = true });
+    var size: [2]i32 = undefined;
+    const px = try exported(cur(&s), .rgba, .{ .layer = 2, .trim = true }, &size);
+    defer gpa.free(px);
+    try t.expectEqual([2]i32{ 20, 20 }, size);
+    try t.expectEqualSlices(u8, &.{ 200, 0, 0, 255 }, px[0..4]);
+    try t.expectEqualSlices(u8, &.{ 0, 200, 0, 255 }, px[15 * 4 ..][0..4]);
+}
+
+test "pixels become a file" {
+    var px: [30 * 20 * 4]u8 = undefined;
+    for (&px, 0..) |*v, i| v.* = if (i % 4 == 3 and i % 5 > 0) 255 else @truncate(i * 7);
+    const j = try jobs.Job.of(gpa, &px, 30, 20, .tiff);
+    defer j.destroy();
+    const file = while (true) if (try j.step()) |f| break f;
+    defer gpa.free(file);
+    const p = try tiff.read(gpa, file);
+    defer gpa.free(p.px);
+    try t.expectEqualSlices(u8, &px, p.px);
+    try t.expectError(error.InvalidParams, jobs.Job.of(gpa, &px, 30, 21, .png));
+    try t.expectError(error.InvalidParams, jobs.Job.of(gpa, &px, 30, 20, .psd));
+}
+
+test "a slice from the selection" {
+    var s = try new(60, 40, .{ 255, 255, 255 });
+    defer s.deinit();
+    try t.expectError(error.NoSelection, run(&s, "slices.add_selection", .{ .name = "A" }));
+    try run(&s, "select.rectangle", .{ .x = 10, .y = 5, .width = 20, .height = 10 });
+    try run(&s, "slices.add_selection", .{ .name = "A" });
+    try t.expectEqualDeep(doc.Slice{ .name = "A", .x = 10, .y = 5, .width = 20, .height = 10 }, cur(&s).slices.items[0]);
 }
 
 test "opacity, visibility and groups" {

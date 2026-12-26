@@ -55,6 +55,7 @@ pub const Error = error{
     NoLetters,
     ManyColors,
     LongText,
+    NothingShown,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {
@@ -123,6 +124,8 @@ pub const Node = struct {
     label: Label = .none,
     /// Layers with the same number other than 0 move together.
     link: u32 = 0,
+    /// For layers that are frames of an animation, how long they are shown, in milliseconds.
+    delay: u32 = 0,
     opacity: f32 = 1,
     /// Opacity of a pixel layer without its effects.
     fill: f32 = 1,
@@ -258,6 +261,23 @@ pub const Guide = struct {
     }
 };
 pub const max_guides = 200;
+/// The longest time of a frame, which is what GIF can hold.
+pub const max_delay = 655_350;
+
+/// An area of the image that is exported as a file of its own.
+pub const Slice = struct {
+    name: []const u8,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+
+    pub fn valid(s: Slice) bool {
+        if (s.name.len == 0 or s.name.len > 255 or !std.unicode.utf8ValidateSlice(s.name)) return false;
+        return @abs(@as(i64, s.x)) <= 1 << 20 and @abs(@as(i64, s.y)) <= 1 << 20 and s.width > 0 and s.height > 0 and s.width <= max_side and s.height <= max_side;
+    }
+};
+pub const max_slices = 1000;
 
 pub const Document = struct {
     w: i32,
@@ -269,6 +289,10 @@ pub const Document = struct {
     saved: std.ArrayList(Saved) = .empty,
     versions: std.ArrayList(Version) = .empty,
     guides: std.ArrayList(Guide) = .empty,
+    /// The names belong to the document.
+    slices: std.ArrayList(Slice) = .empty,
+    /// Photo information, see `exif.zig`. Owned.
+    info: []u8 = &.{},
 
     pub fn deinit(d: *Document, gpa: Allocator) void {
         for (d.nodes.items) |*n| n.deinit(gpa);
@@ -279,6 +303,9 @@ pub const Document = struct {
         for (d.versions.items) |*v| v.deinit(gpa);
         d.versions.deinit(gpa);
         d.guides.deinit(gpa);
+        for (d.slices.items) |s| gpa.free(s.name);
+        d.slices.deinit(gpa);
+        gpa.free(d.info);
         d.* = undefined;
     }
 
@@ -289,8 +316,12 @@ pub const Document = struct {
         c.saved = .empty;
         c.versions = .empty;
         c.guides = .empty;
+        c.slices = .empty;
+        c.info = &.{};
         errdefer c.deinit(gpa);
         try c.guides.appendSlice(gpa, d.guides.items);
+        try c.setSlices(gpa, d.slices.items);
+        c.info = try gpa.dupe(u8, d.info);
         try c.nodes.ensureTotalCapacity(gpa, d.nodes.items.len);
         for (d.nodes.items) |*n| c.nodes.appendAssumeCapacity(try n.clone(gpa));
         if (d.selection) |*s| c.selection = try s.clone(gpa);
@@ -299,6 +330,24 @@ pub const Document = struct {
         try c.versions.ensureTotalCapacity(gpa, d.versions.items.len);
         for (d.versions.items) |*v| c.versions.appendAssumeCapacity(try v.clone(gpa));
         return c;
+    }
+
+    /// Replaces all slices with copies of these. Without enough memory, nothing changes.
+    pub fn setSlices(d: *Document, gpa: Allocator, slices: []const Slice) !void {
+        var new: std.ArrayList(Slice) = .empty;
+        errdefer {
+            for (new.items) |s| gpa.free(s.name);
+            new.deinit(gpa);
+        }
+        try new.ensureTotalCapacity(gpa, slices.len);
+        for (slices) |s| {
+            var own = s;
+            own.name = try gpa.dupe(u8, s.name);
+            new.appendAssumeCapacity(own);
+        }
+        for (d.slices.items) |old| gpa.free(old.name);
+        d.slices.deinit(gpa);
+        d.slices = new;
     }
 
     pub fn version(d: *const Document, name: []const u8) ?usize {
@@ -448,6 +497,7 @@ pub const Document = struct {
         checkSize(d.w, d.h) catch return error.BadFile;
         if (d.nodes.items.len > max_nodes or d.guides.items.len > max_guides) return error.BadFile;
         for (d.guides.items) |g| if (!g.valid()) return error.BadFile;
+        for (d.slices.items) |s| if (!s.valid()) return error.BadFile;
         for (d.nodes.items, 0..) |n, i| {
             if (n.id == 0 or n.id >= d.next_id) return error.BadFile;
             for (d.nodes.items[0..i]) |m| if (m.id == n.id) return error.BadFile;

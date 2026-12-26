@@ -153,6 +153,8 @@ export interface Layer {
   lock_position: boolean;
   /** Layers with the same number other than 0 move together. */
   link: number;
+  /** How long the layer shows as a frame of an animation, in milliseconds, or 0. */
+  delay: number;
   adjustment: Settings | null;
   /** What the pixels are drawn from, for layers that hold a shape or text. */
   shape: Required<Shape> | null;
@@ -192,6 +194,9 @@ export interface Doc {
   /** Names of the versions of the layers that the document keeps. */
   versions: string[];
   guides: Guide[];
+  slices: Slice[];
+  /** Whether the photo information names a place, or null when there is none. */
+  info: boolean | null;
   /** The states up to the current one that undo can still reach, oldest first. */
   states: { id: number; label: string }[];
   /** The states that redo can still reach, the next one first. */
@@ -263,7 +268,7 @@ export interface Tile {
   ptr: number;
 }
 
-export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg"; width: number; height: number };
+export type Probe = { format: "png" | "jpeg" | "webp" | "psd" | "native" | "svg" | "tiff" | "gif" | "avif"; width: number; height: number };
 export const PLANE = { pixels: 0, mask: 1, selection: 2, behind: 3, face: 4, table: 5, filtered: 6, filter_mask: 7, behind2: 8, behind3: 9 } as const;
 
 export class EngineError extends Error {
@@ -272,8 +277,29 @@ export class EngineError extends Error {
   }
 }
 
-const JOBS = ["png", "rgba", "save", "psd", "svg"] as const;
+const JOBS = ["png", "rgba", "save", "psd", "svg", "tiff", "gif"] as const;
 export type Job = (typeof JOBS)[number];
+/** A file or pixels, with the size of the picture. */
+export type Sized = Uint8Array<ArrayBuffer> & { size: [number, number] };
+export interface Area { x: number; y: number; width: number; height: number }
+/** An area that is exported as a file of its own. */
+export interface Slice extends Area { name: string }
+export interface JobOptions {
+  scale?: number;
+  /** Put behind transparent areas. */
+  fill?: readonly number[];
+  /** Only this layer, with what is inside it. */
+  layer?: number;
+  area?: Area;
+  /** Cuts off transparent edges. */
+  trim?: boolean;
+  /** For GIF: layers with a time are frames; without any, all visible layers are. */
+  frames?: boolean;
+  /** Milliseconds for frames without a time. */
+  delay?: number;
+  loop?: boolean;
+  dither?: boolean;
+}
 
 const channel = new MessageChannel();
 const waiting: (() => void)[] = [];
@@ -299,10 +325,14 @@ interface Exports {
   ws_commands(): number;
   ws_state(): number;
   ws_probe(ptr: number, len: number): number;
-  ws_add_image(ptr: number, w: number, h: number, name: number, nameLen: number, asDocument: number): number;
-  ws_open(ptr: number, len: number, name: number, nameLen: number): number;
+  ws_add_image(ptr: number, w: number, h: number, name: number, nameLen: number, file: number, fileLen: number, asDocument: number): number;
+  ws_add_info(ptr: number, len: number, location: number): number;
+  ws_job_pixels(ptr: number, len: number, w: number, h: number, kind: number): number;
+  ws_open(ptr: number, len: number, name: number, nameLen: number, asDocument: number): number;
   ws_save(encoding: number): number;
-  ws_job_start(kind: number, scale: number, fill: number): number;
+  ws_job_start(ptr: number, len: number, kind: number): number;
+  ws_job_width(): number;
+  ws_job_height(): number;
   ws_job_step(slot: number): number;
   ws_job_progress(slot: number): number;
   ws_job_cancel(slot: number): void;
@@ -348,7 +378,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 12) throw new Error("The engine and the interface are different versions. Reload the page.");
+    if (x.ws_abi_version() !== 13) throw new Error("The engine and the interface are different versions. Reload the page.");
     return new Engine(x);
   }
 
@@ -456,16 +486,27 @@ export class Engine {
     return this.#json(this.#with([file], this.#x.ws_probe));
   }
 
-  addImage(px: Uint8Array, w: number, h: number, name: string, asDocument: boolean): void {
+  /** A new document takes over the photo information in the file that the pixels come from. */
+  addImage(px: Uint8Array, w: number, h: number, name: string, asDocument: boolean, file = new Uint8Array()): void {
     this.#changed();
-    this.#check(this.#with([px, name], (p, _n, s, sn) => this.#x.ws_add_image(p!, w, h, s!, sn!, asDocument ? 1 : 0)));
+    this.#check(this.#with([px, name, file], (p, _n, s, sn, f, fn) => this.#x.ws_add_image(p!, w, h, s!, sn!, f!, fn!, asDocument ? 1 : 0)));
     if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
   }
 
-  open(file: Uint8Array, name: string): string[] {
+  /** Pictures without layers can also go into the active document. */
+  open(file: Uint8Array, name: string, asDocument = true): string[] {
     this.#changed();
-    return this.#json<{ warnings: string[] }>(this.#with([file, name], this.#x.ws_open)).warnings;
+    const { warnings } = this.#json<{ warnings: string[] }>(this.#with([file, name], (...at) => this.#x.ws_open(...(at as [number, number, number, number]), asDocument ? 1 : 0)));
+    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
+    return warnings;
   }
+
+  /** Returns a PNG, JPEG or WebP file with the photo information of the active document in it. */
+  addInfo(file: Uint8Array, location: boolean): Uint8Array<ArrayBuffer> {
+    this.#check(this.#with([file], (p, n) => this.#x.ws_add_info(p!, n!, location ? 1 : 0)));
+    return this.#result().slice();
+  }
+
 
   save(encoding: 0 | 1 | 2 = 0): Uint8Array<ArrayBuffer> {
     this.#check(this.#x.ws_save(encoding));
@@ -481,17 +522,25 @@ export class Engine {
    * Exports or saves the active document as it is now, in short steps between which the interface runs.
    * Starting another export ends the previous one, and the same goes for saves.
    */
-  async job(kind: Job, { scale = 1, fill, progress }: { scale?: number; fill?: readonly number[]; progress?: (part: number) => void } = {}): Promise<Uint8Array<ArrayBuffer>> {
-    const slot = kind === "save" ? 1 : 0;
+  async job(kind: Job, { progress, ...options }: JobOptions & { progress?: (part: number) => void } = {}): Promise<Sized> {
+    return this.#work(kind === "save" ? 1 : 0, () => this.#with([JSON.stringify(options)], (p, n) => this.#x.ws_job_start(p!, n!, JOBS.indexOf(kind))), progress);
+  }
+
+  /** Turns pixels into a file. This counts as an export. */
+  async encode(kind: "png" | "tiff" | "gif", px: Uint8Array, w: number, h: number, progress?: (part: number) => void): Promise<Sized> {
+    return this.#work(0, () => this.#with([px], (p, n) => this.#x.ws_job_pixels(p!, n!, w, h, JOBS.indexOf(kind))), progress);
+  }
+
+  async #work(slot: 0 | 1, start: () => number, progress?: (part: number) => void): Promise<Sized> {
     const mine = (this.#jobs[slot] = {});
-    this.#check(this.#x.ws_job_start(JOBS.indexOf(kind), scale, fill ? (fill[0]! << 16) | (fill[1]! << 8) | fill[2]! : -1));
+    this.#check(start());
     for (;;) {
       const end = performance.now() + 6;
       let status: number;
       do status = this.#x.ws_job_step(slot);
       while (status === 2 && performance.now() < end);
       if (status !== 2) this.#check(status);
-      if (status === 0) return this.#result().slice();
+      if (status === 0) return Object.assign(this.#result().slice(), { size: [this.#x.ws_job_width(), this.#x.ws_job_height()] as [number, number] });
       progress?.(this.#x.ws_job_progress(slot));
       await pause();
       if (this.#jobs[slot] !== mine) throw new EngineError("Canceled", "This was replaced by a newer request.");

@@ -112,7 +112,7 @@ fn run(method: Method, body: []const u8, chunk: usize, resp: *bolt.Response) pb.
         },
         .Open => blk: {
             const m = try decode(OpenRequest, body);
-            break :blk engine.ws_open(m.data.ptr, m.data.len, m.name.ptr, m.name.len);
+            break :blk engine.ws_open(m.data.ptr, m.data.len, m.name.ptr, m.name.len, 1);
         },
         .AddImage => blk: {
             const m = try decode(AddImageRequest, body);
@@ -120,7 +120,7 @@ fn run(method: Method, body: []const u8, chunk: usize, resp: *bolt.Response) pb.
             if (m.width <= 16384 and m.height <= 16384 and @as(u64, m.width) * m.height * 4 != m.pixels.len)
                 return fail(resp, .invalid_argument, "The pixels must hold width x height x 4 bytes.");
             const limit = std.math.maxInt(i32);
-            const code = engine.ws_add_image(m.pixels.ptr, @intCast(@min(m.width, limit)), @intCast(@min(m.height, limit)), m.name.ptr, m.name.len, @intFromBool(m.as_document));
+            const code = engine.ws_add_image(m.pixels.ptr, @intCast(@min(m.width, limit)), @intCast(@min(m.height, limit)), m.name.ptr, m.name.len, null, 0, @intFromBool(m.as_document));
             break :blk if (code != 0) code else engine.ws_state();
         },
         .ExportPng => blk: {

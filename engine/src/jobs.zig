@@ -8,14 +8,37 @@ const doc = @import("document.zig");
 const Document = doc.Document;
 const composite = @import("composite.zig");
 const format = @import("format.zig");
+const gif = @import("gif.zig");
 const png = @import("png.zig");
 const psd_write = @import("psd_write.zig");
 const svg_write = @import("svg_write.zig");
+const tiff = @import("tiff.zig");
 const transform = @import("transform.zig");
 
-pub const Kind = enum(u32) { png, rgba, save, psd, svg };
+pub const Kind = enum(u32) { png, rgba, save, psd, svg, tiff, gif };
 
 const strip = 64;
+
+pub const Options = struct {
+    scale: f64 = 1,
+    /// Put behind transparent areas.
+    fill: ?[3]u8 = null,
+    /// Only this layer, with what is inside it.
+    layer: ?u32 = null,
+    area: ?struct { x: i32, y: i32, width: i32, height: i32 } = null,
+    /// Cuts off transparent edges.
+    trim: bool = false,
+    /// For GIF: layers with a time are frames, from the lowest to the highest, and the other visible ones are
+    /// in each of them. When no layer has a time, every visible one is a frame.
+    frames: bool = false,
+    /// The time of frames that have none, in milliseconds.
+    delay: u32 = 100,
+    loop: bool = true,
+    /// For GIF: mixes the colors of the palette, for softer transitions.
+    dither: bool = true,
+};
+
+const Frame = struct { id: u32, delay: u32 };
 
 pub const Job = struct {
     gpa: Allocator,
@@ -25,6 +48,8 @@ pub const Job = struct {
     w: i32,
     h: i32,
     fill: ?[3]u8,
+    /// The scale, when transparent edges are cut off.
+    trim: ?f64 = null,
     stage: enum { compose, scale, encode } = .compose,
     /// The next piece of the current stage.
     x: i32 = 0,
@@ -38,16 +63,50 @@ pub const Job = struct {
     writer: ?format.Writer = null,
     layers: ?psd_write.Writer = null,
     drawing: ?svg_write.Writer = null,
+    tiff: ?tiff.Writer = null,
+    gif: ?gif.Writer = null,
+    frames: []Frame = &.{},
+    frame: usize = 0,
+    /// Whether the rows of the current frame are being written.
+    begun: bool = false,
+    options: Options,
 
     pub fn create(gpa: Allocator, d: *const Document, kind: Kind, scale: f64, fill: ?[3]u8) doc.Error!*Job {
-        if (!(scale >= 0.01 and scale <= 4) or ((kind == .psd or kind == .svg) and scale != 1)) return error.InvalidParams;
-        const w: i32 = @intFromFloat(@max(1, @round(@as(f64, @floatFromInt(d.w)) * scale)));
-        const h: i32 = @intFromFloat(@max(1, @round(@as(f64, @floatFromInt(d.h)) * scale)));
-        try doc.checkSize(w, h);
+        return start(gpa, d, kind, .{ .scale = scale, .fill = fill });
+    }
+
+    pub fn start(gpa: Allocator, d: *const Document, kind: Kind, o: Options) doc.Error!*Job {
+        const scale = o.scale;
+        const layered = kind == .psd or kind == .svg or kind == .save;
+        if (!(scale >= 0.01 and scale <= 4) or (layered and (scale != 1 or o.trim)) or (o.frames and (kind != .gif or o.trim)) or o.delay > doc.max_delay) return error.InvalidParams;
         const j = try gpa.create(Job);
         errdefer gpa.destroy(j);
-        j.* = .{ .gpa = gpa, .doc = try d.clone(gpa), .kind = kind, .w = w, .h = h, .fill = fill };
+        j.* = .{ .gpa = gpa, .doc = try d.clone(gpa), .kind = kind, .w = 0, .h = 0, .fill = o.fill, .options = o };
         errdefer j.doc.deinit(gpa);
+        if (o.layer) |id| try isolate(gpa, &j.doc, id);
+        if (o.area) |a| {
+            try doc.checkSize(a.width, a.height);
+            if (@abs(@as(i64, a.x)) > doc.max_side or @abs(@as(i64, a.y)) > doc.max_side) return error.InvalidParams;
+            for (j.doc.nodes.items) |*n| {
+                n.x -= a.x;
+                n.y -= a.y;
+            }
+            j.doc.w = a.width;
+            j.doc.h = a.height;
+            // They belong to the whole image.
+            j.doc.guides.clearRetainingCapacity();
+        }
+        errdefer gpa.free(j.frames);
+        if (o.frames) {
+            j.frames = try framesOf(gpa, &j.doc, o.delay);
+            j.show();
+        }
+        const w = scaled(j.doc.w, scale);
+        const h = scaled(j.doc.h, scale);
+        try doc.checkSize(w, h);
+        j.w = w;
+        j.h = h;
+        if (o.trim) j.trim = scale;
         if (kind == .save) {
             j.writer = try .init(gpa, &j.doc, .compressed);
             return j;
@@ -56,9 +115,74 @@ pub const Job = struct {
             j.drawing = try .init(gpa, &j.doc);
             return j;
         }
-        j.px = try gpa.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4);
-        if (w != d.w or h != d.h) j.full = .{ .bpp = 4 };
+        if (w != j.doc.w or h != j.doc.h or o.trim) j.full = .{ .bpp = 4 };
+        if (!o.trim) j.px = try gpa.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4);
         return j;
+    }
+
+    /// Turns pixels into a file.
+    pub fn of(gpa: Allocator, px: []const u8, w: i32, h: i32, kind: Kind) doc.Error!*Job {
+        try doc.checkSize(w, h);
+        if (px.len != @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4 or (kind != .png and kind != .tiff and kind != .gif)) return error.InvalidParams;
+        const j = try gpa.create(Job);
+        errdefer gpa.destroy(j);
+        j.* = .{ .gpa = gpa, .doc = .{ .w = w, .h = h }, .kind = kind, .w = w, .h = h, .fill = null, .options = .{}, .stage = .encode, .px = try gpa.dupe(u8, px) };
+        j.solid = for (0..px.len / 4) |i| {
+            if (px[i * 4 + 3] != 255) break false;
+        } else true;
+        return j;
+    }
+
+    fn scaled(side: i32, scale: f64) i32 {
+        return @intFromFloat(@max(1, @round(@as(f64, @floatFromInt(side)) * scale)));
+    }
+
+    fn framesOf(gpa: Allocator, d: *Document, delay: u32) doc.Error![]Frame {
+        var list: std.ArrayList(Frame) = .empty;
+        errdefer list.deinit(gpa);
+        const timed = for (d.nodes.items) |n| {
+            if (n.parent == 0 and n.delay > 0) break true;
+        } else false;
+        for (d.nodes.items, 0..) |n, i| {
+            if (n.parent != 0) continue;
+            if (if (timed) n.delay == 0 else !n.visible or n.kind == .adjustment or d.base(i) != null) continue;
+            try list.append(gpa, .{ .id = n.id, .delay = if (timed) n.delay else delay });
+        }
+        if (list.items.len == 0) return error.NothingShown;
+        return list.toOwnedSlice(gpa);
+    }
+
+    /// Makes the current frame visible and the others not. What is clipped to a frame follows it.
+    fn show(j: *Job) void {
+        for (j.frames, 0..) |f, i| (j.doc.node(f.id) catch unreachable).visible = i == j.frame;
+    }
+
+    /// Hides everything but one layer, what is clipped to it, and what is inside of these.
+    fn isolate(gpa: Allocator, d: *Document, id: u32) doc.Error!void {
+        const own = try d.index(id);
+        const nodes = d.nodes.items;
+        const kept = try gpa.alloc(bool, nodes.len);
+        defer gpa.free(kept);
+        for (kept, 0..) |*k, i| k.* = i == own or d.base(i) == own;
+        for (nodes, 0..) |*n, i| {
+            var shown = kept[i];
+            var at = n.parent;
+            while (!shown and at != 0) {
+                const p = try d.index(at);
+                shown = kept[p];
+                at = nodes[p].parent;
+            }
+            if (!shown) n.visible = false;
+        }
+        nodes[own].visible = true;
+        // What it is clipped to is not there.
+        nodes[own].clip = false;
+        var at = nodes[own].parent;
+        while (at != 0) {
+            const n = try d.node(at);
+            n.visible = true;
+            at = n.parent;
+        }
     }
 
     pub fn destroy(j: *Job) void {
@@ -67,6 +191,9 @@ pub const Job = struct {
         if (j.drawing) |*w| w.deinit();
         if (j.encoder) |e| e.destroy();
         if (j.layers) |*w| w.deinit();
+        if (j.tiff) |*w| w.deinit();
+        if (j.gif) |*w| w.deinit();
+        gpa.free(j.frames);
         if (j.full) |*p| p.deinit(gpa);
         gpa.free(j.px);
         j.doc.deinit(gpa);
@@ -77,17 +204,18 @@ pub const Job = struct {
         if (j.writer) |w| return share(w.at, w.tiles.count());
         if (j.drawing) |*w| return w.progress();
         const total: usize = @intCast(if (j.stage == .compose) j.doc.h else j.h);
-        const part = if (j.layers) |*w| w.progress() else share(@intCast(j.y), total);
+        const part = if (j.layers) |*w| w.progress() else if (j.tiff) |*w| w.progress() else share(@intCast(j.y), total);
         const stages: f64 = if (j.full != null) 3 else 2;
-        return (part + @as(f64, switch (j.stage) {
+        const count: f64 = @floatFromInt(@max(1, j.frames.len));
+        return (@as(f64, @floatFromInt(j.frame)) + (part + @as(f64, switch (j.stage) {
             .compose => 0,
             .scale => 1,
             .encode => stages - 1,
-        })) / stages;
+        })) / stages) / count;
     }
 
-    fn share(at: usize, of: usize) f64 {
-        return if (of == 0) 1 else @min(1, @as(f64, @floatFromInt(at)) / @as(f64, @floatFromInt(of)));
+    fn share(at: usize, all: usize) f64 {
+        return if (all == 0) 1 else @min(1, @as(f64, @floatFromInt(at)) / @as(f64, @floatFromInt(all)));
     }
 
     /// Returns the finished file or pixels, which the caller owns, or null when there is more to do.
@@ -105,10 +233,16 @@ pub const Job = struct {
                 if (j.next(j.doc.w, j.doc.h)) return null;
                 j.stage = .encode;
                 if (j.full) |*p| {
-                    j.sampler = try .init(p, .{
-                        .a = @as(f64, @floatFromInt(j.w)) / @as(f64, @floatFromInt(j.doc.w)),
-                        .d = @as(f64, @floatFromInt(j.h)) / @as(f64, @floatFromInt(j.doc.h)),
-                    });
+                    var from: Rect = .{ .x = 0, .y = 0, .w = j.doc.w, .h = j.doc.h };
+                    if (j.trim) |scale| {
+                        from = transform.content(p) orelse return error.NothingShown;
+                        j.w = scaled(from.w, scale);
+                        j.h = scaled(from.h, scale);
+                        j.px = try gpa.alloc(u8, @as(usize, @intCast(j.w)) * @as(usize, @intCast(j.h)) * 4);
+                    }
+                    const a = @as(f64, @floatFromInt(j.w)) / @as(f64, @floatFromInt(from.w));
+                    const b = @as(f64, @floatFromInt(j.h)) / @as(f64, @floatFromInt(from.h));
+                    j.sampler = try .init(p, .{ .a = a, .d = b, .e = -a * @as(f64, @floatFromInt(from.x)), .f = -b * @as(f64, @floatFromInt(from.y)) });
                     j.stage = .scale;
                 }
             },
@@ -127,6 +261,31 @@ pub const Job = struct {
                     if (j.layers == null) j.layers = try .init(gpa, &j.doc, j.px);
                     const w = &j.layers.?;
                     return if (try w.step()) null else try w.out.toOwnedSlice(gpa);
+                }
+                if (j.kind == .tiff) {
+                    if (j.tiff == null) j.tiff = try .init(gpa, @intCast(j.w), @intCast(j.h), j.solid);
+                    const w = &j.tiff.?;
+                    return if (try w.step(j.px)) null else try w.out.toOwnedSlice(gpa);
+                }
+                if (j.kind == .gif) {
+                    if (j.gif == null) j.gif = try .init(gpa, @intCast(j.w), @intCast(j.h), j.frames.len, j.options.loop, j.options.dither);
+                    const w = &j.gif.?;
+                    if (!j.begun) {
+                        try w.begin(j.px, if (j.frames.len > 0) j.frames[j.frame].delay else 0);
+                        j.begun = true;
+                        return null;
+                    }
+                    const more = try w.rows(j.px, 16);
+                    j.y = @intCast(w.y);
+                    if (more) return null;
+                    j.frame += 1;
+                    if (j.frame >= j.frames.len) return try w.finish();
+                    j.begun = false;
+                    j.y = 0;
+                    j.stage = .compose;
+                    j.sampler = null;
+                    j.show();
+                    return null;
                 }
                 if (j.encoder == null) j.encoder = try .create(gpa, @intCast(j.w), @intCast(j.h), j.solid);
                 const e = j.encoder.?;
