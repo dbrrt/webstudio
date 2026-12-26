@@ -18,11 +18,12 @@
   import ShapeSettings from "./ShapeSettings.svelte";
   import StyleSettings from "./StyleSettings.svelte";
   import TextSettings from "./TextSettings.svelte";
+  import { tr } from "../i18n.ts";
   let { app, doc, action }: { app: App; doc: Doc; action: (id: string) => Action } = $props();
   const layer = $derived(app.layer);
 </script>
 
-<aside id="panels" aria-label="Panels">
+<aside id="panels" aria-label={tr("Panels")}>
   <Panel {app} name="navigator" extra><Navigator {app} {doc} /></Panel>
   <Panel {app} name="info" extra><Info {app} {doc} /></Panel>
   <Panel {app} name="history" extra><History {app} {doc} /></Panel>
@@ -36,9 +37,9 @@
         {#key layer.id}
           {#if layer.mask}
             <div class="row">
-              <label class="check"><input type="checkbox" aria-label="Paint on mask" bind:checked={() => app.editMask, (on) => app.paintOn(on ? "mask" : "pixels")} />Paint mask</label>
-              <label class="check"><input type="checkbox" aria-label="Mask on" checked={layer.mask_enabled} onchange={() => action("mask-toggle").run()} />Mask on</label>
-              <ActionButton {app} action={action("mask-delete")} text="Delete" />
+              <label class="check"><input type="checkbox" aria-label={tr("Paint on mask")} bind:checked={() => app.editMask, (on) => app.paintOn(on ? "mask" : "pixels")} />{tr("Paint mask")}</label>
+              <label class="check"><input type="checkbox" aria-label={tr("Mask on")} checked={layer.mask_enabled} onchange={() => action("mask-toggle").run()} />{tr("Mask on")}</label>
+              <ActionButton {app} action={action("mask-delete")} text={tr("Delete")} />
             </div>
           {/if}
           {#if layer.text}<TextSettings {app} id={layer.id} text={layer.text} />{/if}
@@ -49,7 +50,7 @@
           {#if layer.adjustment}<Adjustment {app} id={layer.id} settings={layer.adjustment} />{/if}
         {/key}
       {:else}
-        <p class="note">No layer is chosen.</p>
+        <p class="note">{tr("No layer is chosen.")}</p>
       {/if}
     </div>
   </Panel>

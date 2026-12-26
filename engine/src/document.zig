@@ -289,6 +289,13 @@ pub const Slice = struct {
 };
 pub const max_slices = 1000;
 
+/// The names of new layers in the language of the interface; see `ws_words`.
+pub var words: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+
+pub fn word(english: []const u8) []const u8 {
+    return words.get(english) orelse english;
+}
+
 pub const Document = struct {
     w: i32,
     h: i32,

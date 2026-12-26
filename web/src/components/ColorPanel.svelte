@@ -2,6 +2,7 @@
   import type { App } from "../app.svelte.ts";
   import { fromHsl, fromHsv, readHex, toHex, toHsl, toHsv, type Color, type Triple } from "../color.ts";
   import Slider from "./Slider.svelte";
+  import { tr } from "../i18n.ts";
   let { app }: { app: App } = $props();
 
   const color = $derived(app.options.color);
@@ -63,24 +64,24 @@
 
 <div class="properties">
   <div class="row">
-    <select aria-label="How to choose colors" value={app.colorBy} onchange={(e) => app.setColorBy(e.currentTarget.value)}>
-      <option value="rgb">Red, green, blue</option><option value="hsl">Hue, saturation, lightness</option><option value="wheel">Wheel</option>
+    <select aria-label={tr("How to choose colors")} value={app.colorBy} onchange={(e) => app.setColorBy(e.currentTarget.value)}>
+      <option value="rgb">{tr("Red, green, blue")}</option><option value="hsl">{tr("Hue, saturation, lightness")}</option><option value="wheel">{tr("Wheel")}</option>
     </select>
-    <input class="hex" type="text" aria-label="Color as hex" spellcheck="false" autocomplete="off" value={toHex(color)} onchange={(e) => {
+    <input class="hex" type="text" aria-label={tr("Color as hex")} spellcheck="false" autocomplete="off" value={toHex(color)} onchange={(e) => {
       const next = readHex(e.currentTarget.value);
       if (next) app.options.color = next;
-      else app.notice("Write a color like #26c or #2266cc.", "error");
+      else app.notice(tr("Write a color like #26c or #2266cc."), "error");
       e.currentTarget.value = toHex(app.options.color);
     }} />
   </div>
   {#if app.colorBy === "rgb"}
-    {#each ["Red", "Green", "Blue"] as label, i (label)}
+    {#each [tr("Red"), tr("Green"), tr("Blue")] as label, i (label)}
       <Slider {label} entry value={color[i]!} min={0} max={255} step={1} set={(v) => (app.options.color = color.with(i, v) as Color)} />
     {/each}
   {:else if app.colorBy === "hsl"}
-    <Slider label="Hue" entry value={Math.round(now.hsl[0])} min={0} max={360} step={1} show={(v) => `${v}°`} set={(v) => setHsl(0, v)} />
-    <Slider label="Saturation" entry value={percent(now.hsl[1])} min={0} max={100} step={1} show={(v) => `${v}%`} set={(v) => setHsl(1, v / 100)} />
-    <Slider label="Lightness" entry value={percent(now.hsl[2])} min={0} max={100} step={1} show={(v) => `${v}%`} set={(v) => setHsl(2, v / 100)} />
+    <Slider label={tr("Hue")} entry value={Math.round(now.hsl[0])} min={0} max={360} step={1} show={(v) => `${v}°`} set={(v) => setHsl(0, v)} />
+    <Slider label={tr("Saturation")} entry value={percent(now.hsl[1])} min={0} max={100} step={1} show={(v) => `${v}%`} set={(v) => setHsl(1, v / 100)} />
+    <Slider label={tr("Lightness")} entry value={percent(now.hsl[2])} min={0} max={100} step={1} show={(v) => `${v}%`} set={(v) => setHsl(2, v / 100)} />
   {:else}
     <!-- The sliders for hue, saturation and lightness do the same by keyboard. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -1,6 +1,7 @@
 /** Export settings under a name. They stay in the browser. */
 import type { App } from "./app.svelte.ts";
 import { readSettings, START, type Settings } from "./export.ts";
+import { tr } from "./i18n.ts";
 
 export interface Preset { name: string; settings: Settings }
 const MOST = 100;
@@ -25,14 +26,14 @@ export class Presets {
     try {
       localStorage.setItem("export-presets", JSON.stringify(list));
     } catch {
-      this.app.notice("This browser cannot keep the presets after the page closes.", "error");
+      this.app.notice(tr("This browser cannot keep the presets after the page closes."), "error");
     }
   }
 
   /** The same name replaces an earlier preset. Returns whether there was room. */
   save(name: string, settings: Settings): boolean {
     const others = this.list.filter((p) => p.name !== name);
-    if (others.length === MOST) return this.app.notice(`There is room for ${MOST} presets. Delete one first.`, "error"), false;
+    if (others.length === MOST) return this.app.notice(tr`There is room for ${MOST} presets. Delete one first.`, "error"), false;
     this.#set([...others, { name, settings: { ...settings } }].sort((a, b) => a.name.localeCompare(b.name)));
     return true;
   }

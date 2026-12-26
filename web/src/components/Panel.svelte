@@ -3,8 +3,9 @@
   import type { App } from "../app.svelte.ts";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
+  import { named, tr } from "../i18n.ts";
   let { app, name, extra = false, children }: { app: App; name: keyof App["panels"]; extra?: boolean; children: Snippet } = $props();
-  const title = $derived(name[0]!.toUpperCase() + name.slice(1));
+  const title = $derived(named(name));
   const open = $derived(app.panels[name]);
 </script>
 
@@ -18,7 +19,7 @@
   <section id={name} class="panel open" aria-label={title}>
     <div class="extra">
       <h2>{title}</h2>
-      <IconButton name="close" label="Close the {title} panel" onclick={() => { app.panels[name] = false; app.renderer.canvas.focus({ preventScroll: true }); }} />
+      <IconButton name="close" label={tr`Close the ${title} panel`} onclick={() => { app.panels[name] = false; app.renderer.canvas.focus({ preventScroll: true }); }} />
     </div>
     {@render children()}
   </section>

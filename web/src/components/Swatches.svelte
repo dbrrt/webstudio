@@ -4,6 +4,7 @@
   import { toHex } from "../color.ts";
   import type { Swatch } from "../palette.ts";
   import ActionButton from "./ActionButton.svelte";
+  import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
   const { swatches } = $derived(app);
   const label = ({ name, color }: Swatch) => (name && name !== toHex(color) ? `${name}, ${toHex(color)}` : toHex(color));
@@ -23,7 +24,7 @@
     {/each}
   </div>
   <div class="row">
-    <ActionButton {app} action={action("swatch-add")} text="Add main color" />
-    <ActionButton {app} action={action("swatch-remove")} text="Remove" />
+    <ActionButton {app} action={action("swatch-add")} text={tr("Add main color")} />
+    <ActionButton {app} action={action("swatch-remove")} text={tr("Remove")} />
   </div>
 </div>

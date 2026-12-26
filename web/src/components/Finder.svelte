@@ -2,6 +2,7 @@
   import { available, showKeys, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
   import Modal from "./Modal.svelte";
+  import { tr } from "../i18n.ts";
   let { app, all, done }: { app: App; all: Action[]; done: () => void } = $props();
 
   let text = $state("");
@@ -26,15 +27,15 @@
   }
 </script>
 
-<Modal label="Find an action" finder onclose={done}>
-  <input type="text" placeholder="Find an action" aria-label="Find an action" role="combobox" aria-expanded="true" aria-controls="finder-list"
+<Modal label={tr("Find an action")} finder onclose={done}>
+  <input type="text" placeholder={tr("Find an action")} aria-label={tr("Find an action")} role="combobox" aria-expanded="true" aria-controls="finder-list"
     aria-activedescendant={shown.length ? `finder-${at}` : undefined} bind:value={text} oninput={() => (at = 0)} onkeydown={key} />
   <ul id="finder-list" role="listbox" bind:this={list}>
     {#each shown as a, i (a.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events (the text field handles keys) -->
       <li id={`finder-${i}`} role="option" aria-selected={i === at} onclick={() => choose(a)}><span>{a.title}</span>{#if a.keys}<kbd>{showKeys(a.keys)}</kbd>{/if}</li>
     {:else}
-      <li class="note">No action matches. Try a shorter word.</li>
+      <li class="note">{tr("No action matches. Try a shorter word.")}</li>
     {/each}
   </ul>
 </Modal>

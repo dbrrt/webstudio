@@ -1,5 +1,6 @@
 /** Brush tips, patterns and saved brushes. They stay in the browser, and can be shared as files. */
 import type { App, BrushOptions } from "./app.svelte.ts";
+import { tr } from "./i18n.ts";
 
 export interface Tip {
   /** Follows from the content, so it is the same everywhere. */
@@ -24,7 +25,7 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 
 /** Reads what this version knows, and fails on anything of the wrong kind. */
 export function parseBrushes(text: string): { brushes: SavedBrush[]; tips: Tip[] } {
-  const bad = new Error("This is not a file with brushes, or it is damaged.");
+  const bad = new Error(tr("This is not a file with brushes, or it is damaged."));
   let all: unknown;
   try {
     all = JSON.parse(text);
@@ -32,7 +33,7 @@ export function parseBrushes(text: string): { brushes: SavedBrush[]; tips: Tip[]
     throw bad;
   }
   if (!object(all) || !Array.isArray(all.brushes) || !Array.isArray(all.tips)) throw bad;
-  if (all.webstudio_brushes !== VERSION) throw new Error("These brushes were saved by a newer version of WebStudio.");
+  if (all.webstudio_brushes !== VERSION) throw new Error(tr("These brushes were saved by a newer version of WebStudio."));
   const tips = all.tips.map((t: unknown): Tip => {
     if (!object(t) || typeof t.data !== "string" || ![t.id, t.width, t.height].every(Number.isInteger)) throw bad;
     return { id: t.id as number, width: t.width as number, height: t.height as number, data: t.data };
@@ -77,7 +78,7 @@ export class Brushes {
     try {
       localStorage.setItem("brushes", this.#text(this.list, this.tips));
     } catch {
-      this.app.notice("This browser cannot keep the brushes after the page closes. Save them as a file to keep them.", "error");
+      this.app.notice(tr("This browser cannot keep the brushes after the page closes. Save them as a file to keep them."), "error");
     }
   }
 
@@ -85,7 +86,7 @@ export class Brushes {
     try {
       localStorage.setItem("patterns", this.#text([], this.patterns));
     } catch {
-      this.app.notice("This browser has no room to keep the pattern after the page closes. A smaller one takes less.", "error");
+      this.app.notice(tr("This browser has no room to keep the pattern after the page closes. A smaller one takes less."), "error");
     }
   }
 

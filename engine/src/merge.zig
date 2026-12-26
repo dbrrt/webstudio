@@ -159,7 +159,7 @@ pub const Merge = struct {
             d.active = id;
         } else {
             d.active = 0;
-            (try d.add(gpa, .pixel, "Merged copy")).pixels = m.out;
+            (try d.add(gpa, .pixel, doc.word("Merged copy"))).pixels = m.out;
         }
         m.out = .{ .bpp = 4 };
         return true;

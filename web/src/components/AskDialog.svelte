@@ -3,6 +3,7 @@
   import type { App, Question, Values } from "../app.svelte.ts";
   import Modal from "./Modal.svelte";
   import Working from "./Working.svelte";
+  import { tr } from "../i18n.ts";
   let { app, question, done }: { app: App; question: Question; done: (v: Values | null) => void } = $props();
   const values: Values = $state(untrack(() => Object.fromEntries(question.fields.map((f) => [f.key, f.value]))));
   let accepted = false;
@@ -41,7 +42,7 @@
     {/each}
     {#if question.change}<div class="wait">{#if app.working}<Working {app} />{/if}</div>{/if}
     <div class="buttons">
-      <button type="button" onclick={(e) => e.currentTarget.closest("dialog")!.close()}>Cancel</button>
+      <button type="button" onclick={(e) => e.currentTarget.closest("dialog")!.close()}>{tr("Cancel")}</button>
       <button type="submit" class="primary">{question.submit}</button>
     </div>
   </form>

@@ -4,6 +4,7 @@
   import type { App } from "../app.svelte.ts";
   import { MENUS, type Entry } from "../menus.ts";
   import Icon from "./Icon.svelte";
+  import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 
   let open = $state(-1);
@@ -115,7 +116,7 @@
   <!-- Takes the click that closes a menu, so that it does not paint. -->
   <div class="shade" role="presentation" onpointerdown={() => show(-1)}></div>
 {/if}
-<div id="menus" role="menubar" aria-label="Main menu" tabindex="-1" bind:this={bar} onkeydown={key}>
+<div id="menus" role="menubar" aria-label={tr("Main menu")} tabindex="-1" bind:this={bar} onkeydown={key}>
   {#each MENUS as m, i (m.title)}
     <div class="menu" role="none">
       <button type="button" role="menuitem" tabindex={stop === i ? 0 : -1} aria-haspopup="menu" aria-expanded={open === i}

@@ -133,7 +133,7 @@ export class Chrome {
     const c = new Chrome();
     c.#dir = await mkdtemp(join(tmpdir(), "webstudio-chrome-"));
     c.#proc = Bun.spawn([
-      process.env.CHROME ?? "google-chrome", "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${c.#dir}`,
+      process.env.CHROME ?? "google-chrome", "--headless=new",  "--accept-lang=en-US", "--remote-debugging-port=0", `--user-data-dir=${c.#dir}`,
       "--no-first-run", "--no-default-browser-check", "--disable-background-networking", `--window-size=${process.env.WINDOW ?? "1000,720"}`,
       // Software rendering is the same on every machine. GPU=1 uses the graphics card, for measuring.
       ...(process.env.GPU ? ["--use-angle=gl", "--ignore-gpu-blocklist"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]), "about:blank",

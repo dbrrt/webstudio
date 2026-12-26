@@ -2,6 +2,7 @@
   import type { App } from "../app.svelte.ts";
   import type { Doc } from "../engine.ts";
   import { toHex, toHsl, type Color } from "../color.ts";
+  import { tr } from "../i18n.ts";
   let { app, doc }: { app: App; doc: Doc } = $props();
 
   const at = $derived.by(() => {
@@ -20,13 +21,13 @@
     return app.moving.length ? app.engine.extent(app.moving) : null;
   });
   const rows = $derived([
-    ["Position", at ? `${at.x}, ${at.y}` : "–"],
-    ["Color", color ? toHex(color) : px ? "Transparent" : "–"],
-    ["Red, green, blue", color ? color.join(", ") : "–"],
-    ["Hue, saturation, lightness", hsl ? `${Math.round(hsl[0])}°, ${Math.round(hsl[1] * 100)}%, ${Math.round(hsl[2] * 100)}%` : "–"],
-    ["Opacity", px ? `${Math.round((px[3]! / 255) * 100)}%` : "–"],
-    ["Layer starts at", box ? `${box.x}, ${box.y}` : "–"],
-    ["Layer size", box ? `${box.w} × ${box.h} px` : "–"],
+    [tr("Position"), at ? `${at.x}, ${at.y}` : "–"],
+    [tr("Color"), color ? toHex(color) : px ? tr("Transparent") : "–"],
+    [tr("Red, green, blue"), color ? color.join(", ") : "–"],
+    [tr("Hue, saturation, lightness"), hsl ? `${Math.round(hsl[0])}°, ${Math.round(hsl[1] * 100)}%, ${Math.round(hsl[2] * 100)}%` : "–"],
+    [tr("Opacity"), px ? `${Math.round((px[3]! / 255) * 100)}%` : "–"],
+    [tr("Layer starts at"), box ? `${box.x}, ${box.y}` : "–"],
+    [tr("Layer size"), box ? `${box.w} × ${box.h} px` : "–"],
   ] as const);
 </script>
 

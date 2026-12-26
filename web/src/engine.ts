@@ -1,4 +1,5 @@
 /** Typed access to the Zig engine. */
+import { language, tr, words } from "./i18n.ts";
 
 export const MODES = [
   "normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
@@ -281,7 +282,7 @@ export class EngineError extends Error {
   }
 }
 
-export const NO_MEMORY = "There is not enough memory for this. Nothing was changed. Close other documents or clear the undo history to make room.";
+export const NO_MEMORY = tr("There is not enough memory for this. Nothing was changed. Close other documents or clear the undo history to make room.");
 
 const JOBS = ["png", "rgba", "save", "psd", "svg", "tiff", "gif"] as const;
 export type Job = (typeof JOBS)[number];
@@ -339,6 +340,7 @@ interface Exports {
   ws_open(ptr: number, len: number, name: number, nameLen: number, asDocument: number): number;
   ws_save(encoding: number): number;
   ws_job_start(ptr: number, len: number, kind: number): number;
+  ws_words(ptr: number, len: number): number;
   ws_limit(pages: number): number;
   ws_job_width(): number;
   ws_job_height(): number;
@@ -388,8 +390,10 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 16) throw new Error("The engine and the interface are different versions. Reload the page.");
-    return new Engine(x);
+    if (x.ws_abi_version() !== 17) throw new Error(tr("The engine and the interface are different versions. Reload the page."));
+    const engine = new Engine(x);
+    if (language !== "en") engine.#check(engine.#with([JSON.stringify(words)], x.ws_words));
+    return engine;
   }
 
   #changed(): void {
@@ -427,7 +431,7 @@ export class Engine {
     if (status === 0) return;
     const text = new TextDecoder().decode(this.#result());
     const e = text ? JSON.parse(text) : { error: "OutOfMemory", message: NO_MEMORY };
-    throw new EngineError(e.error, e.message);
+    throw new EngineError(e.error, tr(e.message));
   }
 
   #json<T>(status: number): T {
@@ -485,11 +489,16 @@ export class Engine {
   }
 
   commands(): { name: string; title: string }[] {
-    return this.#json(this.#x.ws_commands());
+    return this.#json<{ name: string; title: string }[]>(this.#x.ws_commands()).map((c) => ({ ...c, title: tr(c.title) }));
   }
 
   state(): State {
-    return this.#json(this.#x.ws_state());
+    const s: State = this.#json(this.#x.ws_state());
+    const { active: d } = s;
+    // The engine names its commands in English.
+    if (d) for (const x of [...d.states, ...d.later]) x.label = tr(x.label);
+    if (d) [d.undo, d.redo] = [d.undo && tr(d.undo), d.redo && tr(d.redo)];
+    return s;
   }
 
   probe(file: Uint8Array): Probe {
@@ -508,7 +517,7 @@ export class Engine {
     this.#changed();
     const { warnings } = this.#json<{ warnings: string[] }>(this.#with([file, name], (...at) => this.#x.ws_open(...(at as [number, number, number, number]), asDocument ? 1 : 0)));
     if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
-    return warnings;
+    return warnings.map((w) => tr(w));
   }
 
   /** Returns a PNG, JPEG or WebP file with the photo information of the active document in it. */
@@ -567,7 +576,7 @@ export class Engine {
       if (status === 0) return Object.assign(this.#result().slice(), { size: [this.#x.ws_job_width(), this.#x.ws_job_height()] as [number, number] });
       progress?.(this.#x.ws_job_progress(slot));
       await pause();
-      if (this.#jobs[slot] !== mine) throw new EngineError("Canceled", "This was replaced by a newer request.");
+      if (this.#jobs[slot] !== mine) throw new EngineError("Canceled", tr("This was replaced by a newer request."));
     }
   }
 

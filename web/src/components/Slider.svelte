@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from "../i18n.ts";
   interface Props {
     label: string;
     value: number;
@@ -25,7 +26,7 @@
   <input type="range" {min} {max} {step} {value} aria-label={label} aria-valuetext={show(value)}
     oninput={(e) => set(Number(e.currentTarget.value), key)} onchange={() => (key = gesture())} />
   {#if entry}
-    <input type="number" {min} {max} {step} {value} aria-label="{label} as a number" onchange={(e) => {
+    <input type="number" {min} {max} {step} {value} aria-label={tr`${label} as a number`} onchange={(e) => {
       if (e.currentTarget.checkValidity() && e.currentTarget.value) set(Number(e.currentTarget.value), gesture());
       e.currentTarget.value = String(value);
     }} />

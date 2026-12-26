@@ -3,6 +3,7 @@
   import { curve } from "../curve.ts";
   import type { Point } from "../engine.ts";
   import { gesture } from "./Slider.svelte";
+  import { tr } from "../i18n.ts";
   let { app, id, curves }: { app: App; id: number; curves: { points: Point[]; channels?: Point[][] } } = $props();
   /** Which curve is shown; -1 is the one for all channels. */
   let channel = $state(-1);
@@ -57,8 +58,8 @@
   }
 </script>
 
-<label class="row"><span>Channel</span><select value={channel} onchange={(e) => ([channel, chosen] = [Number(e.currentTarget.value), 0])}>
-  {#each ["All", "Red", "Green", "Blue"] as name, i (name)}<option value={i - 1}>{name}</option>{/each}
+<label class="row"><span>{tr("Channel")}</span><select value={channel} onchange={(e) => ([channel, chosen] = [Number(e.currentTarget.value), 0])}>
+  {#each [tr("All"), tr("Red"), tr("Green"), tr("Blue")] as name, i (name)}<option value={i - 1}>{name}</option>{/each}
 </select></label>
 <svg class="curve" viewBox="-4 -4 263 263" preserveAspectRatio="none" aria-hidden="true" onpointerdown={down}
   onpointermove={(e) => drag && set(moved(drag.index, read(e)), drag.key)} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)}>
@@ -67,13 +68,13 @@
   {#each points as p, i (i)}<rect class={{ chosen: i === at }} x={p.x - 4} y={251 - p.y} width="8" height="8" />{/each}
 </svg>
 <div class="row">
-  <select aria-label="Curve point" value={at} onchange={(e) => (chosen = e.currentTarget.selectedIndex)}>
-    {#each points as _, i (i)}<option value={i}>Point {i + 1}</option>{/each}
+  <select aria-label={tr("Curve point")} value={at} onchange={(e) => (chosen = e.currentTarget.selectedIndex)}>
+    {#each points as _, i (i)}<option value={i}>{tr`Point ${i + 1}`}</option>{/each}
   </select>
-  <label>In <input type="number" min="0" max="255" value={points[at]!.x} onchange={(e) => set(moved(at, { ...points[at]!, x: Number(e.currentTarget.value) }))} /></label>
-  <label>Out <input type="number" min="0" max="255" value={points[at]!.y} onchange={(e) => set(moved(at, { ...points[at]!, y: Number(e.currentTarget.value) }))} /></label>
+  <label>{tr("In")} <input type="number" min="0" max="255" value={points[at]!.x} onchange={(e) => set(moved(at, { ...points[at]!, x: Number(e.currentTarget.value) }))} /></label>
+  <label>{tr("Out")} <input type="number" min="0" max="255" value={points[at]!.y} onchange={(e) => set(moved(at, { ...points[at]!, y: Number(e.currentTarget.value) }))} /></label>
 </div>
 <div class="row">
-  <button type="button" disabled={points.length >= 16} onclick={add}>Add point</button>
-  <button type="button" disabled={points.length <= 2} onclick={() => set(points.toSpliced(at, 1))}>Remove point</button>
+  <button type="button" disabled={points.length >= 16} onclick={add}>{tr("Add point")}</button>
+  <button type="button" disabled={points.length <= 2} onclick={() => set(points.toSpliced(at, 1))}>{tr("Remove point")}</button>
 </div>

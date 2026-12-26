@@ -1,5 +1,6 @@
 /** Recordings: what is in them, and how they are played. The interface and the command-line tool share this. */
 import type { Doc } from "./engine.ts";
+import { tr } from "./i18n.ts";
 
 export type Params = Record<string, unknown>;
 export interface Step {
@@ -71,7 +72,7 @@ export async function play(r: Recording, doc: () => Doc, change: (name: string, 
 
 /** Reads a file of recordings. The engine checks the values of each step when it is played. */
 export function parse(text: string, known: (command: string) => boolean): Recording[] {
-  const bad = new Error("This is not a file of WebStudio recordings, or it is damaged.");
+  const bad = new Error(tr("This is not a file of WebStudio recordings, or it is damaged."));
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -79,12 +80,12 @@ export function parse(text: string, known: (command: string) => boolean): Record
     throw bad;
   }
   if (!object(v) || !Array.isArray(v.recordings)) throw bad;
-  if (v.webstudio_recordings !== VERSION) throw new Error("This recording was made with another version of WebStudio.");
+  if (v.webstudio_recordings !== VERSION) throw new Error(tr("This recording was made with another version of WebStudio."));
   return v.recordings.map((r: unknown) => {
     if (!object(r) || typeof r.name !== "string" || !r.name || r.name.length > 255 || !Array.isArray(r.steps)) throw bad;
     const steps = r.steps.map((s: unknown): Step => {
       if (!object(s) || typeof s.name !== "string" || !object(s.params)) throw bad;
-      if (!known(s.name) || session(s.name)) throw new Error(`This recording has a step that cannot be played here: ${s.name.slice(0, 60)}.`);
+      if (!known(s.name) || session(s.name)) throw new Error(tr`This recording has a step that cannot be played here: ${s.name.slice(0, 60)}.`);
       return { name: s.name, params: s.params };
     });
     return { name: r.name, steps };

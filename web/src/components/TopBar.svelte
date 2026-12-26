@@ -4,14 +4,15 @@
   import ActionButton from "./ActionButton.svelte";
   import IconButton from "./IconButton.svelte";
   import Menus from "./Menus.svelte";
+  import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 </script>
 
 <header id="top">
-  <strong class="brand">WebStudio</strong>
+  <strong class="brand">{tr("WebStudio")}</strong>
   <Menus {app} {action} />
-  <IconButton name="undo" label={app.doc?.undo ? `Undo: ${app.doc.undo}` : "Undo"} disabled={!app.doc?.undo} onclick={action("undo").run} />
-  <IconButton name="redo" label={app.doc?.redo ? `Redo: ${app.doc.redo}` : "Redo"} disabled={!app.doc?.redo} onclick={action("redo").run} />
-  <IconButton name="search" label={`Find an action (${showKeys("Mod+K")})`} onclick={action("find").run} />
-  <ActionButton {app} action={action("export")} text="Export" primary />
+  <IconButton name="undo" label={app.doc?.undo ? tr`Undo: ${app.doc.undo}` : tr("Undo")} disabled={!app.doc?.undo} onclick={action("undo").run} />
+  <IconButton name="redo" label={app.doc?.redo ? tr`Redo: ${app.doc.redo}` : tr("Redo")} disabled={!app.doc?.redo} onclick={action("redo").run} />
+  <IconButton name="search" label={tr`Find an action (${showKeys("Mod+K")})`} onclick={action("find").run} />
+  <ActionButton {app} action={action("export")} text={tr("Export")} primary />
 </header>

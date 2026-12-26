@@ -7,8 +7,9 @@ const Alignment = std.mem.Alignment;
 pub const page = 64 * 1024;
 /// Everything that a 32-bit address can reach.
 pub const max_pages = 65536;
-/// Kept back, in pages. Saving takes less than this at a time.
-pub const reserve = 32 * 1024 * 1024 / page;
+/// Kept back in some parts, in pages. Saving takes less than this at a time, and no block as large as a part.
+pub const part = 8 * 1024 * 1024 / page;
+pub const parts = 4;
 
 /// Small blocks have a power of two as their size, from 16 bytes to half a page.
 const classes = 12;
@@ -28,8 +29,8 @@ pub fn Heap(comptime Memory: type) type {
         end: ?usize = null,
         /// The most pages that there may be.
         limit: usize = max_pages,
-        /// The first page of the reserve, while it is kept back.
-        held: ?usize = null,
+        /// The first page of each part of the reserve, while it is kept back.
+        held: [parts]?usize = @splat(null),
         /// Whether large blocks need the reserve to be there.
         careful: bool = false,
         /// The first free block of each small size, which holds the address of the next one.
@@ -42,13 +43,24 @@ pub fn Heap(comptime Memory: type) type {
         /// Keeps the reserve back until `release`. Large blocks are refused when it is not there.
         pub fn hold(h: *Self) void {
             h.careful = true;
-            if (h.held == null) h.held = h.take(reserve);
+            for (&h.held) |*at| if (at.* == null) {
+                at.* = h.take(part);
+            };
         }
 
         pub fn release(h: *Self) void {
             h.careful = false;
-            if (h.held) |at| h.give(at, reserve);
-            h.held = null;
+            for (&h.held) |*at| {
+                if (at.*) |first| h.give(first, part);
+                at.* = null;
+            }
+        }
+
+        /// Whether a large block has to wait until there is more room.
+        fn short(h: *const Self) bool {
+            return h.careful and for (h.held) |at| {
+                if (at == null) break true;
+            } else false;
         }
 
         /// Finds pages next to each other.
@@ -120,16 +132,18 @@ pub fn Heap(comptime Memory: type) type {
             const h: *Self = @ptrCast(@alignCast(ctx));
             std.debug.assert(alignment.toByteUnits() <= page);
             const c = class(len, alignment) orelse {
-                if (h.careful and h.held == null) return null;
+                if (h.short()) return null;
                 return @ptrFromInt(address(h.take(@max(1, pagesFor(len))) orelse return null));
             };
             if (h.lists[c] == 0) {
                 // Small blocks may take from the reserve, because undo and closing need them.
-                const at = h.take(1) orelse spare: {
-                    if (h.held == null) return null;
-                    h.release();
-                    h.careful = true;
-                    break :spare h.take(1) orelse return null;
+                const at = h.take(1) orelse one: {
+                    const spare = for (&h.held) |*at| {
+                        if (at.* != null) break at;
+                    } else return null;
+                    h.give(spare.*.?, part);
+                    spare.* = null;
+                    break :one h.take(1) orelse return null;
                 };
                 const size = @as(usize, 1) << @intCast(c + smallest);
                 var i: usize = page;
@@ -159,7 +173,7 @@ pub fn Heap(comptime Memory: type) type {
             const at = (@intFromPtr(memory.ptr) - Memory.base()) / page;
             if (want < had) h.give(at + want, had - want);
             if (want <= had) return true;
-            if (h.careful and h.held == null) return false;
+            if (h.short()) return false;
             if (at + want > h.end.?) return false;
             for (at + had..at + want) |i| if (!h.free_pages.isSet(i)) return false;
             _ = h.use(at + had, want - had);
@@ -263,14 +277,15 @@ test "a full memory still has the reserve, and gets well again" {
     while (a.alloc(u8, 4 * page)) |b| try list.append(t.allocator, b) else |e| try t.expectEqual(error.OutOfMemory, e);
     h.release();
     try t.expect(list.items.len > 300);
-    const saved = try a.alloc(u8, reserve * page);
+    var saved: [parts][]u8 = undefined;
+    for (&saved) |*b| b.* = try a.alloc(u8, part * page);
     // While the reserve is in use, changes are refused, but not small blocks.
     h.hold();
     try t.expectError(error.OutOfMemory, a.alloc(u8, page));
     const small = try a.alloc(u8, 100);
     a.free(small);
     h.release();
-    a.free(saved);
+    for (saved) |b| a.free(b);
     for (list.items) |b| a.free(b);
     h.hold();
     const large = try a.alloc(u8, 1400 * page);

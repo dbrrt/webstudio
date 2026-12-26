@@ -2,6 +2,7 @@
   import type { App } from "../app.svelte.ts";
   import type { Doc, Guide } from "../engine.ts";
   import { measured } from "../aids.ts";
+  import { digits } from "../i18n.ts";
   let { app, doc }: { app: App; doc: Doc } = $props();
 
   const k = $derived(app.view.scale / app.dpr);
@@ -23,7 +24,7 @@
   });
   const corner = $derived(app.screen([0, 0]));
   const line = $derived(app.tool === "measure" && aids.line ? aids.line.map(app.screen) : null);
-  const label = $derived(aids.line ? `${measured(...aids.line).distance.toFixed(1)} px` : "");
+  const label = $derived(aids.line ? `${digits(measured(...aids.line).distance, 1)} px` : "");
 </script>
 
 <!-- The View menu adds, moves and removes guides by keyboard. -->

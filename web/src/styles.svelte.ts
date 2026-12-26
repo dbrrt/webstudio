@@ -2,6 +2,7 @@
 import type { App } from "./app.svelte.ts";
 import type { Tip } from "./brushes.svelte.ts";
 import type { Layer, Style } from "./engine.ts";
+import { tr } from "./i18n.ts";
 
 /** A style with the fill opacity that belongs to it. */
 export interface Look {
@@ -17,7 +18,7 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 
 /** The engine checks the settings themselves when a style is used. */
 export function parseStyles(text: string): { styles: SavedStyle[]; patterns: Tip[] } {
-  const bad = new Error("This is not a file with styles, or it is damaged.");
+  const bad = new Error(tr("This is not a file with styles, or it is damaged."));
   let all: unknown;
   try {
     all = JSON.parse(text);
@@ -25,7 +26,7 @@ export function parseStyles(text: string): { styles: SavedStyle[]; patterns: Tip
     throw bad;
   }
   if (!object(all) || !Array.isArray(all.styles) || !Array.isArray(all.patterns)) throw bad;
-  if (all.webstudio_styles !== VERSION) throw new Error("These styles were saved by a newer version of WebStudio.");
+  if (all.webstudio_styles !== VERSION) throw new Error(tr("These styles were saved by a newer version of WebStudio."));
   const styles = all.styles.map((s: unknown): SavedStyle => {
     if (!object(s) || typeof s.name !== "string" || !s.name || !object(s.style) || typeof s.fill !== "number" || !(s.fill >= 0 && s.fill <= 1)) throw bad;
     return { name: s.name.slice(0, 255), style: s.style as Style, fill: s.fill };
@@ -54,7 +55,7 @@ export class Styles {
     try {
       localStorage.setItem("styles", JSON.stringify({ webstudio_styles: VERSION, styles: this.list, patterns: [] }));
     } catch {
-      this.app.notice("This browser cannot keep the styles after the page closes. Save them as a file to keep them.", "error");
+      this.app.notice(tr("This browser cannot keep the styles after the page closes. Save them as a file to keep them."), "error");
     }
   }
 
@@ -79,7 +80,7 @@ export class Styles {
   use(look: Look): Promise<boolean> {
     const { app } = this;
     const to = app.chosen.filter((l) => l.kind !== "adjustment");
-    if (!to.length) app.notice("Adjustment layers have no style. Choose another layer.");
+    if (!to.length) app.notice(tr("Adjustment layers have no style. Choose another layer."));
     return to.length ? app.change("batch", { steps: to.flatMap((l) => [
       { name: "layer.set_style", params: { id: l.id, style: look.style } }, { name: "layer.set", params: { id: l.id, fill: look.fill } },
     ]) }) : Promise.resolve(false);

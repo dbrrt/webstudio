@@ -1,12 +1,13 @@
 /** The rules for shortcuts, such as that no two actions share one. */
+import { tr } from "./i18n.ts";
 /** What a key event is called in shortcuts, or why it cannot be one. */
 export function pressed(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">, mac: boolean): { keys: string } | { problem: string } | null {
   if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead"].includes(e.key)) return null;
-  if (e.altKey) return { problem: "Shortcuts with Alt are kept for the browser and for typing." };
-  if (mac ? e.ctrlKey : e.metaKey) return { problem: "This key belongs to the system." };
+  if (e.altKey) return { problem: tr("Shortcuts with Alt are kept for the browser and for typing.") };
+  if (mac ? e.ctrlKey : e.metaKey) return { problem: tr("This key belongs to the system.") };
   const mod = mac ? e.metaKey : e.ctrlKey;
   const fixed = ["Escape", "Tab", "Enter", " ", "Backspace"].includes(e.key) || (/^Arrow/.test(e.key) && !e.shiftKey && !mod);
-  if (fixed) return { problem: "This key already has a fixed use, such as moving in the view or closing a form." };
+  if (fixed) return { problem: tr("This key already has a fixed use, such as moving in the view or closing a form.") };
   // For signs such as “?”, Shift is a part of typing them.
   const shift = e.shiftKey && (e.key.length > 1 || /^[a-z]$/i.test(e.key));
   return { keys: [...(mod ? ["Mod"] : []), ...(shift ? ["Shift"] : []), e.key.length === 1 ? e.key.toUpperCase() : e.key].join("+") };

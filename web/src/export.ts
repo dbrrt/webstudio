@@ -2,19 +2,20 @@
 import { baseOf, EngineError, type Doc, type Engine, type JobOptions } from "./engine.ts";
 import { fromHex } from "./color.ts";
 import { canWrite, encode } from "./images.ts";
+import { tr } from "./i18n.ts";
 
 export const TYPES = {
-  png: { title: "PNG", mime: "image/png", end: "png" },
-  jpeg: { title: "JPEG", mime: "image/jpeg", end: "jpg" },
-  webp: { title: "WebP", mime: "image/webp", end: "webp" },
-  avif: { title: "AVIF", mime: "image/avif", end: "avif" },
-  gif: { title: "GIF", mime: "image/gif", end: "gif" },
-  tiff: { title: "TIFF", mime: "image/tiff", end: "tif" },
-  psd: { title: "PSD (with layers)", mime: "image/vnd.adobe.photoshop", end: "psd" },
-  svg: { title: "SVG (sharp shapes)", mime: "image/svg+xml", end: "svg" },
+  png: { title: tr("PNG"), mime: "image/png", end: "png" },
+  jpeg: { title: tr("JPEG"), mime: "image/jpeg", end: "jpg" },
+  webp: { title: tr("WebP"), mime: "image/webp", end: "webp" },
+  avif: { title: tr("AVIF"), mime: "image/avif", end: "avif" },
+  gif: { title: tr("GIF"), mime: "image/gif", end: "gif" },
+  tiff: { title: tr("TIFF"), mime: "image/tiff", end: "tif" },
+  psd: { title: tr("PSD (with layers)"), mime: "image/vnd.adobe.photoshop", end: "psd" },
+  svg: { title: tr("SVG (sharp shapes)"), mime: "image/svg+xml", end: "svg" },
 } as const;
 export type FileType = keyof typeof TYPES;
-export const WHAT = { image: "The whole image", layers: "Each layer as a file", slices: "Each slice as a file", sheet: "All layers side by side" } as const;
+export const WHAT = { image: tr("The whole image"), layers: tr("Each layer as a file"), slices: tr("Each slice as a file"), sheet: tr("All layers side by side") } as const;
 
 export interface Settings {
   type: FileType;
@@ -67,7 +68,7 @@ export function fileNames(names: string[]): string[] {
   const used = new Set<string>();
   return names.map((name) => {
     let base = [...name.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, "-").trim()].slice(0, 80).join("").replace(/^[. ]+|[. ]+$/g, "");
-    if (!base) base = "Untitled";
+    if (!base) base = tr("Untitled");
     // Windows keeps these for devices.
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(base)) base = `_${base}`;
     let out = base;
@@ -117,7 +118,7 @@ export function zip(files: { name: string; data: Uint8Array<ArrayBuffer> }[], da
     at += head.length + f.data.length;
   }
   const size = list.reduce((n, l) => n + l.length, 0);
-  if (at + size > 0xffffffff || files.length > 0xffff) throw new Error("These files are too large for one ZIP file. Export fewer of them at a time.");
+  if (at + size > 0xffffffff || files.length > 0xffff) throw new Error(tr("These files are too large for one ZIP file. Export fewer of them at a time."));
   const end = record(new Uint8Array(), [[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, at], [2, 0]]);
   return new Blob([...parts, ...list, end], { type: "application/zip" });
 }
@@ -152,7 +153,7 @@ export interface Made {
 
 export async function make(engine: Engine, doc: Doc, name: string, s: Settings, progress: (part: number) => void): Promise<Made> {
   const { mime, end } = TYPES[s.type];
-  if (s.type === "avif" && !(await canWrite(mime))) throw new Error("This browser cannot write AVIF files. Choose WebP, which is also small.");
+  if (s.type === "avif" && !(await canWrite(mime))) throw new Error(tr("This browser cannot write AVIF files. Choose WebP, which is also small."));
   const [title] = fileNames([name]) as [string];
   const scale = s.scale / 100;
   const one = async (options: JobOptions, progress: (part: number) => void) => {
@@ -175,7 +176,7 @@ export async function make(engine: Engine, doc: Doc, name: string, s: Settings, 
   const items: { name: string; options: JobOptions }[] = s.what === "slices"
     ? doc.slices.map(({ name, ...area }) => ({ name, options: { area, scale } }))
     : separate(doc).map((l) => ({ name: l.name, options: { layer: l.id, scale, trim: s.trim } }));
-  if (!items.length) throw new Error(s.what === "slices" ? "This document has no slices. Draw some with the slice tool first." : "No layer is visible, so there is nothing to export.");
+  if (!items.length) throw new Error(s.what === "slices" ? tr("This document has no slices. Draw some with the slice tool first.") : tr("No layer is visible, so there is nothing to export."));
   const files: { name: string; data: Uint8Array<ArrayBuffer>; size: [number, number] }[] = [];
   let empty = 0;
   for (const [i, item] of items.entries()) {
@@ -189,11 +190,11 @@ export async function make(engine: Engine, doc: Doc, name: string, s: Settings, 
       empty++;
     }
   }
-  if (!files.length) throw new Error("The visible layers are empty, so there is nothing to export.");
+  if (!files.length) throw new Error(tr("The visible layers are empty, so there is nothing to export."));
   const names = fileNames(files.map((f) => f.name));
-  const without = empty ? ` ${empty === 1 ? "One empty layer was" : `${empty} empty layers were`} left out.` : "";
+  const without = empty ? ` ${empty === 1 ? tr("One empty layer was left out.") : tr`${empty} empty layers were left out.`}` : "";
   if (s.what !== "sheet") {
-    return { blob: zip(files.map((f, i) => ({ name: `${names[i]}.${end}`, data: f.data }))), name: `${title}.zip`, about: `${files.length} ${files.length === 1 ? "file" : "files"} in a ZIP file.${without}` };
+    return { blob: zip(files.map((f, i) => ({ name: `${names[i]}.${end}`, data: f.data }))), name: `${title}.zip`, about: (files.length === 1 ? tr("1 file in a ZIP file.") : tr`${files.length} files in a ZIP file.`) + without };
   }
 
   const { width, height, at } = pack(files.map((f) => f.size), s.gap);
@@ -210,7 +211,7 @@ export async function make(engine: Engine, doc: Doc, name: string, s: Settings, 
   return {
     blob: zip([{ name: `${title}.${end}`, data: image }, { name: `${title}.json`, data: new TextEncoder().encode(`${JSON.stringify(areas, null, 2)}\n`) }]),
     name: `${title}.zip`,
-    about: `${pixels([width, height])} with ${files.length} ${files.length === 1 ? "picture" : "pictures"}, and a list of their areas.${without}`,
+    about: (files.length === 1 ? tr`${pixels([width, height])} with 1 picture, and a list of its area.` : tr`${pixels([width, height])} with ${files.length} pictures, and a list of their areas.`) + without,
   };
 }
 

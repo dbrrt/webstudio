@@ -4,6 +4,7 @@ import type { Layer, Outline, PathNode, Shape } from "./engine.ts";
 import type { Point } from "./handles.ts";
 import { closest, corner, inverse, mapped, pulled, split, toggled, without, type Matrix } from "./path.ts";
 import { newShape } from "./tools.ts";
+import { tr } from "./i18n.ts";
 
 export interface Spot { outline: number; node: number }
 
@@ -96,7 +97,7 @@ export class Pen {
     const l = this.layer;
     if (!l || !this.spot || !this.node) return;
     const left = without(l.shape.outlines, this.spot.outline, this.spot.node);
-    if (!left.length) return this.app.notice("A path needs at least two points. To remove it, delete the layer.");
+    if (!left.length) return this.app.notice(tr("A path needs at least two points. To remove it, delete the layer."));
     this.spot = null;
     void this.set(left);
   }

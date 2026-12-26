@@ -1,5 +1,6 @@
 /** Decoding and encoding with the browser's own codecs. */
 import type { Engine } from "./engine.ts";
+import { tr } from "./i18n.ts";
 
 export type ImageType = "png" | "jpeg" | "webp";
 
@@ -15,7 +16,7 @@ export async function decode(blob: Blob): Promise<Pixels> {
   try {
     bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "default", imageOrientation: "from-image" });
   } catch {
-    throw new Error("This image is damaged or incomplete.");
+    throw new Error(tr("This image is damaged or incomplete."));
   }
   try {
     return readExact(bitmap) ?? readCanvas(bitmap);
@@ -49,7 +50,7 @@ function readExact(bitmap: ImageBitmap): Pixels | null {
 function readCanvas(bitmap: ImageBitmap): Pixels {
   const { width, height } = bitmap;
   const ctx = new OffscreenCanvas(width, height).getContext("2d");
-  if (!ctx) throw new Error("There is not enough memory to open this image.");
+  if (!ctx) throw new Error(tr("There is not enough memory to open this image."));
   ctx.drawImage(bitmap, 0, 0);
   return { data: new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
 }
@@ -69,10 +70,10 @@ export function canWrite(type: string): Promise<boolean> {
 export async function encode(px: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, type: string, quality: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("There is not enough memory to export this image.");
+  if (!ctx) throw new Error(tr("There is not enough memory to export this image."));
   ctx.putImageData(new ImageData(px, width, height), 0, 0);
   const blob = await canvas.convertToBlob({ type, quality });
-  if (blob.type !== type) throw new Error("This browser cannot write that format. Choose PNG or JPEG.");
+  if (blob.type !== type) throw new Error(tr("This browser cannot write that format. Choose PNG or JPEG."));
   return blob;
 }
 

@@ -226,7 +226,7 @@ pub fn load(gpa: Allocator, b: []const u8) doc.Error!doc.Document {
     errdefer d.deinit(gpa);
     while (try r.next()) {
         var name: [32]u8 = undefined;
-        const n = try d.add(gpa, .pixel, std.fmt.bufPrint(&name, "Frame {}", .{r.count}) catch unreachable);
+        const n = try d.add(gpa, .pixel, std.fmt.bufPrint(&name, "{s} {}", .{ doc.word("Frame"), r.count }) catch unreachable);
         // Browsers show frames without a useful time for this long.
         n.delay = if (r.delay < 20) 100 else r.delay;
         n.visible = r.count == 1;
@@ -235,7 +235,7 @@ pub fn load(gpa: Allocator, b: []const u8) doc.Error!doc.Document {
     }
     if (d.nodes.items.len == 1) {
         d.nodes.items[0].delay = 0;
-        try d.nodes.items[0].setName(gpa, "Background");
+        try d.nodes.items[0].setName(gpa, doc.word("Background"));
     }
     d.active = d.nodes.items[0].id;
     return d;

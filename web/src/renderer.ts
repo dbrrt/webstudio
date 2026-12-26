@@ -1,5 +1,6 @@
 import { baseOf, MODES, PLANE, type Doc, type Engine, type Layer, type Settings, type Tile } from "./engine.ts";
 import { COMBINE_FRAGMENT, FULL_VERTEX, PRESENT_FRAGMENT, TILE_FRAGMENT, TILE_VERTEX } from "./shaders.ts";
+import { tr } from "./i18n.ts";
 
 const SIZE = 256;
 /** Milliseconds without zooming before the sharp image is made. */
@@ -115,7 +116,7 @@ export class Renderer {
 
   constructor(readonly canvas: HTMLCanvasElement, readonly engine: Engine, onRestore: () => void) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" });
-    if (!gl) throw new Error("WebStudio needs WebGL2, which this browser does not offer or has turned off.");
+    if (!gl) throw new Error(tr("WebStudio needs WebGL2, which this browser does not offer or has turned off."));
     this.#gl = gl;
     canvas.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();

@@ -353,7 +353,7 @@ fn createDocument(gpa: Allocator, s: *Session, p: NewDocument) doc.Error!void {
     try doc.checkSize(p.width, p.height);
     var d: Document = .{ .w = p.width, .h = p.height };
     errdefer d.deinit(gpa);
-    const n = try d.add(gpa, .pixel, "Background");
+    const n = try d.add(gpa, .pixel, doc.word("Background"));
     if (p.background) |c| try paint.fill(gpa, &d, .{ .layer = n.id, .color = c }, null);
     const name = p.name;
     const owned = d;
@@ -799,28 +799,28 @@ fn deleteVersion(gpa: Allocator, d: *Document, p: Name) doc.Error!void {
 
 fn addLayer(gpa: Allocator, d: *Document, _: None) doc.Error!void {
     var buf: [32]u8 = undefined;
-    _ = try d.add(gpa, .pixel, std.fmt.bufPrint(&buf, "Layer {d}", .{d.next_id}) catch unreachable);
+    _ = try d.add(gpa, .pixel, std.fmt.bufPrint(&buf, "{s} {d}", .{ doc.word("Layer"), d.next_id }) catch unreachable);
 }
 
 fn addAdjustment(gpa: Allocator, d: *Document, p: AddAdjustment) doc.Error!void {
     const a = try parseSettings(p.settings);
     if (a == .lookup) return error.InvalidParams; // needs a table
     const n = try d.add(gpa, .adjustment, switch (a) {
-        .levels => "Levels",
-        .curves => "Curves",
-        .hue_saturation => "Hue and saturation",
-        .brightness_contrast => "Brightness and contrast",
-        .invert => "Invert",
-        .threshold => "Threshold",
-        .posterize => "Posterize",
-        .exposure => "Exposure",
-        .vibrance => "Vibrance",
-        .temperature => "Warmth and tint",
-        .photo_filter => "Photo filter",
-        .color_balance => "Color balance",
-        .black_white => "Black and white",
-        .channel_mixer => "Channel mixer",
-        .gradient_map => "Gradient map",
+        .levels => doc.word("Levels"),
+        .curves => doc.word("Curves"),
+        .hue_saturation => doc.word("Hue and saturation"),
+        .brightness_contrast => doc.word("Brightness and contrast"),
+        .invert => doc.word("Invert"),
+        .threshold => doc.word("Threshold"),
+        .posterize => doc.word("Posterize"),
+        .exposure => doc.word("Exposure"),
+        .vibrance => doc.word("Vibrance"),
+        .temperature => doc.word("Warmth and tint"),
+        .photo_filter => doc.word("Photo filter"),
+        .color_balance => doc.word("Color balance"),
+        .black_white => doc.word("Black and white"),
+        .channel_mixer => doc.word("Channel mixer"),
+        .gradient_map => doc.word("Gradient map"),
         .lookup => unreachable,
     });
     n.adjustment = a;
@@ -904,9 +904,9 @@ fn addAutomatic(gpa: Allocator, d: *Document, p: Automatic) doc.Error!void {
         },
     }
     const n = try d.add(gpa, .adjustment, switch (p.kind) {
-        .levels => "Automatic levels",
-        .contrast => "Automatic contrast",
-        .color => "Automatic color",
+        .levels => doc.word("Automatic levels"),
+        .contrast => doc.word("Automatic contrast"),
+        .color => doc.word("Automatic color"),
     });
     n.adjustment = .{ .levels = l };
     if (d.selection != null) try maskFromSelection(gpa, d, n);
@@ -940,7 +940,7 @@ fn matchColors(gpa: Allocator, d: *Document, p: MatchColors) doc.Error!void {
         o.* = adj.Curve.of(&.{ .{ .x = @floatCast(lo), .y = at(lo, a, b, slope) }, .{ .x = @floatCast(hi), .y = at(hi, a, b, slope) } }).?;
     }
     d.active = p.id;
-    const n = try d.add(gpa, .adjustment, "Matched colors");
+    const n = try d.add(gpa, .adjustment, doc.word("Matched colors"));
     n.adjustment = .{ .curves = c };
     n.clip = true;
     if (d.selection != null) try maskFromSelection(gpa, d, n);
@@ -1104,7 +1104,7 @@ fn groupLayer(gpa: Allocator, d: *Document, p: Group) doc.Error!void {
         if (d.inside(id, p.id) or d.inside(p.id, id)) return error.InvalidParams;
     }
     d.active = p.id;
-    const g = try d.add(gpa, .group, "Group");
+    const g = try d.add(gpa, .group, doc.word("Group"));
     // The group takes the layer's place among those clipped to each other.
     const n = try d.node(p.id);
     g.clip = n.clip;
@@ -1294,9 +1294,9 @@ fn replaceSource(gpa: Allocator, d: *Document, id: u32, what: @FieldType(source.
 /// Covers the canvas, or shows in the selection only.
 fn addFill(gpa: Allocator, d: *Document, p: AddFill) doc.Error!void {
     const n = try d.add(gpa, .pixel, switch (p.fill.kind) {
-        .solid => "Color fill",
-        .gradient => "Gradient fill",
-        .pattern => "Pattern fill",
+        .solid => doc.word("Color fill"),
+        .gradient => doc.word("Gradient fill"),
+        .pattern => doc.word("Pattern fill"),
     });
     try putFill(gpa, n, .{}, p.fill, p.pattern);
     if (d.selection != null) try maskFromSelection(gpa, d, n);
@@ -1336,13 +1336,13 @@ fn putFill(gpa: Allocator, n: *doc.Node, matrix: transform.Matrix, fill_: source
 
 fn addShape(gpa: Allocator, d: *Document, p: AddShape) doc.Error!void {
     try addSource(gpa, d, switch (p.shape.kind) {
-        .rectangle => "Box",
-        .ellipse => "Oval",
-        .line => "Line",
-        .polygon => "Polygon",
-        .star => "Star",
-        .arrow => "Arrow",
-        .path => "Path",
+        .rectangle => doc.word("Box"),
+        .ellipse => doc.word("Oval"),
+        .line => doc.word("Line"),
+        .polygon => doc.word("Polygon"),
+        .star => doc.word("Star"),
+        .arrow => doc.word("Arrow"),
+        .path => doc.word("Path"),
     }, p.x, p.y, .{ .shape = p.shape });
 }
 
@@ -1430,7 +1430,7 @@ fn combineShapes(gpa: Allocator, d: *Document, p: CombineShapes) doc.Error!void 
 }
 
 fn addText(gpa: Allocator, d: *Document, p: AddText) doc.Error!void {
-    try addSource(gpa, d, "Text", p.x, p.y, .{ .text = p.text });
+    try addSource(gpa, d, doc.word("Text"), p.x, p.y, .{ .text = p.text });
 }
 
 fn setText(gpa: Allocator, d: *Document, p: SetText) doc.Error!void {

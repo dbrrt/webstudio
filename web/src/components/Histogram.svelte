@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { App } from "../app.svelte.ts";
   import type { Doc } from "../engine.ts";
+  import { language, tr } from "../i18n.ts";
   let { app, doc }: { app: App; doc: Doc } = $props();
 
   const SIZE = 256;
@@ -41,8 +42,8 @@
     <svg class="histogram" viewBox="0 0 255 100" preserveAspectRatio="none" aria-hidden="true">
       {#each ["red", "green", "blue", "light"] as name, c (name)}<path class={name} d={area(c)} />{/each}
     </svg>
-    <p class="numbers">{total.toLocaleString("en")} pixels. Average {Math.round(mean)} of 255.</p>
+    <p class="numbers">{tr`${total.toLocaleString(language)} pixels. Average ${Math.round(mean)} of 255.`}</p>
   {:else}
-    <p class="note">Counting…</p>
+    <p class="note">{tr("Counting…")}</p>
   {/if}
 </div>

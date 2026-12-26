@@ -6,48 +6,49 @@ import type { Hold } from "./aids.svelte.ts";
 import { straight } from "./aids.ts";
 import type { Box } from "./handles.ts";
 import type { Icon } from "./icons.ts";
+import { tr } from "./i18n.ts";
 
 /** In the order of the tool strip; a new group starts at each `apart`. */
 export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; apart?: true }[] = [
-  { name: "move", label: "Move", key: "v", icon: "move" },
-  { name: "transform", label: "Transform", icon: "transform" },
-  { name: "rectangle", label: "Box", key: "m", icon: "rectangle", apart: true },
-  { name: "ellipse", label: "Oval", key: "o", icon: "ellipse" },
-  { name: "lasso", label: "Lasso", key: "l", icon: "lasso" },
-  { name: "polygon", label: "Polygon", icon: "polygon" },
-  { name: "magnetic", label: "Magnetic", icon: "magnetic" },
-  { name: "quick", label: "Quick select", icon: "quick" },
-  { name: "similar", label: "Similar", key: "w", icon: "similar" },
-  { name: "crop", label: "Crop", key: "c", icon: "crop", apart: true },
-  { name: "picker", label: "Pick", key: "i", icon: "picker" },
-  { name: "measure", label: "Measure", icon: "measure" },
-  { name: "slice", label: "Slice", icon: "slice" },
-  { name: "brush", label: "Paint", key: "b", icon: "brush", apart: true },
-  { name: "pencil", label: "Pencil", key: "f", icon: "pencil" },
-  { name: "eraser", label: "Erase", key: "e", icon: "eraser" },
-  { name: "fill", label: "Fill", key: "g", icon: "fill" },
-  { name: "gradient", label: "Gradient", key: "a", icon: "gradient" },
-  { name: "clone", label: "Clone", key: "s", icon: "clone", apart: true },
-  { name: "heal", label: "Heal", key: "j", icon: "heal" },
-  { name: "dodge", label: "Lighten", key: "k", icon: "dodge" },
-  { name: "burn", label: "Darken", key: "q", icon: "burn" },
-  { name: "blur", label: "Blur", key: "r", icon: "blur" },
-  { name: "sharpen", label: "Sharpen", key: "p", icon: "sharpen" },
-  { name: "smudge", label: "Smudge", icon: "smudge" },
-  { name: "recolor", label: "Replace color", icon: "recolor" },
-  { name: "history", label: "Bring back", icon: "history" },
-  { name: "pattern", label: "Paint pattern", icon: "pattern" },
-  { name: "wipe", label: "Erase color", icon: "wipe" },
-  { name: "text", label: "Text", key: "t", icon: "text", apart: true },
-  { name: "box", label: "Draw box", key: "u", icon: "box" },
-  { name: "oval", label: "Draw oval", key: "y", icon: "oval" },
-  { name: "line", label: "Draw line", key: "n", icon: "line" },
-  { name: "sided", label: "Draw polygon", icon: "sided" },
-  { name: "star", label: "Draw star", icon: "star" },
-  { name: "arrow", label: "Draw arrow", icon: "arrow" },
-  { name: "pen", label: "Draw path", icon: "pen" },
-  { name: "hand", label: "Pan", key: "h", icon: "hand", apart: true },
-  { name: "turn", label: "Turn view", icon: "turn" },
+  { name: "move", label: tr("Move"), key: "v", icon: "move" },
+  { name: "transform", label: tr("Transform"), icon: "transform" },
+  { name: "rectangle", label: tr("Box"), key: "m", icon: "rectangle", apart: true },
+  { name: "ellipse", label: tr("Oval"), key: "o", icon: "ellipse" },
+  { name: "lasso", label: tr("Lasso"), key: "l", icon: "lasso" },
+  { name: "polygon", label: tr("Polygon"), icon: "polygon" },
+  { name: "magnetic", label: tr("Magnetic"), icon: "magnetic" },
+  { name: "quick", label: tr("Quick select"), icon: "quick" },
+  { name: "similar", label: tr("Similar"), key: "w", icon: "similar" },
+  { name: "crop", label: tr("Crop"), key: "c", icon: "crop", apart: true },
+  { name: "picker", label: tr("Pick"), key: "i", icon: "picker" },
+  { name: "measure", label: tr("Measure"), icon: "measure" },
+  { name: "slice", label: tr("Slice"), icon: "slice" },
+  { name: "brush", label: tr("Paint"), key: "b", icon: "brush", apart: true },
+  { name: "pencil", label: tr("Pencil"), key: "f", icon: "pencil" },
+  { name: "eraser", label: tr("Erase"), key: "e", icon: "eraser" },
+  { name: "fill", label: tr("Fill"), key: "g", icon: "fill" },
+  { name: "gradient", label: tr("Gradient"), key: "a", icon: "gradient" },
+  { name: "clone", label: tr("Clone"), key: "s", icon: "clone", apart: true },
+  { name: "heal", label: tr("Heal"), key: "j", icon: "heal" },
+  { name: "dodge", label: tr("Lighten"), key: "k", icon: "dodge" },
+  { name: "burn", label: tr("Darken"), key: "q", icon: "burn" },
+  { name: "blur", label: tr("Blur"), key: "r", icon: "blur" },
+  { name: "sharpen", label: tr("Sharpen"), key: "p", icon: "sharpen" },
+  { name: "smudge", label: tr("Smudge"), icon: "smudge" },
+  { name: "recolor", label: tr("Replace color"), icon: "recolor" },
+  { name: "history", label: tr("Bring back"), icon: "history" },
+  { name: "pattern", label: tr("Paint pattern"), icon: "pattern" },
+  { name: "wipe", label: tr("Erase color"), icon: "wipe" },
+  { name: "text", label: tr("Text"), key: "t", icon: "text", apart: true },
+  { name: "box", label: tr("Draw box"), key: "u", icon: "box" },
+  { name: "oval", label: tr("Draw oval"), key: "y", icon: "oval" },
+  { name: "line", label: tr("Draw line"), key: "n", icon: "line" },
+  { name: "sided", label: tr("Draw polygon"), icon: "sided" },
+  { name: "star", label: tr("Draw star"), icon: "star" },
+  { name: "arrow", label: tr("Draw arrow"), icon: "arrow" },
+  { name: "pen", label: tr("Draw path"), icon: "pen" },
+  { name: "hand", label: tr("Pan"), key: "h", icon: "hand", apart: true },
+  { name: "turn", label: tr("Turn view"), icon: "turn" },
 ];
 
 /** Tools that work along a stroke, and what each stroke does. */
@@ -73,7 +74,7 @@ export function newShape(app: App, kind: Shape["kind"], width: number, height: n
 export async function addText(app: App, x: number, y: number, width = 0): Promise<void> {
   await app.loadFonts();
   const { color, textSize: size } = app.options;
-  if (!app.doc || !app.run("layer.add_text", { x, y, text: { text: "Text", font: DEFAULT_FONT, size, color, width } })) return;
+  if (!app.doc || !app.run("layer.add_text", { x, y, text: { text: tr("Text"), font: DEFAULT_FONT, size, color, width } })) return;
   app.panels.properties = true;
   app.editText++;
 }
@@ -266,7 +267,7 @@ export class Tools {
   /** Says what is missing when no pattern is chosen. */
   #pattern(): boolean {
     if (this.app.options.pattern) return true;
-    this.app.notice("Choose a pattern first. To make one, select an area and choose “Make a pattern from the selection” in the Edit menu under Brushes.");
+    this.app.notice(tr("Choose a pattern first. To make one, select an area and choose “Make a pattern from the selection” in the Edit menu under Brushes."));
     return false;
   }
 
@@ -422,7 +423,7 @@ export class Tools {
     if (tool === "hand") this.#drag = this.#pan(e);
     else if (tool === "turn") this.#drag = this.#turn(e);
     else if (tool === "measure") this.#drag = this.#measure(e);
-    else if (app.engine.changing) app.notice("Another change is still being made. Wait for it, or cancel it.");
+    else if (app.engine.changing) app.notice(tr("Another change is still being made. Wait for it, or cancel it."));
     else if (tool === "slice") this.#drag = this.#slice(e, start);
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
     else if (tool === "pen") {
@@ -433,7 +434,7 @@ export class Tools {
     } else if (tool === "quick") this.#drag = this.#quick(e, start);
     else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
     else if (tool === "transform") {
-      if (!app.layer) app.notice("Choose a layer first.");
+      if (!app.layer) app.notice(tr("Choose a layer first."));
     } else if (tool === "move") this.#drag = this.#move(start);
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
@@ -451,7 +452,7 @@ export class Tools {
         const { filling, opacity, pattern } = app.options;
         const color = app.target === "selection" ? [255, 255, 255] : app.options.color;
         if (filling === "pattern" && !this.#pattern()) return;
-        if (filling === "pattern" && app.target !== "pixels") return app.notice("Patterns work on pixels. Turn off painting on the mask or selection first.", "error");
+        if (filling === "pattern" && app.target !== "pixels") return app.notice(tr("Patterns work on pixels. Turn off painting on the mask or selection first."), "error");
         const brush = { layer: app.layer?.id ?? 0, target: app.target, color, opacity, ...(filling === "pattern" ? { effect: "pattern", pattern } : { erase: filling === "erase" }) };
         void app.change("paint.bucket", { brush, ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous });
       }
@@ -599,8 +600,8 @@ export class Tools {
       },
       end: () => {
         this.overlay.replaceChildren();
-        if (!app.layer) return app.notice("Choose a layer first.", "error");
-        if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < 1) return app.notice("Drag from where the gradient starts to where it ends.");
+        if (!app.layer) return app.notice(tr("Choose a layer first."), "error");
+        if (Math.abs(end.x - start.x) + Math.abs(end.y - start.y) < 1) return app.notice(tr("Drag from where the gradient starts to where it ends."));
         void app.change("paint.gradient", {
           brush: { layer: app.layer.id, target: app.target, color, opacity }, kind: gradient,
           from: [start.x, start.y], to: [end.x, end.y], end: fade ? color : back, end_opacity: fade ? 0 : 1,
@@ -653,7 +654,7 @@ export class Tools {
       end: () => {
         this.overlay.replaceChildren();
         const [w, h] = [b.x - a.x, b.y - a.y];
-        if (lineLike(kind) ? !w && !h : !w || !h) return app.notice("Drag to draw. To use numbers instead, choose “Add shape by numbers” in the Layer menu.");
+        if (lineLike(kind) ? !w && !h : !w || !h) return app.notice(tr("Drag to draw. To use numbers instead, choose “Add shape by numbers” in the Layer menu."));
         if (lineLike(kind)) app.run("layer.add_shape", { ...a, shape: newShape(app, kind, w, h) });
         else app.run("layer.add_shape", { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), shape: newShape(app, kind, Math.abs(w), Math.abs(h)) });
       },
@@ -665,12 +666,12 @@ export class Tools {
     const { app } = this;
     const o = app.options;
     if (!app.layer && app.target !== "selection") {
-      app.notice("Choose a layer first.", "error");
+      app.notice(tr("Choose a layer first."), "error");
       return null;
     }
     if (effect === "clone" || effect === "heal") {
       if (!app.source) {
-        app.notice("First hold Alt and click where to copy from.");
+        app.notice(tr("First hold Alt and click where to copy from."));
         return null;
       }
       const p = this.#at(e);
@@ -678,7 +679,7 @@ export class Tools {
     }
     if (effect === "pattern" && !this.#pattern()) return null;
     if (effect !== "paint" && app.target !== "pixels") {
-      app.notice("This tool works on pixels. Turn off painting on the mask or selection first.", "error");
+      app.notice(tr("This tool works on pixels. Turn off painting on the mask or selection first."), "error");
       return null;
     }
     const doc = app.doc!;

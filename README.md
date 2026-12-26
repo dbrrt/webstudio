@@ -6,13 +6,97 @@ WebGL2, and the interface is built with Svelte 5.
 
 ![A poster with mountains, a sun and a title, next to the histogram and the list of its layers](docs/editor.png)
 
-Adjustments, such as this curve, are layers of their own and can be changed at any time:
+Open a section to see more:
+
+<details>
+<summary>Adjustments as layers</summary>
+
+Adjustments, such as this curve, are layers of their own and can be changed at any time.
 
 ![A curves adjustment that adds contrast to the poster](docs/curves.png)
 
-Shapes and text stay editable. Here the pen moves the points of a mountain ridge:
+</details>
+
+<details>
+<summary>Shapes and paths</summary>
+
+Shapes and text stay editable. Here the pen moves the points of a mountain ridge.
 
 ![The pen tool with the points and handles of a path, and its settings in the panel](docs/path.png)
+
+</details>
+
+<details>
+<summary>Layer styles</summary>
+
+Shadows, glows, outlines, bevels and overlays follow the layer when it changes.
+
+![The title with a shadow, an outline and a bevel, and their settings in the panel](docs/style.png)
+
+</details>
+
+<details>
+<summary>Filters with a live preview</summary>
+
+Filters show their result while you change the settings, and stay editable afterwards.
+
+![The halftone filter on the poster, with its form open](docs/filter.png)
+
+</details>
+
+<details>
+<summary>Selections, colors and history</summary>
+
+Select by shape, by color or by edge. The history goes back to any earlier state.
+
+![A round selection around the sun, next to the navigator, history and color panels](docs/select.png)
+
+</details>
+
+<details>
+<summary>Rulers, guides and grid</summary>
+
+Layers snap to guides, the grid and the edges of other layers.
+
+![The poster with rulers, a grid and three guides](docs/guides.png)
+
+</details>
+
+<details>
+<summary>Export</summary>
+
+Save the whole image, each layer, each slice or a sheet, and keep the settings as a preset.
+
+![The export form with format, scale and file size](docs/export.png)
+
+</details>
+
+<details>
+<summary>Find any action</summary>
+
+Ctrl+K finds every action by its name and shows its keys.
+
+![A search for “sel” that lists the actions for selections](docs/find.png)
+
+</details>
+
+<details>
+<summary>Light look</summary>
+
+The editor follows the system, or stays dark or light.
+
+![The editor with light panels](docs/light.png)
+
+</details>
+
+<details>
+<summary>German</summary>
+
+The language follows the browser, or is chosen in the View menu.
+
+![The editor in German with the layer menu open](docs/german.png)
+
+</details>
 
 ## Run it
 
@@ -72,7 +156,7 @@ moon run :check :test    # everything, as bun run test does
 | `engine/src/` | Zig engine: documents, history, compositing, painting, filters, merging, shapes, text, file formats |
 | `server/` | Optional server in Zig: static files and the gRPC service |
 | `web/cli.ts` | Plays recordings on files from the command line |
-| `web/src/` | Svelte interface in `components/`, plus input, WebGL, recordings and recovery |
+| `web/src/` | Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |

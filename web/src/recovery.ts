@@ -1,5 +1,6 @@
 /** Local recovery copies in IndexedDB. Each tile is stored once, under its generation number. */
 import type { App } from "./app.svelte.ts";
+import { tr } from "./i18n.ts";
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -90,7 +91,7 @@ export class Recovery {
   #warn(): void {
     if (this.#warned) return;
     this.#warned = true;
-    this.app.notice("Recovery copies cannot be stored in this browser right now. Save your work to a file often.", "error");
+    this.app.notice(tr("Recovery copies cannot be stored in this browser right now. Save your work to a file often."), "error");
   }
 
   /** Stores the active document if it has changes, and drops copies that are no longer needed. */
@@ -148,7 +149,7 @@ export class Recovery {
   async load(copy: Copy): Promise<Uint8Array<ArrayBuffer>> {
     const store = this.#db!.transaction("tiles").objectStore("tiles");
     const tiles = await Promise.all(copy.gens.map(async (gen) => ({ gen, data: await result<Uint8Array>(store.get(`${copy.session}:${gen}`)) })));
-    if (tiles.some((t) => !t.data)) throw new Error("This recovery copy is incomplete.");
+    if (tiles.some((t) => !t.data)) throw new Error(tr("This recovery copy is incomplete."));
     return assemble(copy.manifest, tiles);
   }
 

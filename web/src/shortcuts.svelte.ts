@@ -1,6 +1,7 @@
 /** Which keys run which action. Only what a person changed is stored. */
 import type { App } from "./app.svelte.ts";
 import { assign, keysOf, type Changed } from "./shortcuts.ts";
+import { tr } from "./i18n.ts";
 
 export class Shortcuts {
   /** By action. An empty text means that the action has none. */
@@ -42,7 +43,7 @@ export class Shortcuts {
     try {
       localStorage.setItem("shortcuts", JSON.stringify(changed));
     } catch {
-      this.app.notice("This browser cannot keep the shortcuts after the page closes.", "error");
+      this.app.notice(tr("This browser cannot keep the shortcuts after the page closes."), "error");
     }
   }
 }

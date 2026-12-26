@@ -37,7 +37,10 @@ var result: []u8 = &.{};
 /// Keeps a part of the memory back while something is changed, opened or exported, so that saving still works
 /// after that did not fit. Ends with `spend`.
 fn spare() void {
-    if (in_browser) memory.hold();
+    if (!in_browser) return;
+    // Results are only valid until the next call, and a large one could lie where the reserve has to be.
+    setResult(&.{});
+    memory.hold();
 }
 
 fn spend() void {
@@ -56,6 +59,22 @@ fn setResult(bytes: []u8) void {
     result = bytes;
 }
 
+var words_memory: std.heap.ArenaAllocator = .init(gpa);
+
+fn setWords(bytes: []const u8) doc.Error!void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
+    const v = std.json.parseFromSliceLeaky(std.json.ArrayHashMap([]const u8), arena.allocator(), bytes, .{ .allocate = .alloc_always }) catch return error.InvalidParams;
+    words_memory.deinit();
+    words_memory = arena;
+    doc.words = v.map;
+}
+
+/// Sets how new layers are called in the language of the interface, as JSON with the English name first.
+export fn ws_words(ptr: ?[*]const u8, len: usize) u32 {
+    return finish(setWords(slice(ptr, len)));
+}
+
 /// Closes every document. For tests.
 pub fn reset() void {
     for (0..running.len) |i| ws_job_cancel(@intCast(i));
@@ -64,6 +83,9 @@ pub fn reset() void {
     session.deinit();
     session = .{ .gpa = gpa };
     setResult(&.{});
+    doc.words = .empty;
+    words_memory.deinit();
+    words_memory = .init(gpa);
 }
 
 fn message(e: doc.Error) []const u8 {
@@ -122,7 +144,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 16;
+    return 17;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     spare();
@@ -310,7 +332,7 @@ fn addImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8,
     var d: Document = if (as_document) .{ .w = w, .h = h, .deep = fine.len > 0 } else try (try session.open()).current().clone(gpa);
     {
         errdefer d.deinit(gpa);
-        const n = try d.add(gpa, .pixel, if (as_document) "Background" else "Image");
+        const n = try d.add(gpa, .pixel, doc.word(if (as_document) "Background" else "Image"));
         if (name.len > 0) n.setName(gpa, name) catch |e| if (e == error.OutOfMemory) return e;
         if (!as_document) {
             n.x = @divFloor(d.w - w, 2);
@@ -785,4 +807,14 @@ test "interface" {
     try std.testing.expectEqual(150, info.width);
     try std.testing.expectEqual(1, ws_command("{}", 2));
     try std.testing.expect(std.mem.indexOf(u8, result, "InvalidParams") != null);
+}
+
+test "new layers are called as in the language of the interface" {
+    defer reset();
+    const words = "{\"Layer\":\"Ebene\",\"Background\":\"Hintergrund\"}";
+    try std.testing.expectEqual(0, ws_words(words, words.len));
+    for ([_][]const u8{ "{\"name\":\"document.create\",\"params\":{\"width\":30,\"height\":20,\"background\":[10,20,30]}}", "{\"name\":\"layer.add\"}", "{\"name\":\"layer.group\",\"params\":{\"id\":2}}" }) |c| try std.testing.expectEqual(0, ws_command(c.ptr, c.len));
+    try std.testing.expectEqual(0, ws_state());
+    for ([_][]const u8{ "\"Hintergrund\"", "\"Ebene 2\"", "\"Group\"" }) |name| try std.testing.expect(std.mem.indexOf(u8, result, name) != null);
+    try std.testing.expectEqual(1, ws_words("[]", 2));
 }

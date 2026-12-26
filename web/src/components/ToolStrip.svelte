@@ -5,6 +5,7 @@
   import { TOOLS } from "../tools.ts";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
+  import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 
   /** Names the keys as well, if there are any. */
@@ -25,7 +26,7 @@
   }
 </script>
 
-<div id="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical" tabindex="-1" bind:this={strip} onkeydown={key}>
+<div id="tools" role="toolbar" aria-label={tr("Tools")} aria-orientation="vertical" tabindex="-1" bind:this={strip} onkeydown={key}>
   {#each TOOLS as t (t.name)}
     {#if t.apart}<hr />{/if}
     <button type="button" title={hint(t.label, `tool-${t.name}`)} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
@@ -33,7 +34,7 @@
     </button>
   {/each}
   <hr />
-  <input type="color" title="Main color" aria-label="Main color" value={toHex(app.options.color)} oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} />
-  <input type="color" title="Second color" aria-label="Second color" value={toHex(app.options.back)} oninput={(e) => (app.options.back = fromHex(e.currentTarget.value))} />
-  <IconButton name="swap" label={hint("Swap colors", "colors-swap")} onclick={action("colors-swap").run} />
+  <input type="color" title={tr("Main color")} aria-label={tr("Main color")} value={toHex(app.options.color)} oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} />
+  <input type="color" title={tr("Second color")} aria-label={tr("Second color")} value={toHex(app.options.back)} oninput={(e) => (app.options.back = fromHex(e.currentTarget.value))} />
+  <IconButton name="swap" label={hint(tr("Swap colors"), "colors-swap")} onclick={action("colors-swap").run} />
 </div>

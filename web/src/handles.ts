@@ -1,3 +1,4 @@
+import { tr } from "./i18n.ts";
 /** The arithmetic behind the handles that change the shape of layers. */
 export type Point = [number, number];
 export interface Box { x: number; y: number; w: number; h: number }
@@ -71,7 +72,7 @@ export function convex(p: Point[]): boolean {
 }
 
 /** Shapes to bend a layer into. `amount` goes from -1 to 1. */
-export const BENDS = { arc: "Arc", wave: "Wave", bulge: "Bulge", rise: "Rise to the right" } as const;
+export const BENDS = { arc: tr("Arc"), wave: tr("Wave"), bulge: tr("Bulge"), rise: tr("Rise to the right") } as const;
 export const BEND_PARTS = 6;
 export function bend(b: Box, kind: keyof typeof BENDS, amount: number): Point[] {
   return grid(b, BEND_PARTS, BEND_PARTS).map(([x, y]): Point => {

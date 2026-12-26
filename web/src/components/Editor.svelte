@@ -22,6 +22,7 @@
   import ToolStrip from "./ToolStrip.svelte";
   import TopBar from "./TopBar.svelte";
   import Working from "./Working.svelte";
+  import { tr } from "../i18n.ts";
   let { app }: { app: App } = $props();
 
   // svelte-ignore state_referenced_locally (the app never changes)
@@ -106,8 +107,8 @@
     if (!a) return;
     e.preventDefault();
     if (a.needs && !app.doc) return;
-    if (a.needs === "layer" && !app.layer) return app.notice("Choose a layer first.");
-    if (a.needs === "selection" && !app.doc!.selection) return app.notice("Select an area first.");
+    if (a.needs === "layer" && !app.layer) return app.notice(tr("Choose a layer first."));
+    if (a.needs === "selection" && !app.doc!.selection) return app.notice(tr("Select an area first."));
     void a.run();
   }
 
@@ -137,7 +138,7 @@
   <div id="stage" style:width={angle ? `${size[0]}px` : null} style:height={angle ? `${size[1]}px` : null} style:left={angle ? `${(width - size[0]) / 2}px` : null}
     style:top={angle ? `${(height - size[1]) / 2}px` : null} style:rotate={angle ? `${angle}deg` : null}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (keys pan the view and move layers) -->
-  <canvas id="canvas" tabindex="0" aria-label="Document" bind:this={canvas}></canvas>
+  <canvas id="canvas" tabindex="0" aria-label={tr("Document")} bind:this={canvas}></canvas>
   {#if app.doc}<Aids {app} doc={app.doc} />{/if}
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
   {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
@@ -146,21 +147,21 @@
   {#if app.doc && app.aids.rulers && !angle}<Rulers {app} {width} {height} />{/if}
   {#if !app.doc}
     <section id="start">
-      <h1>Open an image to start</h1>
-      <p>Drop a PNG, JPEG, WebP, PSD, PSB or WebStudio file here. Files stay on this device.</p>
+      <h1>{tr("Open an image to start")}</h1>
+      <p>{tr("Drop a PNG, JPEG, WebP, PSD, PSB or WebStudio file here. Files stay on this device.")}</p>
       <div class="buttons">
-        <ActionButton {app} action={action("new")} text="New document" />
-        <ActionButton {app} action={action("open")} text="Open files" primary />
+        <ActionButton {app} action={action("new")} text={tr("New document")} />
+        <ActionButton {app} action={action("open")} text={tr("Open files")} primary />
       </div>
     </section>
   {/if}
   <div id="notices">
     {#if app.working && app.dialog?.kind !== "ask"}
-      <div class="notice"><Working {app} /><button type="button" onclick={() => app.cancelChange()}>Cancel</button></div>
+      <div class="notice"><Working {app} /><button type="button" onclick={() => app.cancelChange()}>{tr("Cancel")}</button></div>
     {/if}
     {#each app.notices as n (n.id)}
       <div class={["notice", { error: n.kind === "error" }]} role={n.kind === "error" ? "alert" : "status"}>
-        <span>{n.text}</span><button type="button" onclick={() => app.dismiss(n.id)}>Dismiss</button>
+        <span>{n.text}</span><button type="button" onclick={() => app.dismiss(n.id)}>{tr("Dismiss")}</button>
       </div>
     {/each}
   </div>

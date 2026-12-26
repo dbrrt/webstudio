@@ -4,6 +4,7 @@
   import type { Point } from "../handles.ts";
   import { turnBy } from "../view.ts";
   import Slider from "./Slider.svelte";
+  import { tr } from "../i18n.ts";
   let { app, doc }: { app: App; doc: Doc } = $props();
 
   const small = $derived(Math.min(240 / doc.width, 150 / doc.height));
@@ -55,5 +56,5 @@
     <canvas width={w} height={h} bind:this={canvas}></canvas>
     <svg viewBox="0 0 {w} {h}"><polygon points={frame} /></svg>
   </div>
-  <Slider label="Zoom" value={Math.log2(zoom)} min={-4.3} max={5} step={0.1} show={(v) => `${Math.round(2 ** v * 100)}%`} set={(v) => app.zoomTo(2 ** v)} />
+  <Slider label={tr("Zoom")} value={Math.log2(zoom)} min={-4.3} max={5} step={0.1} show={(v) => `${Math.round(2 ** v * 100)}%`} set={(v) => app.zoomTo(2 ** v)} />
 </div>

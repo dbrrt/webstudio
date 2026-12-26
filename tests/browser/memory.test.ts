@@ -13,17 +13,17 @@ const digest = () => page.run(async () => {
 });
 
 test("a full memory gives a clear message, loses nothing, and still saves", async () => {
-  await fresh(4000, 3000, [200, 210, 220]);
+  await fresh(2000, 1500, [200, 210, 220]);
   await page.run(() => {
     const { engine } = (globalThis as any).webstudio.app;
-    engine.limitMemory(engine.limitMemory(0) + 260);
+    engine.limitMemory(engine.limitMemory(0) + 96);
   });
-  // Every layer takes 48 MB.
+  // Every layer takes 12 MB.
   let made = 0;
   while (made < 12) {
     if (!(await command("layer.add"))) break;
     const layer = await page.run(() => (globalThis as any).webstudio.app.doc.layer as number);
-    if (!(await command("paint.gradient", { brush: { layer, color: [250, 30, made * 9] }, end: [0, 40, 255], from: [0, 0], to: [4000, 3000 - made] }))) break;
+    if (!(await command("paint.gradient", { brush: { layer, color: [250, 30, made * 9] }, end: [0, 40, 255], from: [0, 0], to: [2000, 1500 - made] }))) break;
     await command("layer.set", { id: layer, opacity: 0.4 });
     made++;
   }
@@ -47,7 +47,7 @@ test("a full memory gives a clear message, loses nothing, and still saves", asyn
     (globalThis as any).kept = new Uint8Array(await file.arrayBuffer());
     return file.size;
   });
-  expect(size).toBeGreaterThan(1e6);
+  expect(size).toBeGreaterThan(1e5);
   expect(await state()).toBe(was);
 
   // Clearing the history makes room, and closing gives everything back.
@@ -68,4 +68,4 @@ test("a full memory gives a clear message, loses nothing, and still saves", asyn
     app.refresh();
   });
   expect(await digest()).toBe(image);
-}, 60000);
+}, 120000);

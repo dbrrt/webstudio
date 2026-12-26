@@ -3,6 +3,7 @@ import type { App } from "./app.svelte.ts";
 import type { Doc } from "./engine.ts";
 import { encodeDocument, type ImageType } from "./images.ts";
 import { grown, layers, needsFonts, parse, play, session, VERSION, type Params, type Recording, type Ref, type Step } from "./recording.ts";
+import { tr } from "./i18n.ts";
 
 interface Entry {
   /** Null for a change that cannot be recorded, which undo still has to step over. */
@@ -107,7 +108,7 @@ export class Recorder {
     try {
       localStorage.setItem("recordings", JSON.stringify(this.list));
     } catch {
-      this.app.notice("This browser cannot keep the recordings after the page closes. Save them as files to keep them.", "error");
+      this.app.notice(tr("This browser cannot keep the recordings after the page closes. Save them as files to keep them."), "error");
     }
   }
 
@@ -150,7 +151,10 @@ export class Recorder {
     const { step, missing } = stop;
     if (step > 0) app.run("history.undo");
     if (app.stops === stops)
-      app.notice(`“${r.name}” stopped at step ${step + 1} of ${r.steps.length} (${app.titles.get(r.steps[step]!.name)})${missing !== null ? ` because there is no layer named “${missing}”` : ""}. Nothing was changed.`, "error");
+      app.notice([
+        tr`“${r.name}” stopped at step ${step + 1} of ${r.steps.length} (${app.titles.get(r.steps[step]!.name)})`,
+        missing === null ? "" : tr` because there is no layer named “${missing}”`, tr(". Nothing was changed."),
+      ].join(""), "error");
     return false;
   }
 
@@ -168,7 +172,7 @@ export class Recorder {
       if (!doc || known.has(doc.id)) continue;
       try {
         if (!(await this.play(r))) continue;
-        const title = `Image ${i + 1} of ${files.length}`;
+        const title = tr`Image ${i + 1} of ${files.length}`;
         const image = await encodeDocument(app.engine, app.doc!, to.type, { ...to, progress: (part) => (app.working = { title, part: Math.floor(part * 20) * 5 }) });
         if (app.stops !== stops) break;
         save(image, `${file.name.replace(/\.[^.]*$/, "")}.${to.type === "jpeg" ? "jpg" : to.type}`);
@@ -182,6 +186,6 @@ export class Recorder {
       }
     }
     if (before && app.state.documents.some((d) => d.id === before)) app.run("document.activate", { id: before });
-    app.notice(`${good} of ${files.length} images were saved.`, good === files.length ? "info" : "error");
+    app.notice(tr`${good} of ${files.length} images were saved.`, good === files.length ? "info" : "error");
   }
 }

@@ -15,6 +15,7 @@ import { Recorder } from "./recorder.svelte.ts";
 import { Aids } from "./aids.svelte.ts";
 import type { Point } from "./handles.ts";
 import { around, MAX_ZOOM, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
+import { tr } from "./i18n.ts";
 
 /** The first one is used for new text. */
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
@@ -284,7 +285,7 @@ export class App {
   loadFonts(): Promise<void> {
     return (this.#fonts ??= Promise.all(FONTS.map(async (file) => {
       const r = await fetch(`fonts/${file}`);
-      if (!r.ok) throw new Error("The fonts could not be loaded. Check your connection and try again.");
+      if (!r.ok) throw new Error(tr("The fonts could not be loaded. Check your connection and try again."));
       this.addFont(new Uint8Array(await r.arrayBuffer()));
     })).then(() => {}, (e) => {
       this.#fonts = null;
@@ -373,7 +374,7 @@ export class App {
 
   /** Ends a stroke, which can take a while on a layer with slow filters. */
   async endStroke(keep: boolean): Promise<void> {
-    if (!(await this.#wait("Filters", (progress) => this.engine.strokeEnd(keep, progress)))) this.refresh();
+    if (!(await this.#wait(tr("Filters"), (progress) => this.engine.strokeEnd(keep, progress)))) this.refresh();
   }
 
   async #wait(title: string, work: (progress: (part: number) => void) => Promise<boolean>): Promise<boolean> {
@@ -519,30 +520,30 @@ export class App {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (/\.(ttf|otf)$/i.test(file.name)) {
-          this.notice(`You can now use the font ${this.addFont(bytes)}.`);
+          this.notice(tr`You can now use the font ${this.addFont(bytes)}.`);
           continue;
         }
         if (/\.json$/i.test(file.name)) {
           const text = new TextDecoder().decode(bytes);
           if (text.startsWith('{"webstudio_brushes"')) {
-            this.notice(`You can now use ${this.brushes.open(text).map((n) => `“${n}”`).join(", ")}, in the Brush panel.`);
+            this.notice(tr`You can now use ${this.brushes.open(text).map((n) => `“${n}”`).join(", ")}, in the Brush panel.`);
             continue;
           }
           if (text.startsWith('{"webstudio_styles"')) {
-            this.notice(`You can now use ${this.styles.open(text).map((n) => `“${n}”`).join(", ")}, in the Layer menu under Layer style.`);
+            this.notice(tr`You can now use ${this.styles.open(text).map((n) => `“${n}”`).join(", ")}, in the Layer menu under Layer style.`);
             continue;
           }
           const names = this.recorder.open(text);
-          this.notice(`You can now play ${names.map((n) => `“${n}”`).join(", ")}, in the File menu under Recordings.`);
+          this.notice(tr`You can now play ${names.map((n) => `“${n}”`).join(", ")}, in the File menu under Recordings.`);
           continue;
         }
         if (/\.gpl$/i.test(file.name)) {
           const n = this.swatches.open(new TextDecoder().decode(bytes));
           this.panels.swatches = true;
-          this.notice(n ? `${n} ${n === 1 ? "color was" : "colors were"} added to the swatches.` : "All colors of this palette are already among the swatches.");
+          this.notice(n ? n === 1 ? tr("1 color was added to the swatches.") : tr`${n} colors were added to the swatches.` : tr("All colors of this palette are already among the swatches."));
           continue;
         }
-        const name = file.name.replace(/\.[^.]*$/, "") || "Untitled";
+        const name = file.name.replace(/\.[^.]*$/, "") || tr("Untitled");
         if (/\.cube$/i.test(file.name)) {
           this.engine.command("layer.add_lookup", { name: name.slice(0, 60), text: new TextDecoder().decode(bytes) });
           this.panels.properties = true;
@@ -552,7 +553,7 @@ export class App {
         const info = this.engine.probe(bytes);
         if (info.format === "native" || info.format === "psd" || info.format === "svg" || info.format === "tiff" || info.format === "gif" || info.bits === 16) {
           const warnings = this.engine.open(bytes, name, place === "document" || !this.doc);
-          if (warnings.length) this.notice(`Some of ${file.name} could not be kept. ${warnings.join(" ")}`);
+          if (warnings.length) this.notice(tr`Some of ${file.name} could not be kept. ${warnings.join(" ")}`);
         } else {
           const px = await decode(new Blob([bytes], { type: `image/${info.format}` }));
           this.engine.addImage(px.data, px.width, px.height, name, place === "document" || !this.doc, bytes);
