@@ -23,7 +23,7 @@ test("shortcuts change, and never belong to two actions", async () => {
   expect(await label("Keys for Tool: Erase")).toBe("Keys for Tool: Erase: none");
   await press("Keys for Fit to window");
   await page.key("Q", 2 | 8);
-  expect(await label("Keys for Fit to window")).toBe("Keys for Fit to window: Ctrl+Shift+Q");
+  expect(await label("Keys for Fit to window")).toBe(`Keys for Fit to window: ${process.platform === "darwin" ? "⌘⇧Q" : "Ctrl+Shift+Q"}`);
   await page.run(() => document.querySelector<HTMLElement>(".shortcuts .primary")!.click());
   await page.wait("the end of the dialog", () => !document.querySelector("dialog"));
 

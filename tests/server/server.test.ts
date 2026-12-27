@@ -131,6 +131,12 @@ test("every built file arrives whole, with its type and security headers", async
   expect((await fetch(server.url + "fonts/LiberationSans-Bold.ttf")).headers.get("content-type")).toBe("font/ttf");
   expect((await fetch(server.url + "?x=1")).headers.get("content-type")).toBe("text/html; charset=utf-8");
   expect((await fetch(server.url + "missing.js")).status).toBe(404);
+  for (const path of ["layers/", "layers", "paths/", "paths"]) {
+    const r = await fetch(server.url + path);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await r.text()).toContain(path.startsWith("layers") ? "Layers" : "Paths");
+  }
   const head = await fetch(server.url + "engine.wasm", { method: "HEAD" });
   expect(Number(head.headers.get("content-length"))).toBe(Bun.file(join(dist, "engine.wasm")).size);
 });
@@ -179,7 +185,7 @@ for (const [name, call] of [["HTTP/2", overHttp2], ["HTTP/3", overHttp3]] as con
 
 // Bolt accepts only clients whose connection IDs are 8 bytes long. When this starts to pass, Bolt has
 // been fixed: use curl in `overHttp3`, and update the contract.
-test.skipIf(!curlHasQuic).failing("curl can call the API over HTTP/3", async () => {
+(curlHasQuic ? test.failing : test.skip)("curl can call the API over HTTP/3", async () => {
   await Bun.write(join(dir, "request"), request([]));
   const r = await Bun.$`curl --http3-only -sS --max-time 2 --cacert ${dir}/cert.pem -H ${"content-type: application/grpc"} --data-binary @${dir}/request -o /dev/null -w ${"%{http_code}"} --resolve localhost:${server.port}:127.0.0.1 https://localhost:${server.port}/webstudio.v1.Engine/State`.nothrow().quiet();
   expect(r.stdout.toString()).toBe("200");

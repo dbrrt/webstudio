@@ -6,18 +6,20 @@ import { GERMAN } from "./german.ts";
 import { keyOf, tr } from "./i18n.ts";
 
 const root = import.meta.dir;
+const web = `${root}/..`;
 const engine = `${root}/../../engine/src`;
 const TEXT = ["label", "title", "placeholder", "aria-label", "text", "alt"];
 /** Not texts: names of keys, files, fonts and errors, and the languages themselves. */
-const NOT_TEXT = /^(#version[^]*|English|Deutsch|WebStudio|Liberation.*|GIMP Palette|Columns: 0|Shader error|Program error|Color \$\{|.*\b(url|matchMedia)\(.*|:scope .*|\(?px\)?|linear-gradient.*)$/;
+const NOT_TEXT = /^(#version[^]*|English|Deutsch|WebStudio|Layers|Paths|Liberation.*|GIMP Palette|Columns: 0|Shader error|Program error|Color \$\{|.*\b(url|matchMedia)\(.*|:scope .*|\(?px\)?|linear-gradient.*)$/;
 
 interface Found { keys: Set<string>; bare: string[] }
 
 /** Every text that is translated, and those that should be. */
 async function interfaceTexts(): Promise<Found> {
   const [keys, bare] = [new Set<string>(), [] as string[]];
-  for (const file of [...new Glob("**/*.{ts,svelte}").scanSync(root)].filter((f) => !/\.test\.ts$|^(german|shaders|icons)\.ts$/.test(f))) {
-    const code = await Bun.file(`${root}/${file}`).text();
+  const files = ["src", "home", "layers", "paths"].flatMap((dir) => [...new Glob("**/*.{ts,svelte}").scanSync(`${web}/${dir}`)].map((file) => `${dir}/${file}`));
+  for (const file of files.filter((f) => !/\.test\.ts$|\/(german|shaders|icons)\.ts$/.test(f))) {
+    const code = await Bun.file(`${web}/${file}`).text();
     const tree = parse(file.endsWith(".ts") ? `<script lang="ts">\n${code}\n</script>` : code, { modern: true });
     const report = (s: string) => /\p{L}{2}/u.test(s) && !NOT_TEXT.test(s.trim()) && bare.push(`${file}: ${s.trim()}`);
     const walk = (x: any, attribute = "", wrapped = false): void => {

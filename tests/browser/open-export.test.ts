@@ -118,7 +118,7 @@ test("works offline, and sends nothing about the images", async () => {
     return r.active?.state === "activated" && (await caches.keys()).length === 1;
   });
   await server.stop();
-  await page.open(server.url);
+  await page.open(server.url + "layers/");
   await fresh(50, 50, [1, 2, 3]);
   expect(await pixel(5, 5)).toEqual([1, 2, 3, 255]);
   expect(await page.run(() => (globalThis as any).webstudio.app.engine.exportPng(1).length)).toBeGreaterThan(50);

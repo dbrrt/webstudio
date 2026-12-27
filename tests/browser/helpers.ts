@@ -5,12 +5,15 @@ export const server = new Server();
 export let chrome: Chrome;
 export let page: Page;
 
+/** The Layers editor, which the older tests still open. */
+export const layersUrl = () => `${server.url}layers/`;
+
 /** Gives a test file its own server and browser, and fails on any page error. */
-export function useBrowser(): void {
+export function useBrowser(path = "layers/"): void {
   beforeAll(async () => {
     [chrome] = await Promise.all([Chrome.start(), server.start()]);
     page = await chrome.page();
-    await page.open(server.url);
+    await page.open(server.url + path);
   });
   afterEach(() => expect(page.errors.splice(0)).toEqual([]));
   afterAll(async () => {
@@ -37,7 +40,7 @@ export async function reload(): Promise<void> {
     for (const d of [...app.state.documents]) app.run("document.close", { id: d.id });
     await recovery.store();
   });
-  await page.open(server.url);
+  await page.open(layersUrl());
 }
 
 export const command = (name: string, params: object = {}) =>

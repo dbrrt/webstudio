@@ -9,7 +9,7 @@
 </script>
 
 <header id="top">
-  <strong class="brand">{tr("WebStudio")}</strong>
+  <a class="brand" href="../">{app.kind === "paths" ? "Paths" : "Layers"}</a>
   <Menus {app} {action} />
   <IconButton name="undo" label={app.doc?.undo ? tr`Undo: ${app.doc.undo}` : tr("Undo")} disabled={!app.doc?.undo} onclick={action("undo").run} />
   <IconButton name="redo" label={app.doc?.redo ? tr`Redo: ${app.doc.redo}` : tr("Redo")} disabled={!app.doc?.redo} onclick={action("redo").run} />

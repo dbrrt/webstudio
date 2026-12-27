@@ -79,7 +79,7 @@ test("the last filter can be repeated with the same settings", async () => {
   const once = await all();
   await command("history.undo");
   await page.run(() => document.querySelector<HTMLElement>("#canvas")!.focus());
-  await page.run(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true })));
+  await page.run((mac) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "F", ctrlKey: !mac, metaKey: mac, shiftKey: true, bubbles: true })), process.platform === "darwin");
   await page.wait("the change", () => (globalThis as any).webstudio.app.doc.undo === "Add noise");
   expect(await all()).toBe(once);
 });

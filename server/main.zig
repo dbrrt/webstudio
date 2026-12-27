@@ -68,6 +68,13 @@ fn handle(req: *const bolt.Request, resp: *bolt.Response) void {
         resp.body = "Method not allowed\n";
         return;
     }
+    if (folder(req.target)) |name| {
+        resp.status = 302;
+        resp.headers_len = 0;
+        resp.setHeader("location", if (std.mem.eql(u8, name, "layers")) "layers/" else "paths/") catch {};
+        resp.body = "";
+        return;
+    }
     const path = resolve(req.target) orelse return missing(resp);
     const body = files.get(path) orelse return missing(resp);
     resp.headers_len = 0;
@@ -85,12 +92,26 @@ fn missing(resp: *bolt.Response) void {
 fn resolve(target: []const u8) ?[]const u8 {
     const end = std.mem.indexOfAny(u8, target, "?#") orelse target.len;
     if (end == 0 or target[0] != '/') return null;
-    const path = target[1..end];
+    var path = target[1..end];
+    if (path.len == 0) return "index.html";
+    // Directory URLs, with or without the slash, open that folder's page.
+    if (path[path.len - 1] == '/') path = path[0 .. path.len - 1];
     if (path.len == 0) return "index.html";
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| if (part.len == 0 or part[0] == '.') return null;
     for (path) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "/._-", c) == null) return null;
+    if (std.mem.eql(u8, path, "layers")) return "layers/index.html";
+    if (std.mem.eql(u8, path, "paths")) return "paths/index.html";
     return path;
+}
+
+/// `/layers` and `/paths` need a trailing slash, so that the page loads files from its folder.
+fn folder(target: []const u8) ?[]const u8 {
+    const end = std.mem.indexOfAny(u8, target, "?#") orelse target.len;
+    if (end < 2 or target[0] != '/') return null;
+    const path = target[1..end];
+    if (std.mem.eql(u8, path, "layers") or std.mem.eql(u8, path, "paths")) return path;
+    return null;
 }
 
 fn mime(path: []const u8) []const u8 {
@@ -107,6 +128,14 @@ test resolve {
     const t = std.testing;
     try t.expectEqualStrings("index.html", resolve("/").?);
     try t.expectEqualStrings("a/b.js", resolve("/a/b.js?x=1").?);
+    try t.expectEqualStrings("layers", folder("/layers").?);
+    try t.expectEqualStrings("paths", folder("/paths?x=1").?);
+    try t.expectEqual(null, folder("/layers/"));
+    try t.expectEqualStrings("layers/index.html", resolve("/layers").?);
+    try t.expectEqualStrings("layers/index.html", resolve("/layers/").?);
+    try t.expectEqualStrings("paths/index.html", resolve("/paths").?);
+    try t.expectEqualStrings("paths/index.html", resolve("/paths/").?);
+    try t.expectEqualStrings("layers/index.html", resolve("/layers/index.html").?);
     for ([_][]const u8{ "/../x", "/a/../x", "//etc", "/%2e%2e/x", "/.git/config", "x", "", "/a\\b" }) |bad|
         try t.expectEqual(null, resolve(bad));
 }

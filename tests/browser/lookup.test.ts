@@ -41,7 +41,7 @@ test("a table comes back after the tab is killed", async () => {
   await page.run(() => (globalThis as any).webstudio.recovery.store());
   await chrome.kill(page);
   await setPage(await chrome.page());
-  await page.open(server.url);
+  await page.open(server.url + "layers/");
   await page.wait("the offer", () => document.querySelector("dialog")?.textContent?.includes("Recover unsaved work?"));
   await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
   await page.wait("the document", () => (globalThis as any).webstudio.app.doc?.layers.length === 2);

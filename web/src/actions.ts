@@ -2,7 +2,7 @@
 import type { App, Field, Question, Values } from "./app.svelte.ts";
 import { START } from "./brushes.svelte.ts";
 import { bend, BENDS, BEND_PARTS } from "./handles.ts";
-import { addText, newShape, TOOLS } from "./tools.ts";
+import { addText, newShape, toolsOf } from "./tools.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
 import { LABELS, baseOf, EngineError, type Guide, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
@@ -24,7 +24,11 @@ export interface Action {
 export const MAC = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform);
 
 export function showKeys(keys: string): string {
-  return keys.replace("Mod", MAC ? "⌘" : "Ctrl").replace("Shift", MAC ? "⇧" : "Shift").replaceAll("+", MAC ? "" : "+");
+  if (!MAC) return keys.replace("Mod", "Ctrl");
+  // The plus key is also the separator, so a shortcut that is only “+” must stay visible.
+  const plus = keys === "+" || keys.endsWith("++");
+  const body = plus ? keys.slice(0, -1) : keys;
+  return body.replace("Mod", "⌘").replace("Shift", "⇧").replaceAll("+", "") + (plus ? "+" : "");
 }
 
 export function matches(e: KeyboardEvent, keys: string): boolean {
@@ -949,7 +953,7 @@ export function actions(app: App): Action[] {
       id: `panel-${p}`, title: tr`${named(p)} panel`, needs: "document",
       on: () => app.panels[p], run: () => (app.panels[p] = !app.panels[p]),
     })),
-    ...TOOLS.map((t): Action => ({ id: `tool-${t.name}`, title: tr`Tool: ${t.label}`, ...(t.key ? { keys: t.key.toUpperCase() } : {}), run: () => (app.tool = t.name) })),
+    ...toolsOf(app).map((t): Action => ({ id: `tool-${t.name}`, title: tr`Tool: ${t.label}`, ...(t.key ? { keys: t.key.toUpperCase() } : {}), run: () => (app.tool = t.name) })),
   ];
   // The keys are looked up each time, because a person can change them.
   for (const a of all) {

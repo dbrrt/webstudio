@@ -4,7 +4,7 @@
   import { measured } from "../aids.ts";
   import { fromHex, toHex } from "../color.ts";
   import type { Point } from "../handles.ts";
-  import { STROKES, TOOLS } from "../tools.ts";
+  import { STROKES, toolsOf } from "../tools.ts";
   import ActionButton from "./ActionButton.svelte";
   import Slider from "./Slider.svelte";
   import { digits, tr } from "../i18n.ts";
@@ -25,7 +25,7 @@
 </script>
 
 <div id="options" role="toolbar" aria-label={tr("Tool options")}>
-  <strong>{TOOLS.find((x) => x.name === t)!.label}</strong>
+  <strong>{toolsOf(app).find((x) => x.name === t)!.label}</strong>
   {#if t === "brush" || t === "pencil" || t === "recolor" || (t === "fill" && o.filling === "color") || t === "picker" || t === "text"}
     <label class="swatch"><span>{tr("Color")}</span><input type="color" value={toHex(o.color)} aria-label={tr("Color")} oninput={(e) => (app.options.color = fromHex(e.currentTarget.value))} /></label>
   {/if}

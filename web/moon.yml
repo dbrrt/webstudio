@@ -21,6 +21,9 @@ fileGroups:
   sources:
     - src/**/*
     - public/**/*
+    - home/**/*
+    - layers/**/*
+    - paths/**/*
     - '*.ts'
     - fonts-license.txt
     - /package.json

@@ -135,7 +135,7 @@ test("filters come back from a file and from a recovery copy", async () => {
   const [top, low] = [await pixel(50, 20), await pixel(50, 80)];
   await chrome.kill(page);
   await setPage(await chrome.page());
-  await page.open(server.url);
+  await page.open(server.url + "layers/");
   await page.wait("the offer", () => document.querySelector("dialog")?.textContent?.includes("Recover unsaved work?"));
   await page.run(() => document.querySelector<HTMLElement>("dialog [type=submit]")!.click());
   await page.wait("the document", () => (globalThis as any).webstudio.app.doc?.layers[0].filter_mask);

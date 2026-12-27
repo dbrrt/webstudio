@@ -51,6 +51,22 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "turn", label: tr("Turn view"), icon: "turn" },
 ];
 
+/** Paths keeps the vector tools, with object selection apart from point selection. */
+export const PATH_TOOLS: typeof TOOLS = [
+  { name: "select", label: tr("Selection"), key: "v", icon: "move" },
+  { name: "direct", label: tr("Direct Selection"), key: "a", icon: "pen" },
+  { name: "pen", label: tr("Pen"), key: "p", icon: "pen", apart: true },
+  { name: "box", label: tr("Rectangle"), key: "u", icon: "box" },
+  { name: "oval", label: tr("Ellipse"), key: "y", icon: "oval" },
+  { name: "sided", label: tr("Polygon"), icon: "sided" },
+  { name: "star", label: tr("Star"), icon: "star" },
+  { name: "line", label: tr("Line"), key: "n", icon: "line" },
+  { name: "text", label: tr("Type"), key: "t", icon: "text" },
+  { name: "hand", label: tr("Hand"), key: "h", icon: "hand", apart: true },
+];
+
+export const toolsOf = (app: App) => (app.kind === "paths" ? PATH_TOOLS : TOOLS);
+
 /** Tools that work along a stroke, and what each stroke does. */
 export const STROKES: Partial<Record<ToolName, Effect>> = {
   brush: "paint", pencil: "paint", eraser: "paint", clone: "clone", heal: "heal", dodge: "dodge", burn: "burn", blur: "blur", sharpen: "sharpen",
@@ -440,6 +456,7 @@ export class Tools {
     else if (app.engine.changing) app.notice(tr("Another change is still being made. Wait for it, or cancel it."));
     else if (tool === "slice") this.#drag = this.#slice(e, start);
     else if (tool === "polygon" || tool === "magnetic") this.#click(e, tool);
+    else if (tool === "direct") this.#drag = this.#direct(start);
     else if (tool === "pen") {
       const d = app.pen.down([start.x, start.y]);
       const hold = app.aids.hold();
@@ -449,7 +466,7 @@ export class Tools {
     else if ((tool === "rectangle" || tool === "ellipse" || tool === "lasso") && this.#combine(e) === "replace" && app.engine.selected(pixel.x, pixel.y)) this.#drag = this.#shift(start);
     else if (tool === "transform") {
       if (!app.layer) app.notice(tr("Choose a layer first."));
-    } else if (tool === "move") this.#drag = this.#move(start);
+    } else if (tool === "move" || tool === "select") this.#drag = this.#move(start, tool === "select");
     else if ((tool === "clone" || tool === "heal") && e.altKey) app.setSource(start.x, start.y);
     else if (STROKES[tool]) this.#drag = this.#stroke(e, tool, STROKES[tool]);
     else if (tool === "gradient") this.#drag = this.#gradient(start);
@@ -562,8 +579,53 @@ export class Tools {
     };
   }
 
-  #move(start: { x: number; y: number }): Drag | null {
+  #hit(x: number, y: number): number | null {
+    const layers = this.app.doc?.layers ?? [];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i]!;
+      if (!l.visible) continue;
+      const box = this.app.engine.extent([l.id]);
+      if (box && x >= box.x && y >= box.y && x < box.x + box.w && y < box.y + box.h) return l.id;
+    }
+    return null;
+  }
+
+  #direct(start: { x: number; y: number }): Drag | null {
     const { app } = this;
+    const id = this.#hit(start.x, start.y);
+    if (id) app.choose(id);
+    const layer = app.pen.layer;
+    if (!layer) return null;
+    const near = [...layer.shape.outlines].flatMap((o, outline) => o.nodes.map((n, node) => {
+      const p = app.pen.place([n[0], n[1]], layer);
+      return { outline, node, d: Math.hypot(p[0] - start.x, p[1] - start.y) };
+    })).sort((a, b) => a.d - b.d)[0];
+    if (!near || (near.d * app.view.scale) / app.dpr > 8) return null;
+    app.pen.spot = { outline: near.outline, node: near.node };
+    const from = layer.shape.outlines;
+    const n = from[near.outline]!.nodes[near.node]!;
+    const key = app.pen.gesture();
+    let moved = false;
+    return {
+      move: (e) => {
+        const p = this.#at(e);
+        if (!moved && Math.hypot(p.x - start.x, p.y - start.y) * app.view.scale < 2) return;
+        moved = true;
+        const was = app.pen.place([n[0], n[1]], layer);
+        const [x, y] = app.pen.back([Math.round(was[0] + p.x - start.x), Math.round(was[1] + p.y - start.y)], layer);
+        void app.pen.change({ outline: near.outline, node: near.node }, [x, y, n[2], n[3], n[4], n[5]], key, from);
+      },
+      end: () => {},
+      cancel: () => moved && void app.pen.set(from, key),
+    };
+  }
+
+  #move(start: { x: number; y: number }, pick = false): Drag | null {
+    const { app } = this;
+    if (pick) {
+      const id = this.#hit(start.x, start.y);
+      if (id) app.choose(id);
+    }
     const id = app.layer?.id;
     if (!id) return null;
     const key = `move-${++this.#serial}`;

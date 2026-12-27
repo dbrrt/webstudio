@@ -2,7 +2,7 @@
 default:
     @just --list --unsorted
 
-# Builds everything, then opens the editor in your browser. Stop with Ctrl+C.
+# Builds everything, then opens the suite in your browser. Stop with Ctrl+C.
 preview port="8080": build certificate
     #!/usr/bin/env bash
     set -euo pipefail

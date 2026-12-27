@@ -16,15 +16,18 @@ import { Aids } from "./aids.svelte.ts";
 import type { Point } from "./handles.ts";
 import { around, MAX_ZOOM, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
 import { tr } from "./i18n.ts";
+import { asset } from "./root.ts";
 
 /** The first one is used for new text. */
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
 export const DEFAULT_FONT = "Liberation Sans";
 
 export type Look = "system" | "dark" | "light";
+export type Kind = "layers" | "paths";
 
 export type ToolName = "hand" | "turn" | "measure" | "slice" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
-  | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text";
+  | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text"
+  | "select" | "direct";
 
 /** What can be saved as a brush. */
 export interface BrushOptions {
@@ -172,7 +175,7 @@ export class App {
   /** What each engine command is called. */
   readonly titles: Map<string, string>;
 
-  constructor(readonly engine: Engine) {
+  constructor(readonly engine: Engine, readonly kind: Kind = "layers") {
     this.titles = new Map(engine.commands().map((c) => [c.name, c.title]));
     this.recorder = new Recorder(this);
     this.brushes = new Brushes(this);
@@ -284,7 +287,7 @@ export class App {
   /** Loads the fonts that come with the application, the first time that text is used. */
   loadFonts(): Promise<void> {
     return (this.#fonts ??= Promise.all(FONTS.map(async (file) => {
-      const r = await fetch(`fonts/${file}`);
+      const r = await fetch(asset(`fonts/${file}`));
       if (!r.ok) throw new Error(tr("The fonts could not be loaded. Check your connection and try again."));
       this.addFont(new Uint8Array(await r.arrayBuffer()));
     })).then(() => {}, (e) => {

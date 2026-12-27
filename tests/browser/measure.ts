@@ -7,7 +7,7 @@ const server = new Server();
 const [chrome] = await Promise.all([Chrome.start(), server.start()]);
 try {
   const page = await chrome.page();
-  await page.open(server.url);
+  await page.open(server.url + "layers/");
   const report = setInterval(async () => console.error(await page.run(() => (globalThis as any).phase ?? "loading")), 5000);
   const result = await page.run(async () => {
     const { app } = (globalThis as any).webstudio;

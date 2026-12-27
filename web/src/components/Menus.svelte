@@ -2,11 +2,12 @@
   import { flushSync } from "svelte";
   import { available, showKeys, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { MENUS, type Entry } from "../menus.ts";
+  import { MENUS, PATH_MENUS, type Entry } from "../menus.ts";
   import Icon from "./Icon.svelte";
   import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 
+  const menus = $derived(app.kind === "paths" ? PATH_MENUS : MENUS);
   let open = $state(-1);
   /** The title of the open submenu. */
   let sub = $state("");
@@ -38,7 +39,7 @@
   }
 
   function toTitle(i: number, focusItem: boolean) {
-    const next = (i + MENUS.length) % MENUS.length;
+    const next = (i + menus.length) % menus.length;
     if (focusItem) return show(next, true);
     if (open >= 0) show(next);
     stop = next;
@@ -117,7 +118,7 @@
   <div class="shade" role="presentation" onpointerdown={() => show(-1)}></div>
 {/if}
 <div id="menus" role="menubar" aria-label={tr("Main menu")} tabindex="-1" bind:this={bar} onkeydown={key}>
-  {#each MENUS as m, i (m.title)}
+  {#each menus as m, i (m.title)}
     <div class="menu" role="none">
       <button type="button" role="menuitem" tabindex={stop === i ? 0 : -1} aria-haspopup="menu" aria-expanded={open === i}
         onpointermove={() => open >= 0 && open !== i && show(i)} onclick={(e) => show(open === i ? -1 : i, open !== i && e.detail === 0)}><span>{m.title}</span></button>

@@ -53,7 +53,7 @@ export class Pen {
   /** A press on the canvas. Dragging on gives the new point handles. */
   down(p: Point): { move(p: Point): void; end(): void; cancel(): void } {
     const { app } = this;
-    if (!this.draft.length && this.layer) {
+    if (!this.draft.length && this.layer && this.app.kind !== "paths") {
       const near = closest(this.layer.shape.outlines.map((o) => ({ ...o, nodes: o.nodes.map((n) => this.#moved(n)) })), p);
       if (near && (near.distance * app.view.scale) / app.dpr < 6) {
         const all = this.layer.shape.outlines;

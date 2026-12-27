@@ -2,7 +2,7 @@
   import { showKeys, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
   import { fromHex, toHex } from "../color.ts";
-  import { TOOLS } from "../tools.ts";
+  import { toolsOf } from "../tools.ts";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
   import { tr } from "../i18n.ts";
@@ -27,7 +27,7 @@
 </script>
 
 <div id="tools" role="toolbar" aria-label={tr("Tools")} aria-orientation="vertical" tabindex="-1" bind:this={strip} onkeydown={key}>
-  {#each TOOLS as t (t.name)}
+  {#each toolsOf(app) as t (t.name)}
     {#if t.apart}<hr />{/if}
     <button type="button" title={hint(t.label, `tool-${t.name}`)} aria-label={t.label} aria-pressed={app.tool === t.name} tabindex={app.tool === t.name ? 0 : -1} onclick={() => (app.tool = t.name)}>
       <Icon name={t.icon} />

@@ -1,9 +1,10 @@
 # WebStudio
 
-A layered image editor that runs entirely in the browser. Nothing to install, no account, and images
-stay on your device. The engine is written in Zig and compiled to WebAssembly, layers are drawn with
+A suite of creative apps that run entirely in the browser. Nothing to install, no account, and files
+stay on your device. The home page opens **Layers**, a layered image editor, and **Paths**, a vector
+drawing app. The engine is written in Zig and compiled to WebAssembly, layers are drawn with
 WebGL2, and the interface is built with Svelte 5. The interface talks to the engine in the page, so
-the whole editor is at [dbrrt.github.io/webstudio](https://dbrrt.github.io/webstudio/).
+the suite is at [dbrrt.github.io/webstudio](https://dbrrt.github.io/webstudio/).
 
 ![A poster with mountains, a sun and a title, next to the histogram and the list of its layers](docs/editor.png)
 
@@ -172,7 +173,7 @@ just preview     # builds, then opens http://127.0.0.1:8080
 
 Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
 
-`dist/` can be served by any static file host. The included server is optional.
+`dist/` can be served by any static file host. The included server is optional. The home page is `/`, Layers is `/layers/`, and Paths is `/paths/`.
 
 ## Edit many files at once
 
@@ -220,7 +221,8 @@ moon run :check :test    # everything, as bun run test does
 | `engine/src/` | Zig engine: documents, history, compositing, painting, filters, merging, shapes, text, file formats |
 | `server/` | Optional server in Zig: static files and the gRPC service |
 | `web/cli.ts` | Plays recordings on files from the command line |
-| `web/src/` | Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations |
+| `web/home/`, `web/layers/`, `web/paths/` | Each product: its page, icon, manifest and start file |
+| `web/src/` | Shared Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |

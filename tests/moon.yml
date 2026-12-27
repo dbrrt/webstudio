@@ -40,5 +40,9 @@ tasks:
     inputs:
       - '**/*.ts'
       - /web/src/**/*
+      - /web/home/**/*
+      - /web/layers/**/*
+      - /web/paths/**/*
+      - /web/public/**/*
     options:
       cache: false

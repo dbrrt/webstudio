@@ -29,6 +29,21 @@ const ADJUSTMENTS: Entry[] = [
   { id: "add-lookup", text: tr("Color lookup table") },
 ];
 
+export const PATH_MENUS: Menu[] = [
+  { title: tr("File"), items: list("new", "open", "-", "close", "save", "-", "export", "place") },
+  { title: tr("Edit"), items: list("undo", "redo", "clear-history") },
+  { title: tr("Object"), items: [
+    ...list("text-add", "shape-add"),
+    { title: tr("Shapes"), items: [{ id: "shape-join", text: tr("Join") }, { id: "shape-subtract", text: tr("Cut out") }, { id: "shape-intersect", text: tr("Overlap only") }, { id: "shape-exclude", text: tr("Without the overlap") }, "-", { id: "shape-path", text: tr("Turn into path") }] },
+    ...list("layer-duplicate", "layer-delete", "-", "rename", "toggle-visible", "-", "layer-group", "layer-out"),
+  ] },
+  { title: tr("View"), items: [...list("zoom-in", "zoom-out", "zoom-fit", "zoom-100", "-"),
+    { title: tr("Appearance"), items: [{ id: "look-system", text: tr("Like the system") }, { id: "look-dark", text: tr("Dark") }, { id: "look-light", text: tr("Light") }] },
+    { title: tr("Language"), items: [{ id: "language-own", text: tr("Like the browser") }, { id: "language-en", text: "English" }, { id: "language-de", text: "Deutsch" }] },
+  ] },
+  { title: tr("Help"), items: list("find") },
+];
+
 export const MENUS: Menu[] = [
   { title: tr("File"), items: [
     ...list("new", "open", "-", "close", "save", "-", "export", "place", "-"),

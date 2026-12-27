@@ -1,13 +1,15 @@
 import { flushSync, mount } from "svelte";
 import { actions } from "./actions.ts";
-import { App } from "./app.svelte.ts";
+import { App, type Kind } from "./app.svelte.ts";
 import Editor from "./components/Editor.svelte";
 import { Engine } from "./engine.ts";
 import { Recovery, type Copy } from "./recovery.ts";
 import { language, tr } from "./i18n.ts";
+import { asset } from "./root.ts";
 
-async function start(): Promise<void> {
+export async function start(kind: Kind): Promise<void> {
   document.documentElement.lang = language;
+  document.title = kind === "paths" ? "Paths" : "Layers";
   const missing = [
     [typeof WebAssembly === "object", "WebAssembly"],
     [typeof OffscreenCanvas === "function", "OffscreenCanvas"],
@@ -17,17 +19,19 @@ async function start(): Promise<void> {
   ].filter(([ok]) => !ok).map(([, what]) => what);
   if (missing.length) throw new Error(tr`This browser lacks something WebStudio needs, or has it turned off: ${missing.join(", ")}. Update it, or try another one.`);
 
-  const response = await fetch("engine.wasm");
+  const response = await fetch(asset("engine.wasm"));
   if (!response.ok) throw new Error(tr("The engine could not be loaded. Check your connection and reload the page."));
-  const app = new App(await Engine.load(await response.arrayBuffer()));
+  const app = new App(await Engine.load(await response.arrayBuffer()), kind);
+  if (kind === "paths") app.tool = "select";
   mount(Editor, { target: document.body, props: { app } });
   flushSync();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => app.notice(tr("Offline use is not available in this browser right now.")));
 
   const recovery = new Recovery(app);
   Object.assign(globalThis, { webstudio: { app, recovery, actions: actions(app) } });
   const copies = await recovery.start();
+  if (kind === "paths" && !app.doc) app.run("document.create", { width: 1600, height: 1200, background: [255, 255, 255], name: tr("Untitled") });
   document.documentElement.dataset.ready = "true";
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register(asset("sw.js")).catch(() => app.notice(tr("Offline use is not available in this browser right now.")));
   if (copies.length) await offer(app, recovery, copies);
 }
 
@@ -45,7 +49,6 @@ async function offer(app: App, recovery: Recovery, copies: Copy[]): Promise<void
       if (v.what === "open") {
         app.engine.open(await recovery.load(c), c.name);
         app.refresh();
-        // It exists nowhere else yet, so it counts as unsaved.
         app.saved.set(app.doc!.id, -1);
         await recovery.store();
       }
@@ -57,7 +60,7 @@ async function offer(app: App, recovery: Recovery, copies: Copy[]): Promise<void
   await recovery.remove(finished);
 }
 
-start().catch((e) => {
+export function fail(e: unknown): void {
   console.error(e);
   const box = document.createElement("section");
   box.id = "start";
@@ -67,4 +70,4 @@ start().catch((e) => {
   text.textContent = e instanceof Error ? e.message : String(e);
   box.append(title, text);
   document.body.replaceChildren(box);
-});
+}

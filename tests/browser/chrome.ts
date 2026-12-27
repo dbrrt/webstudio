@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "../..");
+/** Tests name the shortcut modifier as Control. On a Mac the editor listens for Command. */
+const mod = (modifiers: number) => (process.platform === "darwin" && modifiers & 2 ? (modifiers & ~2) | 4 : modifiers);
 
 async function until<T>(what: string, f: () => T | Promise<T>, ms = 15000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
@@ -89,14 +91,14 @@ export class Page {
     await this.ready();
   }
   async ready(): Promise<void> {
-    await until("the editor", () => this.run(() => document.documentElement.dataset.ready === "true" && !!document.querySelector("#tools button")));
+    await until("the page", () => this.run(() => document.documentElement.dataset.ready === "true" && (!!document.querySelector("#tools button") || !!document.querySelector("#apps a"))));
   }
   wait(what: string, f: () => unknown): Promise<unknown> {
     return until(what, () => this.run(f));
   }
 
   async mouse(type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number, modifiers = 0): Promise<void> {
-    await this.send("Input.dispatchMouseEvent", { type, x, y, modifiers, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    await this.send("Input.dispatchMouseEvent", { type, x, y, modifiers: mod(modifiers), button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   }
   /** Drags through points given in document pixels. */
   async drag(points: [number, number][], modifiers = 0): Promise<void> {
@@ -111,7 +113,7 @@ export class Page {
   }
   async key(key: string, modifiers = 0): Promise<void> {
     const code = key.length === 1 ? key.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[key];
-    const base = { key, modifiers, windowsVirtualKeyCode: code };
+    const base = { key, modifiers: mod(modifiers), windowsVirtualKeyCode: code };
     await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, ...(key === "Enter" ? { text: "\r" } : {}) });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   }

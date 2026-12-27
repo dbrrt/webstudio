@@ -99,7 +99,7 @@
       e.preventDefault();
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
       if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
-      else if ((app.tool === "move" || app.tool === "transform") && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
+      else if ((app.tool === "move" || app.tool === "select" || app.tool === "transform") && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
       else app.pan(dx * 40, dy * 40);
       return;
     }
@@ -142,13 +142,13 @@
   {#if app.doc}<Aids {app} doc={app.doc} />{/if}
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
   {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
-  {#if app.doc && app.tool === "pen"}{#key app.doc.id}<PathEditor {app} />{/key}{/if}
+  {#if app.doc && (app.tool === "pen" || app.tool === "direct")}{#key app.doc.id}<PathEditor {app} />{/key}{/if}
   </div>
   {#if app.doc && app.aids.rulers && !angle}<Rulers {app} {width} {height} />{/if}
   {#if !app.doc}
     <section id="start">
-      <h1>{tr("Open an image to start")}</h1>
-      <p>{tr("Drop a PNG, JPEG, WebP, PSD, PSB or WebStudio file here. Files stay on this device.")}</p>
+      <h1>{app.kind === "paths" ? tr("Draw a shape to start") : tr("Open an image to start")}</h1>
+      <p>{app.kind === "paths" ? tr("Drop an SVG or WebStudio file here. Files stay on this device.") : tr("Drop a PNG, JPEG, WebP, PSD, PSB or WebStudio file here. Files stay on this device.")}</p>
       <div class="buttons">
         <ActionButton {app} action={action("new")} text={tr("New document")} />
         <ActionButton {app} action={action("open")} text={tr("Open files")} primary />
