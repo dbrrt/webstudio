@@ -6,6 +6,8 @@ icon: sliders-horizontal
 
 ![SoundFool Mix with channel strips for the demo song](/soundfool/mix.png)
 
+![Mix with Gain on the Drums insert](/soundfool/insert.png)
+
 The Mix view shows one strip per track. Arrange also keeps volume, balance, mute, solo, and arm on each track header.
 
 | Control | Range | What it does |

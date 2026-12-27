@@ -6,6 +6,10 @@ icon: audio-waveform
 
 **Arrange** shows track controls beside the timeline. Each header has mute, solo, arm, volume, and balance. Volume is in decibels, from −60 to +12, in steps of 0.5. Balance moves the track from left to right, from −1 to 1.
 
+![Arrange with the demo song, clip waveforms, and the Keys notes](/soundfool/arrange.png)
+
+![A Kick clip selected on the Drums track](/soundfool/clip.png)
+
 ## Timeline
 
 The session overview sits above the timeline. Click it to seek. The time ruler seeks as well. Click a lane to choose that track and seek. Zoom in and zoom out change how wide a second is.

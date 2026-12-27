@@ -6,6 +6,10 @@ icon: play
 
 The transport sits under the editor. **Play** starts from the playhead. **Stop** ends playback. **Return** stops and moves the playhead to the start. Space toggles play and stop, unless a text field has the focus. The meters show the mix output. The time readout shows the playhead. Playback stops when the playhead reaches the end of the session.
 
+![The transport under Arrange, with Play, Stop, Return, and Record](/soundfool/arrange.png)
+
+![A selected clip, ready to split or delete](/soundfool/clip.png)
+
 ## Record
 
 **Record** asks for the microphone. **Stop recording** ends the take, writes `Take.wav`, and places it on an audio track at the playhead. The new file appears in Files.

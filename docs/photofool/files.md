@@ -8,6 +8,8 @@ icon: folder-open
 
 **Save document** (`Ctrl+S` or `⌘S`) writes a `.webstudio` file named after the document. **Export** (`Ctrl+E` or `⌘E`) writes a picture or a layered PSD.
 
+![The New document form, with name, size, and background](/photofool/new.png)
+
 ## Layered documents
 
 These keep layers.

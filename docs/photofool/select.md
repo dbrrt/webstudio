@@ -6,6 +6,8 @@ icon: square-dashed
 
 A selection limits paint, fill, filters, and crop. The marching outline shows what is selected.
 
+![An oval selection around the sun, with Navigator and History open](/photofool/select.png)
+
 ## Make a selection
 
 | Action | Keys or menu | What it does |

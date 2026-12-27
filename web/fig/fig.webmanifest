@@ -1,0 +1,1 @@
+{ "name": "FigFool", "short_name": "FigFool", "start_url": "./", "display": "standalone", "background_color": "#35383b", "theme_color": "#232528", "icons": [{ "src": "fig.svg", "sizes": "any", "type": "image/svg+xml" }] }

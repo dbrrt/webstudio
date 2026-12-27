@@ -8,6 +8,12 @@ Adjustments are layers of their own. Change them later, hide them, or mask them.
 
 The Curves and Levels controls sit in Properties when that layer is chosen. The Histogram panel shows the tones of the picture.
 
+![A Curves adjustment layer, with the curve in Properties](/photofool/curves.png)
+
+![A Levels adjustment layer, with black point, white point, and midtones](/photofool/levels.png)
+
+![A Hue and saturation layer, with Hue, Saturation, and Lightness](/photofool/hue.png)
+
 ## The adjustments
 
 | Adjustment | What it changes |

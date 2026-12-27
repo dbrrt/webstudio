@@ -27,6 +27,9 @@
       { "label": "PhotoFool", "href": "https://dbrrt.github.io/webstudio/layers/" },
       { "label": "VectorFool", "href": "https://dbrrt.github.io/webstudio/paths/" },
       { "label": "SoundFool", "href": "https://dbrrt.github.io/webstudio/sound/" },
+      { "label": "FilmFool", "href": "https://dbrrt.github.io/webstudio/film/" },
+      { "label": "FigFool", "href": "https://dbrrt.github.io/webstudio/fig/" },
+      { "label": "TextureFool", "href": "https://dbrrt.github.io/webstudio/texture/" },
       { "type": "github", "href": "https://github.com/dbrrt/webstudio" }
     ]
   },
@@ -106,6 +109,39 @@
           {
             "group": "Mix",
             "pages": ["soundfool/mix", "soundfool/bounce"]
+          }
+        ]
+      },
+      {
+        "product": "FilmFool",
+        "description": "Cut, grade, and export a sequence",
+        "icon": "/filmfool.svg",
+        "groups": [
+          {
+            "group": "Start",
+            "pages": ["filmfool/index", "filmfool/start", "filmfool/edit", "filmfool/color"]
+          }
+        ]
+      },
+      {
+        "product": "FigFool",
+        "description": "Lay out screens and prototypes",
+        "icon": "/figfool.svg",
+        "groups": [
+          {
+            "group": "Start",
+            "pages": ["figfool/index", "figfool/start", "figfool/layout"]
+          }
+        ]
+      },
+      {
+        "product": "TextureFool",
+        "description": "Paint materials onto a mesh",
+        "icon": "/texturefool.svg",
+        "groups": [
+          {
+            "group": "Start",
+            "pages": ["texturefool/index", "texturefool/start", "texturefool/paint"]
           }
         ]
       }

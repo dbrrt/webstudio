@@ -4,7 +4,9 @@ description: Open a product, make a first edit, and keep the work on this device
 icon: play
 ---
 
-The suite home page lists PhotoFool, VectorFool, and SoundFool. Pick the product that matches the work. Files stay in the browser until you save or export them.
+The suite home page lists PhotoFool, VectorFool, SoundFool, FilmFool, FigFool, and TextureFool. Pick the product that matches the work. Files stay in the browser until you save or export them.
+
+![The WebStudio home page, with a tile for each product](/home.png)
 
 <Steps>
   <Step title="Open the suite">
@@ -28,14 +30,22 @@ The suite home page lists PhotoFool, VectorFool, and SoundFool. Pick the product
 | PhotoFool | Tool strip | Canvas and document tabs | Layers, History, colour, and the other panels | Status |
 | VectorFool | Tool strip | Artboard and document tabs | Layers and Properties | Status |
 | SoundFool | Files and tracks | Arrange timeline or Mix strips | Properties and inserts | Transport |
+| FilmFool | Bins | Sequence viewer | | Timeline |
+| FigFool | Layers | Canvas | | Status |
+| TextureFool | Layers | Texture view | | Status |
 
 Several PhotoFool or VectorFool documents can stay open as tabs. Drag a tab to change the order.
+
+![The product menu in PhotoFool, listing every app](/photofool/switch.png)
 
 ## First jobs
 
 - PhotoFool: [open a picture, add an adjustment, and export](/photofool/start).
 - VectorFool: [draw a shape, edit a path, and export SVG](/vectorfool/start).
 - SoundFool: [open the demo, mix it, and bounce a WAV](/soundfool/start).
+- FilmFool: [import media, place a clip, and save a project](/filmfool/start).
+- FigFool: [draw a frame, add a shape, and save a file](/figfool/start).
+- TextureFool: [open a cube, paint, and save a project](/texturefool/start).
 
 ## If the page cannot start
 

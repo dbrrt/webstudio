@@ -1,0 +1,1 @@
+{ "name": "TextureFool", "short_name": "TextureFool", "start_url": "./", "display": "standalone", "background_color": "#35383b", "theme_color": "#232528", "icons": [{ "src": "texture.svg", "sizes": "any", "type": "image/svg+xml" }] }

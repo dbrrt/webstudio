@@ -6,6 +6,8 @@ icon: play
 
 A new page opens with an empty session. The start panel offers the demo song, a WAV import, or a new audio track.
 
+![SoundFool before a session has tracks](/soundfool/start.png)
+
 <Steps>
   <Step title="Open the demo song">
     Choose **Open the demo song**. SoundFool loads tracks named Drums, Hats, Bass, and Keys. Drums, Hats, and Bass are audio tracks. Keys is an instrument track.
@@ -20,6 +22,8 @@ A new page opens with an empty session. The start panel offers the demo song, a 
     Choose **Bounce mix**. SoundFool writes a WAV of the session. The bounce uses the same mix and inserts as playback.
   </Step>
 </Steps>
+
+![The demo song on four tracks in Arrange](/soundfool/arrange.png)
 
 ## After the demo
 

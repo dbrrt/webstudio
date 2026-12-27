@@ -6,6 +6,14 @@ icon: scaling
 
 Layer transforms change one layer, or the chosen layers together. Image commands change the whole document.
 
+![Transform handles on the near ridge](/photofool/transform.png)
+
+![Two named slices across the canvas](/photofool/slices.png)
+
+![The Crop tool on Ridge at dusk](/photofool/crop.png)
+
+![The Image size form, with Keep proportions](/photofool/size.png)
+
 ## Layer
 
 | Action | Keys | What it does |

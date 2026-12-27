@@ -6,6 +6,12 @@ icon: wrench
 
 The tool strip sits on the left. A letter key chooses many of the tools. The options bar under the menus shows the settings of the current tool. PhotoFool starts on **Pan**.
 
+![PhotoFool with the Paint tool and the Brush panel](/photofool/paint.png)
+
+![The Crop tool, with its options bar](/photofool/crop.png)
+
+![The Gradient tool, with From, To, and the Color panel](/photofool/gradient.png)
+
 Space held down pans as well. The middle mouse button pans too. The wheel zooms, or pans when you hold Shift. A pinch with two fingers zooms and moves the view.
 
 ## Tools at a glance

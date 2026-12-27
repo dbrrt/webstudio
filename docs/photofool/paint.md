@@ -6,6 +6,8 @@ icon: paintbrush
 
 Choose a pixel layer, then paint. If no layer is chosen, PhotoFool asks you to choose one first. Clone, heal, and the other retouch tools work on pixels. Turn off painting on the mask or selection before you use them.
 
+![The Paint tool, its options bar, and the Brush panel](/photofool/paint.png)
+
 ## Brush
 
 The options bar sets size, hardness, opacity, and pen pressure. The Brush panel sets the rest:
@@ -34,7 +36,11 @@ A stroke can mirror across an axis or around the middle. Around the middle, **Tu
 
 **Gradient** (`A`) runs from the main colour to the second colour, or fades out. Drag from where the gradient starts to where it ends. **Gradient over the layer** in the Edit menu asks for numbers.
 
+![The Gradient tool and the Color panel](/photofool/gradient.png)
+
 ## Clone, heal, and retouch
+
+![The Clone tool, with Alt-click to set the source](/photofool/clone.png)
 
 **Clone** (`S`) and **Heal** (`J`) copy from a source. Hold Alt and click where to copy from, then paint. A small ring shows where the pixels come from. **Set where to copy from** in the Edit menu asks for numbers.
 

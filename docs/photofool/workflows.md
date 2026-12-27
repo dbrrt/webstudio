@@ -8,6 +8,8 @@ PhotoFool menus are File, Edit, Image, Layer, Select, Filter, View, Window, and 
 
 In this guide, Ctrl is Command on a Mac.
 
+![Ridge at dusk open in PhotoFool](/photofool/editor.png)
+
 ## Adjust colour without changing the pixels
 
 An adjustment layer sits above the picture and changes how it looks. The original pixels stay as they were.
@@ -17,6 +19,8 @@ An adjustment layer sits above the picture and changes how it looks. The origina
 3. Change the settings in Properties.
 
 To write an adjustment into the current pixels instead, use **Image**, then **Adjustments**. [Adjustments](/photofool/adjust) lists every one.
+
+![A Levels adjustment layer, with the histogram](/photofool/levels.png)
 
 ## Select part of a picture
 
@@ -36,6 +40,8 @@ Then refine it:
 - **Invert selection** (`Ctrl+I` or `⌘I`) swaps what is selected.
 - **Grow**, **Shrink**, **Select a band along the edge**, **Feather**, **Smooth**, and **Refine edge** change the border.
 - **Clear selection** (`Ctrl+D` or `⌘D`) removes it.
+
+![An oval selection around the sun](/photofool/select.png)
 
 [Selections](/photofool/select) covers saved selections, moving the outline, and painting on the selection.
 
@@ -58,6 +64,8 @@ A mask hides part of a layer without erasing it.
 
 [Paint and retouch](/photofool/paint) covers the brush, fill, patterns, and painting on a mask.
 
+![The Clone tool and the Brush panel](/photofool/clone.png)
+
 ## Crop and resize
 
 - **Crop** (`C`) cuts the canvas to a rectangle.
@@ -70,6 +78,8 @@ A mask hides part of a layer without erasing it.
 
 ## Add and style text
 
+![Text properties for the title](/photofool/text.png)
+
 1. Choose **Text** (`T`).
 2. Click for a point, or drag for a box that wraps the lines.
 3. Type. Set the font, size, colour, alignment, letter spacing, and line height in Properties.
@@ -78,11 +88,15 @@ Text stays editable. **Add a font** loads a `.ttf` or `.otf` file. **Turn text i
 
 ## Add a layer style
 
+![A shadow on the title, with its settings in Properties](/photofool/style.png)
+
 1. Click the layer.
 2. Choose **Layer**, then **Layer style**, then an effect: Shadow, Glow, Outline, Color overlay, Inner shadow, Inner glow, Bevel, Gradient overlay, or Pattern overlay.
 3. Adjust it in Properties.
 
 **Copy layer style**, **Paste layer style**, **Save layer style**, and **Use a saved style** are in the same menu.
+
+![Gaussian blur preview on the near ridge](/photofool/blur.png)
 
 ## Use filters
 

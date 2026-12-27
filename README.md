@@ -14,9 +14,15 @@
   <a href="vectorfool/">VectorFool</a>
   ·
   <a href="soundfool/">SoundFool</a>
+  ·
+  <a href="filmfool/">FilmFool</a>
+  ·
+  <a href="figfool/">FigFool</a>
+  ·
+  <a href="texturefool/">TextureFool</a>
 </p>
 
-The home page opens **PhotoFool**, **VectorFool**, and **SoundFool**. The WebStudio menu lists every product. Nothing to install, and no account.
+The home page opens **PhotoFool**, **VectorFool**, **SoundFool**, **FilmFool**, **FigFool**, and **TextureFool**. The WebStudio menu lists every product. Nothing to install, and no account.
 
 ## PhotoFool
 
@@ -42,6 +48,24 @@ Arrange tracks, mix them, and bounce a WAV.
 
 [SoundFool README](soundfool/) · [SoundFool docs](https://dbrrt.github.io/webstudio/docs/soundfool/) · [Open SoundFool](https://dbrrt.github.io/webstudio/sound/)
 
+## FilmFool
+
+Cut a sequence from stills, video, and sound.
+
+[FilmFool README](filmfool/) · [FilmFool docs](https://dbrrt.github.io/webstudio/docs/filmfool/) · [Open FilmFool](https://dbrrt.github.io/webstudio/film/)
+
+## FigFool
+
+Lay out screens, frames, and components.
+
+[FigFool README](figfool/) · [FigFool docs](https://dbrrt.github.io/webstudio/docs/figfool/) · [Open FigFool](https://dbrrt.github.io/webstudio/fig/)
+
+## TextureFool
+
+Paint a mesh and save the texture.
+
+[TextureFool README](texturefool/) · [TextureFool docs](https://dbrrt.github.io/webstudio/docs/texturefool/) · [Open TextureFool](https://dbrrt.github.io/webstudio/texture/)
+
 ## Run it
 
 Needs [Zig](https://ziglang.org) 0.16.0, [Bun](https://bun.sh) 1.3.14, and [moon](https://moonrepo.dev) 2.6 or newer.
@@ -52,7 +76,7 @@ just preview     # builds, then opens http://127.0.0.1:8080
 
 Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
 
-`dist/` can be served by any static file host. The home page is `/`, PhotoFool is `/layers/`, VectorFool is `/paths/`, SoundFool is `/sound/`, and the docs are `/docs/`. Building the docs needs [OpenMint](https://dbrrt.github.io/openmint/).
+`dist/` can be served by any static file host. The home page is `/`, PhotoFool is `/layers/`, VectorFool is `/paths/`, SoundFool is `/sound/`, FilmFool is `/film/`, FigFool is `/fig/`, TextureFool is `/texture/`, and the docs are `/docs/`. Building the docs needs [OpenMint](https://dbrrt.github.io/openmint/).
 
 ## Docs
 

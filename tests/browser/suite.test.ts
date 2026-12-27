@@ -6,10 +6,10 @@ useBrowser("");
 
 const names = () => page.run(() => [...document.querySelectorAll("#apps a strong")].map((a) => a.textContent?.trim()));
 
-test("the home screen lists PhotoFool, VectorFool, and SoundFool, and each tile opens that app", async () => {
+test("the home screen lists PhotoFool, VectorFool, SoundFool, FilmFool, FigFool, and TextureFool, and each tile opens that app", async () => {
   expect(await page.run(() => document.title)).toBe("WebStudio");
-  expect(await names()).toEqual(["PhotoFool", "VectorFool", "SoundFool"]);
-  expect(await page.run(() => [...document.querySelectorAll("#apps a")].map((a) => (a as HTMLAnchorElement).getAttribute("href")))).toEqual(["layers/", "paths/", "sound/"]);
+  expect(await names()).toEqual(["PhotoFool", "VectorFool", "SoundFool", "FilmFool", "FigFool", "TextureFool"]);
+  expect(await page.run(() => [...document.querySelectorAll("#apps a")].map((a) => (a as HTMLAnchorElement).getAttribute("href")))).toEqual(["layers/", "paths/", "sound/", "film/", "fig/", "texture/"]);
   expect(await page.run(() => performance.getEntriesByType("resource").some((e) => e.name.includes("engine.wasm")))).toBe(false);
 
   await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="layers/"]')!.click());
@@ -36,9 +36,24 @@ test("the home screen lists PhotoFool, VectorFool, and SoundFool, and each tile 
   expect(await page.run(() => document.title)).toBe("SoundFool");
   expect(await page.run(() => document.querySelector("#top .brand, #sound #products > button")!.textContent)).toContain("SoundFool");
   expect(await page.run(() => !!document.querySelector('#sound button'))).toBe(true);
+
+  await page.open(server.url);
+  await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="film/"]')!.click());
+  await page.wait("FilmFool", () => document.title === "FilmFool" && !!document.querySelector("#film"));
+  expect(await page.run(() => document.querySelector("#top .brand, #film #products > button")!.textContent)).toContain("Select");
+
+  await page.open(server.url);
+  await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="fig/"]')!.click());
+  await page.wait("FigFool", () => document.title === "FigFool" && !!document.querySelector("#fig"));
+  expect(await page.run(() => document.querySelector("#top .brand, #fig #products > button")!.textContent)).toContain("Move");
+
+  await page.open(server.url);
+  await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="texture/"]')!.click());
+  await page.wait("TextureFool", () => document.title === "TextureFool" && !!document.querySelector("#texture"));
+  expect(await page.run(() => document.querySelector("#top .brand, #texture #products > button")!.textContent)).toContain("Paint");
 });
 
-test("the WebStudio logo opens a menu of PhotoFool, VectorFool, and SoundFool", async () => {
+test("the WebStudio logo opens a menu of PhotoFool, VectorFool, SoundFool, FilmFool, FigFool, and TextureFool", async () => {
   await page.open(server.url);
   await page.wait("home", () => document.title === "WebStudio" && !!document.querySelector("#home header"));
   expect(await page.run(() => {
@@ -53,7 +68,7 @@ test("the WebStudio logo opens a menu of PhotoFool, VectorFool, and SoundFool", 
   })).toEqual({ first: "products", label: "Choose a product", icon: "./icon.svg" });
   await page.run(() => document.querySelector<HTMLButtonElement>("#home #products > button")!.click());
   expect(await page.run(() => [...document.querySelectorAll("#home #products [role=menuitem]")].map((a) => a.textContent?.replace(/\s+/g, " ").trim()))).toEqual([
-    "WebStudio", "PhotoFool", "VectorFool", "SoundFool", "Docs",
+    "WebStudio", "PhotoFool", "VectorFool", "SoundFool", "FilmFool", "FigFool", "TextureFool", "Docs",
   ]);
   await page.run(() => document.querySelector<HTMLAnchorElement>('#home #products a[href="paths/"]')!.click());
   await page.wait("VectorFool", () => document.title === "VectorFool" && !!document.querySelector("#top #products > button"));
@@ -77,6 +92,9 @@ test("the WebStudio logo opens a menu of PhotoFool, VectorFool, and SoundFool", 
     { name: "PhotoFool", href: "./", icon: "layers.svg" },
     { name: "VectorFool", href: "../paths/", icon: "../paths/paths.svg" },
     { name: "SoundFool", href: "../sound/", icon: "../sound/sound.svg" },
+    { name: "FilmFool", href: "../film/", icon: "../film/film.svg" },
+    { name: "FigFool", href: "../fig/", icon: "../fig/fig.svg" },
+    { name: "TextureFool", href: "../texture/", icon: "../texture/texture.svg" },
     { name: "Docs", href: "../docs/", icon: "../icon.svg" },
   ]);
   await page.run(() => document.querySelector<HTMLAnchorElement>('#products a[href="../paths/"]')!.click());
@@ -127,6 +145,21 @@ test("each product keeps its page, script, icon and manifest in its own folder",
   expect((await file("sound/sound.svg")).headers.get("content-type")).toBe("image/svg+xml");
   expect(await (await file("sound/sound.webmanifest")).json()).toMatchObject({ name: "SoundFool", start_url: "./" });
   expect((await file("sound.wasm")).headers.get("content-type")).toBe("application/wasm");
+
+  const film = await pageOf("film/");
+  expect(film).toContain('src="film.js"');
+  expect(film).toContain("<title>FilmFool</title>");
+  expect((await file("film.wasm")).headers.get("content-type")).toBe("application/wasm");
+
+  const fig = await pageOf("fig/");
+  expect(fig).toContain('src="fig.js"');
+  expect(fig).toContain("<title>FigFool</title>");
+  expect((await file("fig.wasm")).headers.get("content-type")).toBe("application/wasm");
+
+  const texture = await pageOf("texture/");
+  expect(texture).toContain('src="texture.js"');
+  expect(texture).toContain("<title>TextureFool</title>");
+  expect((await file("texture.wasm")).headers.get("content-type")).toBe("application/wasm");
 });
 
 test("OpenMint docs are at /docs, with a section for each product", async () => {
@@ -137,10 +170,16 @@ test("OpenMint docs are at /docs, with a section for each product", async () => 
   expect(html).toContain("PhotoFool");
   expect(html).toContain("VectorFool");
   expect(html).toContain("SoundFool");
+  expect(html).toContain("FilmFool");
+  expect(html).toContain("FigFool");
+  expect(html).toContain("TextureFool");
   expect((await fetch(server.url + "docs")).status).toBe(200);
   expect(await (await fetch(server.url + "docs/photofool/")).text()).toContain("PhotoFool");
   expect(await (await fetch(server.url + "docs/vectorfool/")).text()).toContain("VectorFool");
   expect(await (await fetch(server.url + "docs/soundfool/")).text()).toContain("SoundFool");
+  expect(await (await fetch(server.url + "docs/filmfool/")).text()).toContain("FilmFool");
+  expect(await (await fetch(server.url + "docs/figfool/")).text()).toContain("FigFool");
+  expect(await (await fetch(server.url + "docs/texturefool/")).text()).toContain("TextureFool");
   expect(await (await fetch(server.url + "docs/process/")).text()).toMatch(/process/i);
 });
 

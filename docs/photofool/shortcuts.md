@@ -8,6 +8,10 @@ Ctrl is Command on a Mac. **Find an action** (`Ctrl+K` or `⌘K`) lists every ac
 
 **Shortcuts without Ctrl or Command** lets letter keys run tools while a text field is not focused. Turn it off if letter keys should type.
 
+![Find an action lists commands and their keys](/photofool/find.png)
+
+![The Shortcuts form, with the current keys of each action](/photofool/shortcuts.png)
+
 ## Documents
 
 | Shortcut | Action |

@@ -23,13 +23,16 @@ fileGroups:
 
 tasks:
   build:
-    description: Compile the engines to zig-out/bin/engine.wasm and sound.wasm
+    description: Compile the engines to zig-out/bin/engine.wasm, sound.wasm, film.wasm, fig.wasm, and texture.wasm
     command: zig build engine
     inputs:
       - group://zig
     outputs:
       - /zig-out/bin/engine.wasm
       - /zig-out/bin/sound.wasm
+      - /zig-out/bin/film.wasm
+      - /zig-out/bin/fig.wasm
+      - /zig-out/bin/texture.wasm
 
   test:
     description: Run the native engine tests

@@ -4,7 +4,9 @@ description: A suite of picture, drawing, and audio apps that run in the browser
 icon: layout-grid
 ---
 
-WebStudio is a suite of three browser apps. PhotoFool edits pictures in layers. VectorFool draws shapes and paths. SoundFool records, edits, and mixes audio. Each product has its own page, its own icon, and its own address. Opening, editing, saving, and exporting run on this device. The suite needs no account and no install.
+WebStudio is a suite of browser apps. PhotoFool edits pictures in layers. VectorFool draws shapes and paths. SoundFool records, edits, and mixes audio. FilmFool cuts a sequence. FigFool lays out screens. TextureFool paints a mesh. Each product has its own page, its own icon, and its own address. Opening, editing, saving, and exporting run on this device. The suite needs no account and no install.
+
+![The WebStudio home page, with a tile for each product](/home.png)
 
 <Columns cols={2}>
   <Card title="PhotoFool" icon="image" href="/photofool/">
@@ -15,6 +17,15 @@ WebStudio is a suite of three browser apps. PhotoFool edits pictures in layers. 
   </Card>
   <Card title="SoundFool" icon="audio-lines" href="/soundfool/">
     Tracks, clips, notes, mix, and a WAV bounce.
+  </Card>
+  <Card title="FilmFool" icon="clapperboard" href="/filmfool/">
+    Bins, a sequence, cuts, and a saved project.
+  </Card>
+  <Card title="FigFool" icon="layout" href="/figfool/">
+    Frames, layout, components, and a saved file.
+  </Card>
+  <Card title="TextureFool" icon="box" href="/texturefool/">
+    A mesh, paint, bake, and a saved project.
   </Card>
   <Card title="Getting started" icon="play" href="/start">
     Open the suite, pick a product, and keep the work.
@@ -34,8 +45,13 @@ WebStudio is a suite of three browser apps. PhotoFool edits pictures in layers. 
 | PhotoFool | [`/layers/`](https://dbrrt.github.io/webstudio/layers/) | Pictures, layers, paint, selections, adjustments, and filters |
 | VectorFool | [`/paths/`](https://dbrrt.github.io/webstudio/paths/) | Shapes, paths, type, and SVG |
 | SoundFool | [`/sound/`](https://dbrrt.github.io/webstudio/sound/) | Audio and instrument tracks, mix, record, and bounce |
+| FilmFool | [`/film/`](https://dbrrt.github.io/webstudio/film/) | Bins, sequences, cuts, and export |
+| FigFool | [`/fig/`](https://dbrrt.github.io/webstudio/fig/) | Frames, layout, components, and prototypes |
+| TextureFool | [`/texture/`](https://dbrrt.github.io/webstudio/texture/) | Mesh paint, bake, and texture export |
 
 The WebStudio control in the top bar lists every product and the documentation. On PhotoFool and VectorFool that control shows the current tool. On SoundFool it shows SoundFool.
+
+![The product menu, listing every WebStudio app and the documentation](/photofool/switch.png)
 
 ## PhotoFool
 
@@ -84,6 +100,30 @@ SoundFool is the audio app. A session holds tracks, clips, notes, and WAV source
 SoundFool imports WAV. It does not open MP3, AIFF, FLAC, or MIDI files. The current page can save a session; it does not list Open session.
 
 [SoundFool overview](/soundfool/) · [Getting started](/soundfool/start) · [Open SoundFool](https://dbrrt.github.io/webstudio/sound/)
+
+## FilmFool
+
+![FilmFool with bins, a dusk sequence, and clips on the timeline](/filmfool/editor.png)
+
+FilmFool is the video app. A project holds bins, a sequence, and clips. Import a still, a video, or a WAV, place clips, and save a `.filmfool` file.
+
+[FilmFool overview](/filmfool/) · [Getting started](/filmfool/start) · [Open FilmFool](https://dbrrt.github.io/webstudio/film/)
+
+## FigFool
+
+![FigFool with a phone screen, a tablet board, and the Layers panel](/figfool/editor.png)
+
+FigFool is the interface design app. A file holds frames, shapes, and text. Draw a frame, line children up, and save a `.figfool` file.
+
+[FigFool overview](/figfool/) · [Getting started](/figfool/start) · [Open FigFool](https://dbrrt.github.io/webstudio/fig/)
+
+## TextureFool
+
+![TextureFool with a painted texture and two layers](/texturefool/paint.png)
+
+TextureFool is the 3D texture app. A cube project is already open. Paint the texture, bake maps, and save a `.texturefool` file.
+
+[TextureFool overview](/texturefool/) · [Getting started](/texturefool/start) · [Open TextureFool](https://dbrrt.github.io/webstudio/texture/)
 
 ## What you need
 

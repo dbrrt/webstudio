@@ -6,6 +6,8 @@ icon: download
 
 **Export** (`Ctrl+E` or `⌘E`) writes a copy for sharing. The layered document stays as it is. The dialog prepares the file first, so it can show the real size before you save.
 
+![The Export image dialog, with format, what to export, and scale](/photofool/export.png)
+
 ## What to write
 
 | Choice | What it writes |

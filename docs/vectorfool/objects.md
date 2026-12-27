@@ -6,6 +6,10 @@ icon: folders
 
 **Open files** lists `.svg` first, then the picture and WebStudio kinds VectorFool accepts. Drop an SVG or WebStudio file on the page. **Add image as layer** places a picture on the artboard.
 
+![Harbor mark with the Layers panel](/vectorfool/editor.png)
+
+![The New document form](/vectorfool/new.png)
+
 **Save document** writes a WebStudio file. That file keeps the objects, so the drawing can open again in VectorFool or PhotoFool.
 
 **New document** starts another artboard. Several drawings can stay open as tabs. Drag a tab to change the order. VectorFool keeps its own recovery copies.

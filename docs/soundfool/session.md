@@ -6,6 +6,10 @@ icon: folder-open
 
 **Session**, then **New session**, starts empty. **Open the demo song** loads tracks named Drums, Hats, Bass, and Keys. **Import audio** reads a WAV file and places it on an audio track at the playhead. If the session has no audio track, SoundFool adds one named after the file.
 
+![The Files panel listing Kick, Hat, and Bass](/soundfool/arrange.png)
+
+![A Kick clip selected, with Split, Delete, and the track inserts](/soundfool/clip.png)
+
 ## Files panel
 
 The Files panel lists every imported or recorded file, with mono or stereo and the duration. Click a file to place it on an audio track at the playhead. The plus beside Files imports another WAV.

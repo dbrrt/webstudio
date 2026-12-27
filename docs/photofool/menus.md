@@ -8,6 +8,8 @@ PhotoFool menus are File, Edit, Image, Layer, Select, Filter, View, Window, and 
 
 A command stays unavailable until its needs are met: a document, a layer, a selection, a mask, or an earlier step to undo. Ctrl is Command on a Mac.
 
+![The File menu, with Recordings](/photofool/menu-file.png)
+
 ## File
 
 | Command | Keys | What it does |
@@ -27,6 +29,8 @@ A command stays unavailable until its needs are met: a document, a layer, a sele
 [File formats](/photofool/files) · [Recordings](/photofool/recordings)
 
 ## Edit
+
+![The Edit menu](/photofool/menu-edit.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |
@@ -68,6 +72,8 @@ A command stays unavailable until its needs are met: a document, a layer, a sele
 [Paint and retouch](/photofool/paint) · [Transform, crop, and size](/photofool/transform) · [Keyboard shortcuts](/photofool/shortcuts)
 
 ## Image
+
+![The Image menu](/photofool/menu-image.png)
 
 **Image › Adjustments** writes the change into the current pixels. The same names under **Layer › New adjustment layer** add a layer that stays editable.
 
@@ -111,6 +117,8 @@ A command stays unavailable until its needs are met: a document, a layer, a sele
 [Adjustments](/photofool/adjust) · [Transform, crop, and size](/photofool/transform)
 
 ## Layer
+
+![The Layer menu](/photofool/menu-layer.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |
@@ -185,6 +193,8 @@ Align uses the selection if there is one, otherwise the chosen layers, otherwise
 
 ## Select
 
+![The Select menu](/photofool/menu-select.png)
+
 | Command | Keys | What it does |
 | --- | --- | --- |
 | Select all | `Ctrl+A` or `⌘A` | Selects the canvas |
@@ -211,6 +221,8 @@ Align uses the selection if there is one, otherwise the chosen layers, otherwise
 [Selections](/photofool/select)
 
 ## Filter
+
+![The Filter menu](/photofool/menu-filter.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |
@@ -255,6 +267,8 @@ Align uses the selection if there is one, otherwise the chosen layers, otherwise
 
 ## View
 
+![The View menu](/photofool/menu-view.png)
+
 | Command | Keys | What it does |
 | --- | --- | --- |
 | Zoom in | `+` | Zooms in |
@@ -283,6 +297,8 @@ Align uses the selection if there is one, otherwise the chosen layers, otherwise
 
 ## Window
 
+![The Window menu](/photofool/menu-window.png)
+
 | Command | What it does |
 | --- | --- |
 | Navigator panel | Shows or hides Navigator |
@@ -296,6 +312,8 @@ Align uses the selection if there is one, otherwise the chosen layers, otherwise
 | Layers panel | Shows or hides Layers |
 
 ## Help
+
+![The Help menu](/photofool/menu-help.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |

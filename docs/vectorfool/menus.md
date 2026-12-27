@@ -8,7 +8,11 @@ VectorFool menus are File, Edit, Object, View, and Help. A command that opens a 
 
 A command stays unavailable until its needs are met: a document, a layer, a shape, or text. Ctrl is Command on a Mac.
 
+![The Object menu](/vectorfool/menu-object.png)
+
 ## File
+
+![The File menu](/vectorfool/menu-file.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |
@@ -22,6 +26,8 @@ A command stays unavailable until its needs are met: a document, a layer, a shap
 [File formats](/vectorfool/files)
 
 ## Edit
+
+![The Edit menu](/vectorfool/menu-edit.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |
@@ -65,6 +71,8 @@ Put on path needs a text layer and a shape layer. Combine needs two or more shap
 
 ## View
 
+![The View menu](/vectorfool/menu-view.png)
+
 | Command | Keys | What it does |
 | --- | --- | --- |
 | Zoom in | `+` | Zooms in |
@@ -79,6 +87,8 @@ Put on path needs a text layer and a shape layer. Combine needs two or more shap
 | Language › Deutsch | | Uses Deutsch the next time the editor opens |
 
 ## Help
+
+![The Help menu](/vectorfool/menu-help.png)
 
 | Command | Keys | What it does |
 | --- | --- | --- |

@@ -4,13 +4,15 @@
   import { tr } from "../i18n.ts";
   import { DOCS, PRODUCTS, SUITE, href, iconHref } from "../products.ts";
   import { toolsOf } from "../tools.ts";
+  import type { Icon as IconName } from "../icons.ts";
   import Icon from "./Icon.svelte";
 
-  let { kind = "home", app }: { kind?: Kind | "home"; app?: App } = $props();
+  let { kind = "home", app, tool: given }: { kind?: Kind | "home"; app?: App; tool?: { label: string; icon?: IconName } } = $props();
   let open = $state(false);
   let box: HTMLElement;
-  const tool = $derived(app && toolsOf(app).find((t) => t.name === app.tool));
-  const name = $derived(tool?.label ?? (kind === "sound" ? "SoundFool" : "WebStudio"));
+  const tool = $derived(given ?? (app && toolsOf(app).find((t) => t.name === app.tool)));
+  const names: Record<string, string> = { sound: "SoundFool", film: "FilmFool", fig: "FigFool", texture: "TextureFool" };
+  const name = $derived(tool?.label ?? names[kind ?? ""] ?? "WebStudio");
 
   const items = $derived([
     { name: SUITE.name, href: href(SUITE.path, kind), icon: iconHref(SUITE.icon, kind), current: kind === "home" },
@@ -46,7 +48,7 @@
 <div id="products" bind:this={box}>
   <button type="button" class={["brand", { logo: kind === "home" }]} aria-haspopup="menu" aria-expanded={open} aria-label={tr("Choose a product")}
     onclick={() => show(!open)} onkeydown={key}>
-    {#if tool}
+    {#if tool?.icon}
       <span class="tool"><Icon name={tool.icon} /></span>
     {:else}
       <img src={iconHref(SUITE.icon, kind)} alt="" width={kind === "home" ? 48 : 18} height={kind === "home" ? 48 : 18} />

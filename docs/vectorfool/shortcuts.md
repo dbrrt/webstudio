@@ -6,6 +6,8 @@ icon: keyboard
 
 Ctrl is Command on a Mac. **Find an action** (`Ctrl+K` or `⌘K`) lists every action and its keys.
 
+![Find an action, with a match for path](/vectorfool/find.png)
+
 ## Documents
 
 | Shortcut | Action |

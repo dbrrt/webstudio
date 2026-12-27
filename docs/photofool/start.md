@@ -6,6 +6,10 @@ icon: play
 
 PhotoFool opens on an empty page. Drop a file, open files, or start a new document. The tools are on the left. Properties, Layers, and History are on the right.
 
+![PhotoFool before a document is open](/photofool/start.png)
+
+![The New document form, with name, size, and background](/photofool/new.png)
+
 <Steps>
   <Step title="Open a picture">
     Choose **Open files** (`Ctrl+O` or `⌘O`) and pick an image, or drop the file on the page. **New document** (`Shift+N`) asks for a name, width, height, and a white, current-colour, or transparent background. The default size is 1600 × 1200.
@@ -23,6 +27,8 @@ PhotoFool opens on an empty page. Drop a file, open files, or start a new docume
     Choose **Export** (`Ctrl+E` or `⌘E`). Pick PNG or JPEG, check the preview and the file size, then save. The layered document stays as it is.
   </Step>
 </Steps>
+
+![PhotoFool with Ridge at dusk, a Curves layer, and the histogram](/photofool/editor.png)
 
 ## Undo and recover
 

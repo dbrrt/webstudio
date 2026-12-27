@@ -6,6 +6,10 @@ icon: panels-top-left
 
 The view changes how you look at the picture. It does not change the pixels.
 
+![Rulers, guides, the grid, Navigator, and Info](/photofool/guides.png)
+
+![Find an action, with matches for sel](/photofool/find.png)
+
 ## Zoom and turn
 
 | Action | Keys | What it does |
@@ -34,6 +38,8 @@ The view changes how you look at the picture. It does not change the pixels.
 | Size of the grid | View menu | Sets the distance between lines, from 2 to 1000 |
 
 Drag a guide from a ruler. Slices can be made between the guides.
+
+![History listing the edits on Ridge at dusk](/photofool/history.png)
 
 ## Panels
 

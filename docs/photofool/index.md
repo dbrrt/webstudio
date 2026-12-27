@@ -8,6 +8,10 @@ PhotoFool is the picture editor in the WebStudio suite. A document is a stack of
 
 ![PhotoFool with a dusk poster, histogram, and layers](/photofool/preview.png)
 
+![Ridge at dusk open, with the Curves layer and the histogram](/photofool/editor.png)
+
+![The Layers panel on Ridge at dusk](/photofool/layers.png)
+
 Open [PhotoFool](https://dbrrt.github.io/webstudio/layers/) from the suite, or from the WebStudio menu in the top bar. The tools sit on the left. Layers, History, colour, and the other panels sit on the right. The options bar under the menus shows the settings of the current tool.
 
 ## What it does

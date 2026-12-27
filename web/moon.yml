@@ -25,6 +25,9 @@ fileGroups:
     - layers/**/*
     - paths/**/*
     - sound/**/*
+    - film/**/*
+    - fig/**/*
+    - texture/**/*
     - /docs/**/*
     - '*.ts'
     - fonts-license.txt

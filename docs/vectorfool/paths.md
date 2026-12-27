@@ -6,6 +6,10 @@ icon: spline
 
 A path runs through anchors. The segments between them are straight or curved. The Pen places anchors. Direct Selection moves one anchor or handle.
 
+![Direct Selection showing the anchors and handles of the shore path](/vectorfool/paths.png)
+
+![The Pen tool, ready to start a path](/vectorfool/pen.png)
+
 ## Draw with the Pen
 
 1. Choose **Pen** (`P`).

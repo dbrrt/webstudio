@@ -6,7 +6,9 @@ icon: audio-lines
 
 SoundFool is the audio app in the WebStudio suite. A session holds tracks, clips, notes, and WAV sources. Playback, mixing, recording, and bounce stay on this device. The session rate is 48000 Hz.
 
-![SoundFool Arrange with the demo song on four tracks](/soundfool/preview.png)
+![SoundFool Arrange with the demo song on four tracks](/soundfool/arrange.png)
+
+![SoundFool Mix with Gain on the Drums insert](/soundfool/insert.png)
 
 Open [SoundFool](https://dbrrt.github.io/webstudio/sound/) from the suite, or from the WebStudio menu in the top bar. The Files panel sits on the left. Arrange or Mix fills the middle. Properties sit on the right. The transport sits at the bottom.
 

@@ -8,6 +8,9 @@ export const PRODUCTS = [
   { kind: "layers" as const, name: "PhotoFool", path: "layers/", icon: "layers/layers.svg", local: "layers.svg" },
   { kind: "paths" as const, name: "VectorFool", path: "paths/", icon: "paths/paths.svg", local: "paths.svg" },
   { kind: "sound" as const, name: "SoundFool", path: "sound/", icon: "sound/sound.svg", local: "sound.svg" },
+  { kind: "film" as const, name: "FilmFool", path: "film/", icon: "film/film.svg", local: "film.svg" },
+  { kind: "fig" as const, name: "FigFool", path: "fig/", icon: "fig/fig.svg", local: "fig.svg" },
+  { kind: "texture" as const, name: "TextureFool", path: "texture/", icon: "texture/texture.svg", local: "texture.svg" },
 ];
 
 export const productOf = (kind: Kind) => PRODUCTS.find((p) => p.kind === kind)!;

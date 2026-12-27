@@ -6,6 +6,8 @@ icon: clapperboard
 
 A recording is a list of PhotoFool steps. Play it on the current document, or on many files without a browser. The results have the same pixels as in the editor.
 
+![File, then Recordings, while a recording is in progress](/photofool/recordings.png)
+
 ## Record in PhotoFool
 
 1. Open a document.

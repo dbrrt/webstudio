@@ -8,6 +8,10 @@ Filters show their result while you change the settings. **Keep new filters edit
 
 If there is a selection, a filter that writes into the pixels only changes the selected area. A kept filter sits in Properties, where you can change it, hide it, or remove it.
 
+![Halftone preview on the near ridge, with the filter form open](/photofool/filter.png)
+
+![Gaussian blur preview, with the radius form open](/photofool/blur.png)
+
 ## Blur
 
 | Filter | Main settings |

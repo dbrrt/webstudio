@@ -6,6 +6,10 @@ icon: layers
 
 A PhotoFool document is a stack of layers. The Layers panel lists the top layer first. A layer can hold pixels, text, a fill, or an adjustment. A WebStudio file from VectorFool can also bring shapes, which PhotoFool can move, style, and turn into pixels.
 
+![The Layers panel, with Contrast, Title, ridges, Sun, Glow, Sky, and Background](/photofool/layers.png)
+
+![Mask controls in Properties after Add mask](/photofool/mask.png)
+
 Ctrl-click or Shift-click in the Layers panel chooses more than one layer. Drag a layer to change the order. Double-click the name to rename it. **Find** and the kind filter narrow the list.
 
 ## Add, copy, and group

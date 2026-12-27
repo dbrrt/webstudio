@@ -6,6 +6,10 @@ icon: play
 
 VectorFool opens on an empty artboard. **Selection** moves a whole object. **Direct Selection** moves one point. The pen, the shape tools, and type sit in the same strip.
 
+![VectorFool on a new artboard](/vectorfool/start.png)
+
+![The New document form](/vectorfool/new.png)
+
 <Steps>
   <Step title="Draw a shape">
     Choose **Rectangle** (`U`) and drag on the artboard. Shift keeps equal sides. The options bar sets fill, outline, line width, and corner radius. **Ellipse** (`Y`), **Polygon**, **Star**, and **Line** (`N`) work the same way.
@@ -20,6 +24,8 @@ VectorFool opens on an empty artboard. **Selection** moves a whole object. **Dir
     **Save document** (`Ctrl+S` or `⌘S`) writes a `.webstudio` file that keeps the objects. **Export** (`Ctrl+E` or `⌘E`) writes SVG or PNG. SVG keeps sharp shapes.
   </Step>
 </Steps>
+
+![Harbor mark with Direct Selection on the shore path](/vectorfool/editor.png)
 
 ## Undo and recover
 

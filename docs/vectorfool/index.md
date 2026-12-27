@@ -8,6 +8,10 @@ VectorFool is the drawing app in the WebStudio suite. Shapes, paths, and text st
 
 ![VectorFool with a harbor mark and a selected path](/vectorfool/preview.png)
 
+![Harbor mark with Direct Selection on the shore path](/vectorfool/editor.png)
+
+![The Pen tool on Harbor mark](/vectorfool/pen.png)
+
 Open [VectorFool](https://dbrrt.github.io/webstudio/paths/) from the suite, or from the WebStudio menu in the top bar. The tools sit on the left. Layers sit on the right. VectorFool starts on **Selection**.
 
 ## What it does

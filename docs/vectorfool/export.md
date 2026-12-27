@@ -6,6 +6,8 @@ icon: download
 
 **Export** (`Ctrl+E` or `⌘E`) can write SVG or PNG. SVG keeps sharp shapes. PNG writes pixels. A WebStudio file keeps the objects, so the drawing can be opened again in VectorFool or PhotoFool.
 
+![The Export image dialog set to SVG](/vectorfool/export.png)
+
 The dialog prepares the file first, so it can show the size before you save. Scale, and for PNG the other picture settings, sit in the same form.
 
 ## What SVG leaves out

@@ -6,10 +6,12 @@ icon: cpu
 
 The suite is a static site. A browser loads the home page, then one product. The engine is Zig compiled to WebAssembly. The interface is Svelte 5. Nothing in that path needs an account or a server.
 
+![The WebStudio home page, with a tile for each product](/home.png)
+
 ## From source to a page
 
-1. `zig build engine` writes `engine.wasm` and `sound.wasm`.
-2. `bun web/build.ts` bundles the home page, PhotoFool, VectorFool, and SoundFool into `dist/`.
+1. `zig build engine` writes `engine.wasm`, `sound.wasm`, `film.wasm`, `fig.wasm`, and `texture.wasm`.
+2. `bun web/build.ts` bundles the home page, PhotoFool, VectorFool, SoundFool, FilmFool, FigFool, and TextureFool into `dist/`.
 3. OpenMint reads `docs/` and writes the documentation to `dist/docs/`.
 4. Any static host can serve `dist/`. The Zig server in this repo is optional.
 
@@ -25,6 +27,9 @@ The web build fails if the compressed download exceeds 5 MB. OpenMint is needed 
 | `/layers/` | PhotoFool |
 | `/paths/` | VectorFool |
 | `/sound/` | SoundFool |
+| `/film/` | FilmFool |
+| `/fig/` | FigFool |
+| `/texture/` | TextureFool |
 | `/docs/` | This documentation |
 
 `engine.wasm` is shared by PhotoFool and VectorFool. SoundFool loads `sound.wasm`. CSS and fonts stay at the site root.

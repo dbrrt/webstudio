@@ -6,6 +6,10 @@ icon: wrench
 
 The tool strip sits on the left. A letter key chooses many of the tools. VectorFool starts on **Selection**. Space held down pans. The wheel zooms.
 
+![VectorFool tools, with Selection chosen on a new artboard](/vectorfool/start.png)
+
+![The Pen tool on Harbor mark, with Turn into path](/vectorfool/pen.png)
+
 ## Tools at a glance
 
 | Key | Tool | What it does |

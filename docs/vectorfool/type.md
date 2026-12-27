@@ -6,6 +6,8 @@ icon: type
 
 **Type** (`T`) places a text layer. Click for a point, or drag for a box that wraps the lines. **Add text** in the Object menu places a text layer without the pointer.
 
+![The title selected, with font, size, and alignment in Properties](/vectorfool/type.png)
+
 ## Properties
 
 | Setting | What it does |

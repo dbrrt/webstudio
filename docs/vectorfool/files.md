@@ -6,6 +6,8 @@ icon: folder-open
 
 **Open files** (`Ctrl+O` or `⌘O`) lists SVG first, then the picture and WebStudio kinds. Drop a file on the page to open it the same way.
 
+![The New document form on Harbor mark](/vectorfool/new.png)
+
 ## Documents
 
 | Format | Extension | Open | Save | Export |

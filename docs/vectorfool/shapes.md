@@ -6,9 +6,13 @@ icon: shapes
 
 Drag to draw a rectangle, ellipse, polygon, star, or line. A rectangle can have rounded corners. A polygon and a star have a side count. Shift keeps equal sides, or a line in steps of 45 degrees.
 
+![The disc selected, with width, height, and fill in Properties](/vectorfool/shapes.png)
+
 **Add shape by numbers** places a shape at an exact left, top, width, and height. It can also place an arrow.
 
 ## Combine
+
+![The disc after Join, with the star joined into it](/vectorfool/join.png)
 
 Choose two or more shape layers. Ctrl-click or Shift-click in the Layers panel adds a layer. Then **Object**, then **Shapes**:
 

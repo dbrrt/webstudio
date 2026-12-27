@@ -6,6 +6,8 @@ icon: menu
 
 SoundFool menus are Session, Edit, and View. The same Arrange and Mix views also sit as tabs on the top bar. Undo and Redo sit on the top bar as well.
 
+![The Session menu](/soundfool/menu-session.png)
+
 ## Session
 
 | Command | What it does |
@@ -22,6 +24,8 @@ The current page does not list Open session. Keep the downloaded `.soundfool` fi
 
 ## Edit
 
+![The Edit menu, with Split at playhead and Delete clip](/soundfool/menu-edit.png)
+
 | Command | What it does |
 | --- | --- |
 | Undo | Takes back the last session edit |
@@ -32,6 +36,8 @@ The current page does not list Open session. Keep the downloaded `.soundfool` fi
 [Arrange](/soundfool/arrange)
 
 ## View
+
+![The View menu, with Arrange, Mix, and zoom](/soundfool/menu-view.png)
 
 | Command | What it does |
 | --- | --- |

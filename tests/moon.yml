@@ -44,6 +44,9 @@ tasks:
       - /web/layers/**/*
       - /web/paths/**/*
       - /web/sound/**/*
+      - /web/film/**/*
+      - /web/fig/**/*
+      - /web/texture/**/*
       - /docs/**/*
       - /web/public/**/*
     options:
