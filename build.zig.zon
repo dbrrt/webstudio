@@ -5,7 +5,8 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .bolt = .{
-            .path = "../bolt",
+            .url = "git+https://github.com/dbrrt/bolt.git#ed1cf6e132a03351dcc1b4e2a530f3105e611b7b",
+            .hash = "bolt-0.0.3-l9dcs3USDQAs8LzPBb-LFtc0HNkGbHzT7zcl8x10L2aq",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "engine", "server" },
