@@ -244,9 +244,49 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
     (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
-const PICTURES = "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb,.webstudio,.cube";
-const DRAWINGS = ".svg,.webstudio,image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb";
+type Kind = { mime: string; ends: string[] };
+const PICTURES: Kind[] = [
+  { mime: "image/png", ends: [".png"] },
+  { mime: "image/jpeg", ends: [".jpg", ".jpeg"] },
+  { mime: "image/webp", ends: [".webp"] },
+  { mime: "image/avif", ends: [".avif"] },
+  { mime: "image/gif", ends: [".gif"] },
+  { mime: "image/tiff", ends: [".tif", ".tiff"] },
+  { mime: "image/vnd.adobe.photoshop", ends: [".psd"] },
+  { mime: "image/x-photoshop", ends: [".psb"] },
+  { mime: "application/x-webstudio", ends: [".webstudio"] },
+  { mime: "application/x-cube", ends: [".cube"] },
+];
+const DRAWINGS: Kind[] = [
+  { mime: "image/svg+xml", ends: [".svg"] },
+  ...PICTURES.filter((k) => k.mime !== "application/x-cube"),
+];
+const FONT: Kind[] = [{ mime: "font/ttf", ends: [".ttf"] }, { mime: "font/otf", ends: [".otf"] }];
+const JSON_FILES: Kind[] = [{ mime: "application/json", ends: [".json"] }];
+const LOOKUP: Kind[] = [{ mime: "application/x-cube", ends: [".cube"] }];
+const PALETTE: Kind[] = [{ mime: "application/x-gimp-palette", ends: [".gpl"] }];
 const filesOf = (app: App) => (app.kind === "paths" ? DRAWINGS : PICTURES);
+const kindsOf = (app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette") =>
+  place === "font" ? FONT : place === "recording" || place === "brush" || place === "style" ? JSON_FILES : place === "lookup" ? LOOKUP : place === "palette" ? PALETTE : filesOf(app);
+const acceptOf = (kinds: Kind[]) => kinds.flatMap((k) => k.ends).join(",");
+/** Chrome shows these descriptions in the Format menu, so the accepted extensions stay visible. */
+const typesOf = (kinds: Kind[]) => {
+  const one = (k: Kind) => ({ description: k.ends.join(", "), accept: { [k.mime]: k.ends } });
+  return kinds.length === 1 ? [one(kinds[0]!)] : [{ description: kinds.flatMap((k) => k.ends).join(" "), accept: Object.fromEntries(kinds.map((k) => [k.mime, k.ends])) }, ...kinds.map(one)];
+};
+
+/** Lets the person pick files. Chrome can name each accepted extension; other browsers keep the file input. */
+async function pickFiles(kinds: Kind[]): Promise<File[] | null> {
+  const pick = (window as Window & { showOpenFilePicker?: (options: { multiple: boolean; types: ReturnType<typeof typesOf> }) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+  if (pick) {
+    try {
+      return await Promise.all((await pick({ multiple: true, types: typesOf(kinds) })).map((h) => h.getFile()));
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return [];
+    }
+  }
+  return null;
+}
 
 function menuIds(items: Entry[], into = new Set<string>()): Set<string> {
   for (const item of items) {
@@ -266,8 +306,14 @@ function ofProduct(app: App, menus: Menu[], all: Action[]): Action[] {
   return all.filter((a) => ids.has(a.id));
 }
 
-export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : filesOf(app) });
+export async function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette"): Promise<void> {
+  const kinds = kindsOf(app, place);
+  const picked = await pickFiles(kinds);
+  if (picked) {
+    if (picked.length) await app.openFiles(picked, place === "layer" ? "layer" : "document");
+    return;
+  }
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: acceptOf(kinds) });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -513,8 +559,14 @@ async function playFiles(app: App): Promise<void> {
     { key: "quality", label: tr("Quality of JPEG and WebP (%)"), value: 90, min: 1, max: 100 },
   ], tr("Your files stay as they are. The results are saved as downloads."));
   if (!c) return;
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: filesOf(app) });
-  input.onchange = () => void app.recorder.playFiles(c.recording, [...(input.files ?? [])], { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
+  const play = (files: File[]) => void app.recorder.playFiles(c.recording, files, { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
+  const picked = await pickFiles(filesOf(app));
+  if (picked) {
+    if (picked.length) play(picked);
+    return;
+  }
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: acceptOf(filesOf(app)) });
+  input.onchange = () => play([...(input.files ?? [])]);
   input.click();
 }
 

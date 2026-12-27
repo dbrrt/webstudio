@@ -223,19 +223,18 @@ test("each product keeps its own recovery copies and shortcuts", async () => {
 test("PhotoFool opens pictures, VectorFool opens SVG, and a WebStudio file still moves between them", async () => {
   await page.open(server.url + "layers/");
   await page.wait("PhotoFool", () => document.documentElement.dataset.ready === "true");
-  const accept = () => page.run(() => {
-    const made: { input?: HTMLInputElement } = {};
-    const create = document.createElement.bind(document);
-    document.createElement = ((name: string, options?: ElementCreationOptions) => {
-      const el = create(name, options);
-      if (name === "input") made.input = el as HTMLInputElement;
-      return el;
-    }) as typeof document.createElement;
-    try { void (globalThis as any).webstudio.actions.find((a: any) => a.id === "open").run(); }
-    finally { document.createElement = create; }
-    return made.input?.accept ?? "";
+  const accept = () => page.run(async () => {
+    let seen = "";
+    const open = (window as any).showOpenFilePicker;
+    (window as any).showOpenFilePicker = async (options: { types?: { description: string }[] }) => {
+      seen = (options.types ?? []).map((t) => t.description).join(" ");
+      throw new DOMException("The user aborted a request.", "AbortError");
+    };
+    try { await (globalThis as any).webstudio.actions.find((a: any) => a.id === "open").run(); }
+    finally { (window as any).showOpenFilePicker = open; }
+    return seen;
   });
-  expect(await accept()).toContain("image/png");
+  expect(await accept()).toContain(".png");
   expect(await accept()).not.toContain(".svg");
 
   await page.open(server.url + "paths/");
