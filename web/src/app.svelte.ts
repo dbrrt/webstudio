@@ -25,6 +25,7 @@ export const DEFAULT_FONT = "Liberation Sans";
 
 export type Look = "system" | "dark" | "light";
 export type Kind = "layers" | "paths";
+export type ProductKind = Kind | "sound";
 
 export type ToolName = "hand" | "turn" | "measure" | "slice" | "move" | "transform" | "brush" | "eraser" | "fill" | "picker" | "rectangle" | "ellipse" | "lasso" | "polygon" | "magnetic" | "quick" | "similar" | "crop"
   | "pencil" | "smudge" | "recolor" | "history" | "pattern" | "wipe" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "gradient" | "box" | "oval" | "line" | "sided" | "star" | "arrow" | "pen" | "text"

@@ -1,8 +1,8 @@
 # WebStudio
 
 A suite of creative apps that run entirely in the browser. Nothing to install, no account, and files
-stay on your device. The home page opens **PhotoFool**, a layered image editor, and **VectorFool**, a
-vector drawing app. The WebStudio menu lists every product. Documentation is at
+stay on your device. The home page opens **PhotoFool**, a layered image editor, **VectorFool**, a
+vector drawing app, and **SoundFool**, an audio editor. The WebStudio menu lists every product. Documentation is at
 [dbrrt.github.io/webstudio/docs](https://dbrrt.github.io/webstudio/docs/). The engine is written in
 Zig and compiled to WebAssembly, layers are drawn with WebGL2, and the interface is built with
 Svelte 5. The interface talks to the engine in the page, so the suite is at
@@ -175,7 +175,7 @@ just preview     # builds, then opens http://127.0.0.1:8080
 
 Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
 
-`dist/` can be served by any static file host. The included server is optional. The home page is `/`, PhotoFool is `/layers/`, VectorFool is `/paths/`, and the docs are `/docs/`. Building the docs needs [OpenMint](https://dbrrt.github.io/openmint/).
+`dist/` can be served by any static file host. The included server is optional. The home page is `/`, PhotoFool is `/layers/`, VectorFool is `/paths/`, SoundFool is `/sound/`, and the docs are `/docs/`. Building the docs needs [OpenMint](https://dbrrt.github.io/openmint/).
 
 ## Edit many files at once
 
@@ -221,11 +221,12 @@ moon run :check :test    # everything, as bun run test does
 | Path | Content |
 |------|---------|
 | `engine/src/` | Zig engine: documents, history, compositing, painting, filters, merging, shapes, text, file formats |
+| `engine/src/sound/` | Zig audio engine for SoundFool: sessions, mixing, WAV, and bounce |
 | `server/` | Optional server in Zig: static files and the gRPC service |
 | `web/cli.ts` | Plays recordings on files from the command line |
-| `web/home/`, `web/layers/`, `web/paths/` | Each product: its page, icon, manifest and start file |
+| `web/home/`, `web/layers/`, `web/paths/`, `web/sound/` | Each product: its page, icon, manifest and start file |
 | `docs/` | OpenMint documentation, published at `/docs/` |
-| `web/src/` | Shared Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations. PhotoFool and VectorFool keep separate tools, menus, files and recovery |
+| `web/src/` | Shared Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations. PhotoFool and VectorFool keep separate tools, menus, files and recovery. SoundFool has its own session shell |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |

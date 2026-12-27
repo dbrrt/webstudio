@@ -43,6 +43,7 @@ tasks:
       - /web/home/**/*
       - /web/layers/**/*
       - /web/paths/**/*
+      - /web/sound/**/*
       - /docs/**/*
       - /web/public/**/*
     options:

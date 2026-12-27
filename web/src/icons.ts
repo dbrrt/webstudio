@@ -59,5 +59,9 @@ export const PATHS = {
   right: "M8 5l5 5-5 5",
   check: "M4 10.500l4 4 8-9",
   search: "M8.500 4a4.500 4.500 0 1 1 0 9 4.500 4.500 0 0 1 0-9zM12 12l4.500 4.500",
+  play: "M7 4.500v11l9-5.500z",
+  stop: "M6 6h8v8H6z",
+  skip: "M5 5v10M15 5.500v9L7 10z",
+  record: "M10 5.500a4.500 4.500 0 1 1 0 9 4.500 4.500 0 0 1 0-9z",
 } as const;
 export type Icon = keyof typeof PATHS;

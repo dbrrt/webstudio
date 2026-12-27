@@ -91,7 +91,7 @@ export class Page {
     await this.ready();
   }
   async ready(): Promise<void> {
-    await until("the page", () => this.run(() => document.documentElement.dataset.ready === "true" && (!!document.querySelector("#tools button") || !!document.querySelector("#apps a"))));
+    await until("the page", () => this.run(() => document.documentElement.dataset.ready === "true" && (!!document.querySelector("#tools button") || !!document.querySelector("#apps a") || !!document.querySelector("#sound"))));
   }
   wait(what: string, f: () => unknown): Promise<unknown> {
     return until(what, () => this.run(f));

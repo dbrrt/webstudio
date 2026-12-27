@@ -9,7 +9,7 @@
     <ProductSwitch kind="home" />
     <div>
       <h1>WebStudio</h1>
-      <p>{tr("Pictures and drawings stay on this device.")}</p>
+      <p>{tr("Pictures, drawings, and sound stay on this device.")}</p>
     </div>
   </header>
   <nav id="apps" aria-label={tr("Apps")}>
@@ -17,7 +17,7 @@
       <a href={href(product.path)}>
         <img src={iconHref(product.icon, "home")} alt="" width="72" height="72" />
         <strong>{product.name}</strong>
-        <span>{product.kind === "paths" ? tr("Draw shapes and paths.") : tr("Edit pictures in layers.")}</span>
+        <span>{product.kind === "paths" ? tr("Draw shapes and paths.") : product.kind === "sound" ? tr("Record, edit, and mix audio.") : tr("Edit pictures in layers.")}</span>
       </a>
     {/each}
   </nav>

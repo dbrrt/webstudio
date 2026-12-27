@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "WebStudio",
-  "description": "Browser apps for pictures and drawings. Files stay on your device.",
+  "description": "Browser apps for pictures, drawings, and sound. Files stay on your device.",
   "theme": "aspen",
   "version": 2,
   "colors": {
@@ -26,6 +26,7 @@
       { "label": "Home", "href": "https://dbrrt.github.io/webstudio/" },
       { "label": "PhotoFool", "href": "https://dbrrt.github.io/webstudio/layers/" },
       { "label": "VectorFool", "href": "https://dbrrt.github.io/webstudio/paths/" },
+      { "label": "SoundFool", "href": "https://dbrrt.github.io/webstudio/sound/" },
       { "type": "github", "href": "https://github.com/dbrrt/webstudio" }
     ]
   },
@@ -66,6 +67,17 @@
           {
             "group": "VectorFool",
             "pages": ["vectorfool/index", "vectorfool/paths", "vectorfool/export"]
+          }
+        ]
+      },
+      {
+        "product": "SoundFool",
+        "description": "Record, edit, and mix audio",
+        "icon": "/soundfool.svg",
+        "groups": [
+          {
+            "group": "SoundFool",
+            "pages": ["soundfool/index", "soundfool/mix"]
           }
         ]
       }

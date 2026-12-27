@@ -1,10 +1,10 @@
 ---
 title: WebStudio
-description: A suite of picture and drawing apps that run in the browser.
+description: A suite of picture, drawing, and audio apps that run in the browser.
 icon: layout-grid
 ---
 
-WebStudio is the suite. PhotoFool edits pictures in layers. VectorFool draws shapes and paths. Each product has its own pages, its own icon, and its own address. Files stay on the device.
+WebStudio is the suite. PhotoFool edits pictures in layers. VectorFool draws shapes and paths. SoundFool records, edits, and mixes audio. Each product has its own pages, its own icon, and its own address. Files stay on the device.
 
 <Columns cols={2}>
   <Card title="PhotoFool" icon="image" href="/photofool/">
@@ -12,6 +12,9 @@ WebStudio is the suite. PhotoFool edits pictures in layers. VectorFool draws sha
   </Card>
   <Card title="VectorFool" icon="pen-tool" href="/vectorfool/">
     Draw shapes and paths, then export SVG.
+  </Card>
+  <Card title="SoundFool" icon="audio-lines" href="/soundfool/">
+    Arrange tracks, mix them, and bounce a WAV.
   </Card>
   <Card title="How it is built" icon="cpu" href="/process/">
     The Zig engine, the Svelte shell, and the static site.

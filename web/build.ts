@@ -8,6 +8,7 @@ const dist = join(root, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(join(dist, "layers"), { recursive: true });
 await mkdir(join(dist, "paths"), { recursive: true });
+await mkdir(join(dist, "sound"), { recursive: true });
 await cp(join(root, "web/public"), dist, { recursive: true });
 await cp(join(root, "web/home/index.html"), join(dist, "index.html"));
 await cp(join(root, "web/home/icon.svg"), join(dist, "icon.svg"));
@@ -18,11 +19,15 @@ await cp(join(root, "web/layers/layers.webmanifest"), join(dist, "layers/layers.
 await cp(join(root, "web/paths/index.html"), join(dist, "paths/index.html"));
 await cp(join(root, "web/paths/paths.svg"), join(dist, "paths/paths.svg"));
 await cp(join(root, "web/paths/paths.webmanifest"), join(dist, "paths/paths.webmanifest"));
+await cp(join(root, "web/sound/index.html"), join(dist, "sound/index.html"));
+await cp(join(root, "web/sound/sound.svg"), join(dist, "sound/sound.svg"));
+await cp(join(root, "web/sound/sound.webmanifest"), join(dist, "sound/sound.webmanifest"));
 await cp(join(root, "zig-out/bin/engine.wasm"), join(dist, "engine.wasm"));
+await cp(join(root, "zig-out/bin/sound.wasm"), join(dist, "sound.wasm"));
 await buildDocs();
 
 const built = await Bun.build({
-  entrypoints: [join(root, "web/home/home.ts"), join(root, "web/layers/layers.ts"), join(root, "web/paths/paths.ts")],
+  entrypoints: [join(root, "web/home/home.ts"), join(root, "web/layers/layers.ts"), join(root, "web/paths/paths.ts"), join(root, "web/sound/sound.ts")],
   outdir: dist, target: "browser", minify: true, plugins: [svelte],
   define: { "process.env.NODE_ENV": '"production"' }, conditions: ["browser", "production"],
   naming: { entry: "[dir]/[name].[ext]", chunk: "[name]-[hash].[ext]", asset: "[name].[ext]" },
@@ -45,7 +50,7 @@ for (const f of appFiles) {
 }
 const version = hash.digest("hex").slice(0, 16);
 await Bun.write(join(dist, "sw.js"), `const NAME = "webstudio-${version}";
-const FILES = ${JSON.stringify(["./", "./layers/", "./paths/", ...appFiles.filter((f) => f !== "index.html" && f !== "layers/index.html" && f !== "paths/index.html")])};
+const FILES = ${JSON.stringify(["./", "./layers/", "./paths/", "./sound/", ...appFiles.filter((f) => f !== "index.html" && f !== "layers/index.html" && f !== "paths/index.html" && f !== "sound/index.html")])};
 addEventListener("install", (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => skipWaiting())));
 addEventListener("activate", (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k.startsWith("webstudio-") && k !== NAME).map((k) => caches.delete(k)))).then(() => clients.claim())));
 addEventListener("fetch", (e) => {

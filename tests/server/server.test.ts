@@ -131,13 +131,13 @@ test("every built file arrives whole, with its type and security headers", async
   expect((await fetch(server.url + "fonts/LiberationSans-Bold.ttf")).headers.get("content-type")).toBe("font/ttf");
   expect((await fetch(server.url + "?x=1")).headers.get("content-type")).toBe("text/html; charset=utf-8");
   expect((await fetch(server.url + "missing.js")).status).toBe(404);
-  for (const path of ["layers/", "layers", "paths/", "paths"]) {
+  for (const path of ["layers/", "layers", "paths/", "paths", "sound/", "sound"]) {
     const r = await fetch(server.url + path);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(await r.text()).toContain(path.startsWith("layers") ? "PhotoFool" : "VectorFool");
+    expect(await r.text()).toContain(path.startsWith("layers") ? "PhotoFool" : path.startsWith("paths") ? "VectorFool" : "SoundFool");
   }
-  for (const path of ["docs", "docs/", "docs/photofool/", "docs/vectorfool/", "docs/process/"]) {
+  for (const path of ["docs", "docs/", "docs/photofool/", "docs/vectorfool/", "docs/soundfool/", "docs/process/"]) {
     const r = await fetch(server.url + path);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");

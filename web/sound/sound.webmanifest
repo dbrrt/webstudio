@@ -1,0 +1,1 @@
+{ "name": "SoundFool", "short_name": "SoundFool", "start_url": "./", "display": "standalone", "background_color": "#35383b", "theme_color": "#232528", "icons": [{ "src": "sound.svg", "sizes": "any", "type": "image/svg+xml" }] }

@@ -1,5 +1,5 @@
 /** The suite, its products, and the documentation. Names stay as they are in every language. */
-import type { Kind } from "./app.svelte.ts";
+import type { ProductKind as Kind } from "./app.svelte.ts";
 import { root } from "./root.ts";
 
 export const SUITE = { name: "WebStudio", path: "", icon: "icon.svg" } as const;
@@ -7,6 +7,7 @@ export const DOCS = { name: "Docs", path: "docs/", icon: "icon.svg" } as const;
 export const PRODUCTS = [
   { kind: "layers" as const, name: "PhotoFool", path: "layers/", icon: "layers/layers.svg", local: "layers.svg" },
   { kind: "paths" as const, name: "VectorFool", path: "paths/", icon: "paths/paths.svg", local: "paths.svg" },
+  { kind: "sound" as const, name: "SoundFool", path: "sound/", icon: "sound/sound.svg", local: "sound.svg" },
 ];
 
 export const productOf = (kind: Kind) => PRODUCTS.find((p) => p.kind === kind)!;

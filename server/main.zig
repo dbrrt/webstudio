@@ -123,6 +123,7 @@ fn resolve(target: []const u8) ?[]const u8 {
     for (path) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "/._-", c) == null) return null;
     if (std.mem.eql(u8, path, "layers")) return "layers/index.html";
     if (std.mem.eql(u8, path, "paths")) return "paths/index.html";
+    if (std.mem.eql(u8, path, "sound")) return "sound/index.html";
     if (std.mem.eql(u8, path, "docs")) return "docs/index.html";
     return path;
 }
@@ -132,7 +133,7 @@ fn folder(target: []const u8) ?[]const u8 {
     const end = std.mem.indexOfAny(u8, target, "?#") orelse target.len;
     if (end < 2 or target[0] != '/') return null;
     const path = target[1..end];
-    if (std.mem.eql(u8, path, "layers") or std.mem.eql(u8, path, "paths") or std.mem.eql(u8, path, "docs")) return path;
+    if (std.mem.eql(u8, path, "layers") or std.mem.eql(u8, path, "paths") or std.mem.eql(u8, path, "sound") or std.mem.eql(u8, path, "docs")) return path;
     if (std.mem.startsWith(u8, path, "docs/") and path[path.len - 1] != '/' and std.mem.indexOfScalar(u8, path, '.') == null) return path;
     return null;
 }
@@ -160,6 +161,8 @@ test resolve {
     try t.expectEqualStrings("layers/index.html", resolve("/layers/").?);
     try t.expectEqualStrings("paths/index.html", resolve("/paths").?);
     try t.expectEqualStrings("paths/index.html", resolve("/paths/").?);
+    try t.expectEqualStrings("sound/index.html", resolve("/sound").?);
+    try t.expectEqualStrings("sound/index.html", resolve("/sound/").?);
     try t.expectEqualStrings("layers/index.html", resolve("/layers/index.html").?);
     try t.expectEqualStrings("docs", folder("/docs").?);
     try t.expectEqualStrings("docs/photofool", folder("/docs/photofool").?);

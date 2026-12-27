@@ -1,6 +1,6 @@
 <script lang="ts">
   import { flushSync } from "svelte";
-  import type { Kind } from "../app.svelte.ts";
+  import type { ProductKind as Kind } from "../app.svelte.ts";
   import { tr } from "../i18n.ts";
   import { DOCS, PRODUCTS, SUITE, href, iconHref } from "../products.ts";
   import Icon from "./Icon.svelte";

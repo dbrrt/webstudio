@@ -18,7 +18,22 @@ pub fn build(b: *std.Build) void {
     wasm.rdynamic = true;
     wasm.stack_size = 1024 * 1024;
     b.installArtifact(wasm);
-    b.step("engine", "Build only the engine").dependOn(&b.addInstallArtifact(wasm, .{}).step);
+    const sound = b.addExecutable(.{
+        .name = "sound",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("engine/src/sound/abi.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding, .cpu_features_add = std.Target.wasm.featureSet(&.{ .simd128, .bulk_memory, .nontrapping_fptoint, .sign_ext }) }),
+            .optimize = .ReleaseFast,
+            .strip = true,
+        }),
+    });
+    sound.entry = .disabled;
+    sound.rdynamic = true;
+    sound.stack_size = 1024 * 1024;
+    b.installArtifact(sound);
+    const engine_step = b.step("engine", "Build only the engine");
+    engine_step.dependOn(&b.addInstallArtifact(wasm, .{}).step);
+    engine_step.dependOn(&b.addInstallArtifact(sound, .{}).step);
 
     const native_engine = b.createModule(.{
         .root_source_file = b.path("engine/src/abi.zig"),
@@ -56,8 +71,13 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     engine_tests.addAnonymousImport("test_font", .{ .root_source_file = b.path("web/public/fonts/LiberationSans-Regular.ttf") });
+    const sound_tests = b.createModule(.{
+        .root_source_file = b.path("engine/src/sound/tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     const test_step = b.step("test", "Run every native test");
-    for ([_]struct { []const u8, *std.Build.Module }{ .{ "engine", engine_tests }, .{ "server", server_module } }) |suite| {
+    for ([_]struct { []const u8, *std.Build.Module }{ .{ "engine", engine_tests }, .{ "sound", sound_tests }, .{ "server", server_module } }) |suite| {
         const t = b.addTest(.{ .name = suite[0], .root_module = suite[1] });
         const run = &b.addRunArtifact(t).step;
         test_step.dependOn(run);

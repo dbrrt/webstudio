@@ -6,10 +6,10 @@ useBrowser("");
 
 const names = () => page.run(() => [...document.querySelectorAll("#apps a strong")].map((a) => a.textContent?.trim()));
 
-test("the home screen lists PhotoFool and VectorFool, and each tile opens that app", async () => {
+test("the home screen lists PhotoFool, VectorFool, and SoundFool, and each tile opens that app", async () => {
   expect(await page.run(() => document.title)).toBe("WebStudio");
-  expect(await names()).toEqual(["PhotoFool", "VectorFool"]);
-  expect(await page.run(() => [...document.querySelectorAll("#apps a")].map((a) => (a as HTMLAnchorElement).getAttribute("href")))).toEqual(["layers/", "paths/"]);
+  expect(await names()).toEqual(["PhotoFool", "VectorFool", "SoundFool"]);
+  expect(await page.run(() => [...document.querySelectorAll("#apps a")].map((a) => (a as HTMLAnchorElement).getAttribute("href")))).toEqual(["layers/", "paths/", "sound/"]);
   expect(await page.run(() => performance.getEntriesByType("resource").some((e) => e.name.includes("engine.wasm")))).toBe(false);
 
   await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="layers/"]')!.click());
@@ -27,9 +27,16 @@ test("the home screen lists PhotoFool and VectorFool, and each tile opens that a
     "Selection", "Direct Selection", "Pen", "Rectangle", "Ellipse", "Polygon", "Star", "Line", "Type", "Hand",
   ]);
   expect(await page.run(() => !!document.querySelector('#tools button[aria-label="Paint"]'))).toBe(false);
+
+  await page.open(server.url);
+  await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="sound/"]')!.click());
+  await page.wait("SoundFool", () => document.title === "SoundFool" && !!document.querySelector("#sound"));
+  expect(await page.run(() => document.title)).toBe("SoundFool");
+  expect(await page.run(() => document.querySelector("#top .brand, #sound #products > button")!.textContent)).toContain("WebStudio");
+  expect(await page.run(() => !!document.querySelector('#sound button'))).toBe(true);
 });
 
-test("the WebStudio logo opens a menu of PhotoFool and VectorFool", async () => {
+test("the WebStudio logo opens a menu of PhotoFool, VectorFool, and SoundFool", async () => {
   await page.open(server.url);
   await page.wait("home", () => document.title === "WebStudio" && !!document.querySelector("#home header"));
   expect(await page.run(() => {
@@ -44,7 +51,7 @@ test("the WebStudio logo opens a menu of PhotoFool and VectorFool", async () => 
   })).toEqual({ first: "products", label: "Choose a product", icon: "./icon.svg" });
   await page.run(() => document.querySelector<HTMLButtonElement>("#home #products > button")!.click());
   expect(await page.run(() => [...document.querySelectorAll("#home #products [role=menuitem]")].map((a) => a.textContent?.replace(/\s+/g, " ").trim()))).toEqual([
-    "WebStudio", "PhotoFool", "VectorFool", "Docs",
+    "WebStudio", "PhotoFool", "VectorFool", "SoundFool", "Docs",
   ]);
   await page.run(() => document.querySelector<HTMLAnchorElement>('#home #products a[href="paths/"]')!.click());
   await page.wait("VectorFool", () => document.title === "VectorFool" && !!document.querySelector("#top #products > button"));
@@ -67,6 +74,7 @@ test("the WebStudio logo opens a menu of PhotoFool and VectorFool", async () => 
     { name: "WebStudio", href: "../", icon: "../icon.svg" },
     { name: "PhotoFool", href: "./", icon: "layers.svg" },
     { name: "VectorFool", href: "../paths/", icon: "../paths/paths.svg" },
+    { name: "SoundFool", href: "../sound/", icon: "../sound/sound.svg" },
     { name: "Docs", href: "../docs/", icon: "../icon.svg" },
   ]);
   await page.run(() => document.querySelector<HTMLAnchorElement>('#products a[href="../paths/"]')!.click());
@@ -107,6 +115,16 @@ test("each product keeps its page, script, icon and manifest in its own folder",
   expect((await file("paths/paths.js")).headers.get("content-type")).toContain("javascript");
   expect((await file("paths/paths.svg")).headers.get("content-type")).toBe("image/svg+xml");
   expect(await (await file("paths/paths.webmanifest")).json()).toMatchObject({ name: "VectorFool", start_url: "./" });
+
+  const sound = await pageOf("sound/");
+  expect(sound).toContain('src="sound.js"');
+  expect(sound).toContain('href="sound.svg"');
+  expect(sound).toContain('href="sound.webmanifest"');
+  expect(sound).toContain("<title>SoundFool</title>");
+  expect((await file("sound/sound.js")).headers.get("content-type")).toContain("javascript");
+  expect((await file("sound/sound.svg")).headers.get("content-type")).toBe("image/svg+xml");
+  expect(await (await file("sound/sound.webmanifest")).json()).toMatchObject({ name: "SoundFool", start_url: "./" });
+  expect((await file("sound.wasm")).headers.get("content-type")).toBe("application/wasm");
 });
 
 test("OpenMint docs are at /docs, with a section for each product", async () => {
@@ -116,9 +134,11 @@ test("OpenMint docs are at /docs, with a section for each product", async () => 
   expect(html).toContain("WebStudio");
   expect(html).toContain("PhotoFool");
   expect(html).toContain("VectorFool");
+  expect(html).toContain("SoundFool");
   expect((await fetch(server.url + "docs")).status).toBe(200);
   expect(await (await fetch(server.url + "docs/photofool/")).text()).toContain("PhotoFool");
   expect(await (await fetch(server.url + "docs/vectorfool/")).text()).toContain("VectorFool");
+  expect(await (await fetch(server.url + "docs/soundfool/")).text()).toContain("SoundFool");
   expect(await (await fetch(server.url + "docs/process/")).text()).toMatch(/process/i);
 });
 
