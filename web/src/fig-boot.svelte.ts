@@ -9,6 +9,8 @@ export class FigApp {
   state: FigState = $state(null!);
   notice = $state("");
   tool = $state("move");
+  gpu = $state("webgl2");
+  preview: () => Promise<Uint8Array> = async () => new Uint8Array();
   recover: string | null = $state(null);
 
   constructor(engine: FigEngine) {

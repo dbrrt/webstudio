@@ -6,7 +6,7 @@ icon: box
 
 TextureFool is the 3D texture app in the WebStudio suite. A project holds a mesh, layers, and a texture. Files stay on this device.
 
-Open [TextureFool](https://dbrrt.github.io/webstudio/texture/) from the suite, or from the WebStudio menu. Layers sit on the left. The texture view sits in the middle.
+Open [TextureFool](https://dbrrt.github.io/webstudio/texture/) from the suite, or from the WebStudio menu. Tools and materials sit on the left. The mesh and the texture sit side by side. Texture sets, layers, and properties sit on the right.
 
 ![TextureFool with a painted texture and the Paint and Wear layers](/texturefool/paint.png)
 

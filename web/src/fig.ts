@@ -38,6 +38,7 @@ type Exports = {
   fg_error: () => number;
   fg_save: () => number;
   fg_open: (ptr: number, len: number) => number;
+  fg_frame: (w: number, h: number, ox: number, oy: number, ptr: number) => number;
 };
 
 export class FigEngine {
@@ -83,5 +84,17 @@ export class FigEngine {
   }
   open(bytes: Uint8Array): void {
     if (this.#with([bytes], (ptr, len) => this.#x.fg_open(ptr, len))) this.#fail();
+  }
+  frame(width: number, height: number, ox = 0, oy = 0): Uint8Array {
+    const n = width * height * 4;
+    const ptr = this.#x.fg_alloc(n);
+    if (!ptr) throw new Error(tr("There is not enough memory for this. Nothing was changed."));
+    try {
+      const wrote = this.#x.fg_frame(width, height, ox, oy, ptr);
+      if (!wrote) throw new Error(tr("The document could not be read."));
+      return this.#bytes(ptr, n).slice();
+    } finally {
+      this.#x.fg_free(ptr, n);
+    }
   }
 }

@@ -18,7 +18,7 @@ interface Found { keys: Set<string>; bare: string[] }
 async function interfaceTexts(): Promise<Found> {
   const [keys, bare] = [new Set<string>(), [] as string[]];
   const files = ["src", "home", "layers", "paths", "sound", "film", "fig", "texture"].flatMap((dir) => [...new Glob("**/*.{ts,svelte}").scanSync(`${web}/${dir}`)].map((file) => `${dir}/${file}`));
-  for (const file of files.filter((f) => !/\.test\.ts$|\/(german|shaders|icons)\.ts$/.test(f))) {
+  for (const file of files.filter((f) => !/\.test\.ts$|\/(german|shaders|icons|gpu)\.ts$/.test(f))) {
     const code = await Bun.file(`${web}/${file}`).text();
     const tree = parse(file.endsWith(".ts") ? `<script lang="ts">\n${code}\n</script>` : code, { modern: true });
     const report = (s: string) => /\p{L}{2}/u.test(s) && !NOT_TEXT.test(s.trim()) && bare.push(`${file}: ${s.trim()}`);

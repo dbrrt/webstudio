@@ -81,6 +81,28 @@ test("FilmFool color gate: grade a clip, read scopes, save, and reopen", async (
   expect(result.exposure).toBeCloseTo(0.6);
 });
 
+test("FilmFool GPU preview matches the CPU frame", async () => {
+  await page.run(() => {
+    const app = (globalThis as any).filmfool.app;
+    app.run("project.new", { name: "Gpu" });
+    app.engine.addStill(new Uint8Array([200, 40, 10, 255, 200, 40, 10, 255, 200, 40, 10, 255, 200, 40, 10, 255]), "hot.png", 2, 2);
+    app.refresh();
+    app.run("sequence.new", { width: 2, height: 2, rate: 24 });
+    app.run("clip.place", { source: app.state.bins[0].id, start: 0, length: 4 });
+  });
+  await page.wait("preview", async () => ((await (globalThis as any).filmfool.app.preview()) as Uint8Array).length > 0);
+  const result = await page.run(async () => {
+    const app = (globalThis as any).filmfool.app;
+    const cpu = [...app.engine.frame(0, 2, 2)];
+    const gpu = [...await app.preview()];
+    let worst = 0;
+    for (let i = 0; i < cpu.length; i++) worst = Math.max(worst, Math.abs(cpu[i] - gpu[i]));
+    return { kind: app.gpu, worst, cpu: cpu.slice(0, 4), gpu: gpu.slice(0, 4) };
+  });
+  expect(["webgpu", "webgl2"]).toContain(result.kind);
+  expect(result.worst).toBeLessThanOrEqual(2);
+});
+
 test("FilmFool gate: grade, title, caption, timeline write, save, and reopen", async () => {
   const result = await page.run(() => {
     const app = (globalThis as any).filmfool.app;

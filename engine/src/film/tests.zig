@@ -27,6 +27,15 @@ test "a new project is empty and names how to add media" {
     try t.expectEqualStrings("Add a still, a video, or a sound.", p.emptyHint());
 }
 
+test "a still keeps its pixels for the GPU preview" {
+    var p = Project.init(gpa);
+    defer p.deinit();
+    try run(&p, "{\"name\":\"project.new\",\"params\":{\"name\":\"Pixels\"}}");
+    const px = [_]u8{ 9, 8, 7, 255 };
+    const id = try still(&p, "dot.png", 1, 1, &px);
+    try t.expectEqualSlices(u8, &px, p.bin(id).?.pixels);
+}
+
 test "a still, a video, and a WAV land in the bin" {
     var p = Project.init(gpa);
     defer p.deinit();

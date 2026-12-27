@@ -6,7 +6,7 @@ icon: clapperboard
 
 FilmFool is the video app in the WebStudio suite. A project holds bins, a sequence, and clips. Playback and edits stay on this device.
 
-Open [FilmFool](https://dbrrt.github.io/webstudio/film/) from the suite, or from the WebStudio menu. Bins sit on the left. Source and Program sit in the middle. Color, effects, and audio sit on the right. The timeline sits at the bottom.
+Open [FilmFool](https://dbrrt.github.io/webstudio/film/) from the suite, or from the WebStudio menu. Bins sit on the left. Source and Program sit in the middle. The inspector sits on the right. Tools sit beside the timeline at the bottom. Edit, Color, Effects, and Audio change the inspector.
 
 ![FilmFool with bins, a dusk sequence, and clips on the timeline](/filmfool/editor.png)
 

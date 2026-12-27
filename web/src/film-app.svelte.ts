@@ -9,6 +9,8 @@ export class FilmApp {
   notice = $state("");
   recover: string | null = $state(null);
   tool = $state("select");
+  gpu = $state("webgl2");
+  preview: () => Promise<Uint8Array> = async () => new Uint8Array();
   #play = 0;
 
   constructor(engine: FilmEngine) {

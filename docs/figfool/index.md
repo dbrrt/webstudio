@@ -6,7 +6,7 @@ icon: layout
 
 FigFool is the interface design app in the WebStudio suite. A file holds frames, shapes, and text. Files stay on this device.
 
-Open [FigFool](https://dbrrt.github.io/webstudio/fig/) from the suite, or from the WebStudio menu. Layers sit on the left. The canvas sits in the middle.
+Open [FigFool](https://dbrrt.github.io/webstudio/fig/) from the suite, or from the WebStudio menu. Layers sit on the left. The canvas sits in the middle, with the tools along the bottom. Design and Prototype sit on the right.
 
 ![FigFool with a phone screen, a tablet board, and the Layers panel](/figfool/editor.png)
 

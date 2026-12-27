@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { TextureApp } from "../texture-boot.svelte.ts";
+  import { offscreen, viewOf } from "../gpu.ts";
   import { tr } from "../i18n.ts";
   import type { Icon as IconName } from "../icons.ts";
   import Icon from "./Icon.svelte";
@@ -12,9 +13,12 @@
   let view = $state<HTMLCanvasElement>();
   let size = $state(8);
   let color = $state("#f0a35e");
+  let metal = $state(0.1);
+  let rough = $state(0.45);
   let chosen = $state(0);
   let yaw = $state(0.6);
   let pitch = $state(0.4);
+  let search = $state("");
   let stroke = $state<[number, number][]>([]);
   let orbit = $state<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
   const tools: { name: string; label: string; icon: IconName }[] = [
@@ -28,9 +32,16 @@
     { name: tr("Fill"), color: "#b4b4b4" },
     { name: tr("Color"), color: "#f0a35e" },
     { name: tr("Paint"), color: "#6d8f7a" },
+    { name: tr("Steel"), color: "#9aa3ad" },
+    { name: tr("Copper"), color: "#b87333" },
+    { name: tr("Clay"), color: "#a56b4a" },
+    { name: tr("Ink"), color: "#2c3338" },
+    { name: tr("Paper"), color: "#e6e0d4" },
   ];
   let menu = $state("");
   const current = $derived(tools.find((t) => t.name === app.tool) ?? tools[0]!);
+  const shown = $derived(materials.filter((m) => m.name.toLowerCase().includes(search.trim().toLowerCase())));
+  const layer = $derived(app.state.layers.find((l) => l.id === chosen) ?? app.state.layers[0]);
 
   function rgb() {
     return { r: parseInt(color.slice(1, 3), 16), g: parseInt(color.slice(3, 5), 16), b: parseInt(color.slice(5, 7), 16) };
@@ -44,113 +55,37 @@
     };
   }
 
-  function drawUv() {
+  async function drawUv() {
     if (!uv) return;
-    const w = app.state.width, h = app.state.height;
-    uv.width = w;
-    uv.height = h;
-    const gl = uv.getContext("webgl2", { preserveDrawingBuffer: true });
-    if (!gl) return;
-    const pixels = app.engine.pixels();
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    const vs = gl.createShader(gl.VERTEX_SHADER)!;
-    gl.shaderSource(vs, "#version 300 es\nin vec2 p;out vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0,1);}");
-    gl.compileShader(vs);
-    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
-    gl.shaderSource(fs, "#version 300 es\nprecision mediump float;in vec2 uv;uniform sampler2D t;out vec4 c;void main(){c=texture(t,vec2(uv.x,1.0-uv.y));}");
-    gl.compileShader(fs);
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, "p");
-    gl.linkProgram(prog);
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.viewport(0, 0, w, h);
-    gl.clearColor(0.08, 0.08, 0.09, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const gpu = viewOf(uv);
+    await gpu.ready();
+    gpu.blit(app.engine.pixels(), app.state.width, app.state.height, { empty: true });
+    uv.style.width = "100%";
+    uv.style.height = "100%";
+    app.gpu = gpu.kind;
   }
 
-  function drawMesh() {
+  async function drawMesh() {
     if (!view) return;
     const box = view.getBoundingClientRect();
     const w = Math.max(1, Math.floor(box.width));
     const h = Math.max(1, Math.floor(box.height));
-    view.width = w;
-    view.height = h;
-    const gl = view.getContext("webgl2", { preserveDrawingBuffer: true });
-    if (!gl) return;
-    const pixels = app.engine.pixels();
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, app.state.width, app.state.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    const vs = gl.createShader(gl.VERTEX_SHADER)!;
-    gl.shaderSource(vs, `#version 300 es
-      in vec3 p; in vec2 t; uniform float yaw; uniform float pitch; out vec2 uv; out float light;
-      void main(){
-        uv = t;
-        float cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
-        vec3 r = vec3(cy * p.x + sy * p.z, p.y, -sy * p.x + cy * p.z);
-        vec3 q = vec3(r.x, cp * r.y - sp * r.z, sp * r.y + cp * r.z);
-        light = 0.45 + 0.55 * max(0.0, q.z);
-        gl_Position = vec4(q.x * 0.42, q.y * 0.42, -q.z * 0.2, 1.0);
-      }`);
-    gl.compileShader(vs);
-    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
-    gl.shaderSource(fs, `#version 300 es
-      precision mediump float; in vec2 uv; in float light; uniform sampler2D s; out vec4 c;
-      void main(){ vec4 t=texture(s,uv); vec3 base = t.a < 0.05 ? vec3(0.42,0.45,0.48) : t.rgb; c = vec4(base * light, 1.0); }`);
-    gl.compileShader(fs);
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, "p");
-    gl.bindAttribLocation(prog, 1, "t");
-    gl.linkProgram(prog);
-    gl.useProgram(prog);
-    const faces: number[][] = [
-      [-1,-1,1, 1,-1,1, 1,1,1, -1,1,1],
-      [1,-1,-1, -1,-1,-1, -1,1,-1, 1,1,-1],
-      [-1,-1,-1, -1,-1,1, -1,1,1, -1,1,-1],
-      [1,-1,1, 1,-1,-1, 1,1,-1, 1,1,1],
-      [-1,1,1, 1,1,1, 1,1,-1, -1,1,-1],
-      [-1,-1,-1, 1,-1,-1, 1,-1,1, -1,-1,1],
-    ];
-    const data: number[] = [];
-    for (const f of faces) {
-      const q = [[f[0]!, f[1]!, f[2]!, 0, 1], [f[3]!, f[4]!, f[5]!, 1, 1], [f[6]!, f[7]!, f[8]!, 1, 0], [f[0]!, f[1]!, f[2]!, 0, 1], [f[6]!, f[7]!, f[8]!, 1, 0], [f[9]!, f[10]!, f[11]!, 0, 0]];
-      for (const v of q) data.push(...v);
-    }
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
-    gl.uniform1f(gl.getUniformLocation(prog, "yaw"), yaw);
-    gl.uniform1f(gl.getUniformLocation(prog, "pitch"), pitch);
-    gl.viewport(0, 0, w, h);
-    gl.enable(gl.DEPTH_TEST);
-    gl.clearColor(0.08, 0.09, 0.1, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLES, 0, 36);
+    const gpu = viewOf(view);
+    await gpu.ready();
+    gpu.resize(w, h);
+    gpu.mesh(app.engine.pixels(), app.state.width, app.state.height, yaw, pitch);
+    app.gpu = gpu.kind;
   }
 
-  function draw() {
-    drawUv();
-    drawMesh();
+  async function draw() {
+    await drawUv();
+    await drawMesh();
+    app.preview = async () => {
+      const gpu = await offscreen(app.state.width, app.state.height);
+      gpu.blit(app.engine.pixels(), app.state.width, app.state.height);
+      app.gpu = gpu.kind;
+      return gpu.read();
+    };
   }
 
   $effect(() => {
@@ -158,7 +93,7 @@
     app.state.undo;
     yaw;
     pitch;
-    draw();
+    void draw();
   });
 
   function uvDown(e: PointerEvent) {
@@ -219,44 +154,99 @@
   }
 </script>
 
-<svelte:window onresize={draw} />
+<svelte:window onresize={() => void draw()} />
 
 <div id="texture">
   <header id="top">
     <ProductSwitch kind="texture" tool={current} />
-    <button type="button" onclick={() => app.run("project.new", { name: tr("Untitled"), mesh: "cube" })}>{tr("New project")}</button>
-    <button type="button" onclick={() => meshFile?.click()}>{tr("Open mesh")}</button>
-    <button type="button" onclick={() => file?.click()}>{tr("Open project")}</button>
-    <button type="button" onclick={() => app.save()}>{tr("Save project")}</button>
-    <button type="button" onclick={() => app.run("edit.undo")}>{tr("Undo")}</button>
-    <button type="button" onclick={() => app.run("bake.maps")}>{tr("Bake maps")}</button>
-    <button type="button" onclick={() => app.run("layer.add", { kind: "fill", name: tr("Fill") })}>{tr("Add fill layer")}</button>
-    <button type="button" onclick={() => app.run("layer.mask", { white: true })}>{tr("Add mask")}</button>
-    <button type="button" onclick={() => app.run("export.png")}>{tr("Export PNG")}</button>
-    <button type="button" onclick={() => app.run("render.trace", { samples: 8 })}>{tr("Trace preview")}</button>
+    <div id="menus">
+      <div class="menu">
+        <button type="button" aria-haspopup="menu" aria-expanded={menu === "file"} onclick={() => menu = menu === "file" ? "" : "file"}>{tr("File")}</button>
+        {#if menu === "file"}
+          <div role="menu" aria-label={tr("File")}>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("project.new", { name: tr("Untitled"), mesh: "cube" }); }}>{tr("New project")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; meshFile?.click(); }}>{tr("Open mesh")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; file?.click(); }}>{tr("Open project")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.save(); }}>{tr("Save project")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("export.png"); }}>{tr("Export PNG")}</button>
+          </div>
+        {/if}
+      </div>
+      <div class="menu">
+        <button type="button" aria-haspopup="menu" aria-expanded={menu === "edit"} onclick={() => menu = menu === "edit" ? "" : "edit"}>{tr("Edit")}</button>
+        {#if menu === "edit"}
+          <div role="menu" aria-label={tr("Edit")}>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("edit.undo"); }}>{tr("Undo")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("edit.redo"); }}>{tr("Redo")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("bake.maps"); }}>{tr("Bake maps")}</button>
+            <button type="button" role="menuitem" onclick={() => { menu = ""; app.run("render.trace", { samples: 8 }); }}>{tr("Trace preview")}</button>
+          </div>
+        {/if}
+      </div>
+    </div>
+    <div class="spaces">
+      <button type="button" class="on">{tr("Painting")}</button>
+    </div>
     <span class="grow"></span>
+    <button type="button" class="icon" aria-label={tr("Undo")} onclick={() => app.run("edit.undo")}><Icon name="undo" /></button>
+    <button type="button" class="icon" aria-label={tr("Redo")} onclick={() => app.run("edit.redo")}><Icon name="redo" /></button>
   </header>
   <div id="workspace">
-    <aside id="sets">
-      <div class="panel-head"><strong>{tr("Layers")}</strong></div>
-      {#each app.state.layers as layer (layer.id)}
-        <button type="button" class={["file", { on: chosen === layer.id }]} onclick={() => (chosen = layer.id)}>{layer.name}</button>
+    <div id="tools">
+      {#each tools as tool (tool.name)}
+        <button type="button" aria-label={tool.label} title={tool.label} aria-pressed={app.tool === tool.name} onclick={() => app.run("tool.set", { name: tool.name })}><Icon name={tool.icon} /></button>
       {/each}
-      <div class="panel-head"><strong>{tr("Brush")}</strong></div>
-      <label>{tr("Size")} <input type="range" min="1" max="32" bind:value={size} /></label>
-      <label>{tr("Color")} <input type="color" bind:value={color} /></label>
-    </aside>
-    <section id="view">
-      <div id="tools">
-        {#each tools as tool (tool.name)}
-          <button type="button" aria-label={tool.label} aria-pressed={app.tool === tool.name} onclick={() => app.run("tool.set", { name: tool.name })}>{tool.label}</button>
+    </div>
+    <aside id="shelf">
+      <div class="panel-head"><strong>{tr("Assets")}</strong></div>
+      <label class="search">{tr("Search")}<input bind:value={search} /></label>
+      <div class="panel-head"><strong>{tr("Materials")}</strong></div>
+      <div class="mats">
+        {#each shown as mat (mat.name)}
+          <button type="button" class="mat" onclick={() => { color = mat.color; app.run("material.apply"); }}>
+            <i style="background:{mat.color}"></i>
+            <span>{mat.name}</span>
+          </button>
         {/each}
       </div>
+    </aside>
+    <section id="view">
       <div class="views">
-        <canvas bind:this={view} aria-label={tr("Mesh view")} onpointerdown={meshDown} onpointermove={meshMove} onpointerup={meshUp}></canvas>
-        <canvas bind:this={uv} aria-label={tr("Texture view")} onpointerdown={uvDown} onpointermove={uvMove} onpointerup={uvUp}></canvas>
+        <figure>
+          <figcaption>{tr("Mesh view")}</figcaption>
+          <canvas bind:this={view} aria-label={tr("Mesh view")} onpointerdown={meshDown} onpointermove={meshMove} onpointerup={meshUp}></canvas>
+        </figure>
+        <figure>
+          <figcaption>{tr("Texture view")}</figcaption>
+          <canvas bind:this={uv} aria-label={tr("Texture view")} onpointerdown={uvDown} onpointermove={uvMove} onpointerup={uvUp}></canvas>
+        </figure>
       </div>
     </section>
+    <aside id="sets">
+      <div class="panel-head"><strong>{tr("Texture sets")}</strong></div>
+      <button type="button" class="file on">{app.state.mesh} {app.state.width}×{app.state.height}</button>
+      <div class="panel-head">
+        <strong>{tr("Layers")}</strong>
+        <span>
+          <button type="button" class="icon" aria-label={tr("Add fill layer")} onclick={() => app.run("layer.add", { kind: "fill", name: tr("Fill") })}><Icon name="plus" /></button>
+          <button type="button" class="icon" aria-label={tr("Add mask")} onclick={() => app.run("layer.mask", { white: true })}><Icon name="mask" /></button>
+        </span>
+      </div>
+      {#each app.state.layers as item (item.id)}
+        <button type="button" class={["file", "layer", { on: chosen === item.id }]} onclick={() => (chosen = item.id)}>
+          <Icon name="eye" />
+          <i style="background:{color}"></i>
+          <span>{item.name}</span>
+          <small>{item.kind}</small>
+        </button>
+      {/each}
+      <div class="panel-head"><strong>{tr("Properties")}</strong></div>
+      <label>{tr("Size")} <input type="range" min="1" max="32" bind:value={size} /></label>
+      <label>{tr("Color")} <input type="color" bind:value={color} /></label>
+      <label>{tr("Fill")} <input type="range" min="0" max="1" step="0.05" bind:value={metal} /></label>
+      <label>{tr("Opacity")} <input type="range" min="0" max="1" step="0.05" bind:value={rough} /></label>
+      {#if layer}<p class="note">{layer.name}</p>{/if}
+    </aside>
   </div>
   <footer id="status">{app.notice || (app.state.baked ? tr("Maps are baked.") : "TextureFool")}</footer>
   <input bind:this={file} type="file" hidden accept=".texturefool" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) app.openFile(f); }} />

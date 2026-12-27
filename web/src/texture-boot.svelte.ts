@@ -57,6 +57,8 @@ export class TextureApp {
   state: State = $state(null!);
   notice = $state("");
   tool = $state("paint");
+  gpu = $state("webgl2");
+  preview: () => Promise<Uint8Array> = async () => new Uint8Array();
   recover: string | null = $state(null);
   constructor(engine: TextureEngine) {
     this.engine = engine;

@@ -2,6 +2,7 @@ const std = @import("std");
 const Document = @import("session.zig").Document;
 const Error = @import("session.zig").Error;
 const commands = @import("commands.zig");
+const render = @import("render.zig");
 
 const builtin = @import("builtin");
 const gpa = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else std.heap.smp_allocator;
@@ -60,4 +61,9 @@ export fn fg_open(ptr: ?[*]const u8, len: usize) u32 {
     doc.openBytes(bytes) catch |e| return fail(e);
     last_error = "";
     return 0;
+}
+export fn fg_frame(w: u32, h: u32, ox: f32, oy: f32, ptr: ?[*]u8) u32 {
+    const out = ptr orelse return 0;
+    render.frame(&doc, w, h, ox, oy, out[0 .. w * h * 4]) catch return 0;
+    return w * h * 4;
 }

@@ -132,3 +132,11 @@ export fn ff_frame(at: u32, ptr: ?[*]u8) u32 {
 export fn ff_tick() void {
     project.tick();
 }
+
+export fn ff_bin(id: u32, ptr: ?[*]u8) u32 {
+    const bin = project.bin(id) orelse return 0;
+    const out = ptr orelse return 0;
+    if (bin.pixels.len == 0) return 0;
+    @memcpy(out[0..bin.pixels.len], bin.pixels);
+    return @intCast(bin.pixels.len);
+}

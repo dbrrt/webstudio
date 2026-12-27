@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FilmApp } from "../film-app.svelte.ts";
-  import type { FilmClip } from "../film.ts";
+  import type { FilmClip, FilmTrack } from "../film.ts";
+  import { offscreen, viewOf } from "../gpu.ts";
   import { tr } from "../i18n.ts";
   import type { Icon as IconName } from "../icons.ts";
   import Icon from "./Icon.svelte";
@@ -12,9 +13,12 @@
   let menu = $state("");
   let program = $state<HTMLCanvasElement>();
   let source = $state<HTMLCanvasElement>();
+  let scope = $state<HTMLCanvasElement>();
   let find = $state("");
   let search = $state("");
   let space = $state("edit");
+  let binTab = $state("project");
+  let inspectTab = $state("effects");
   let drag = $state<{ id: number; x: number; start: number } | null>(null);
   const tools: { name: string; label: string; key: string; icon: IconName }[] = [
     { name: "select", label: tr("Select"), key: "v", icon: "move" },
@@ -27,19 +31,31 @@
     { name: "hand", label: tr("Hand"), key: "h", icon: "hand" },
   ];
   const spaces = [
+    { name: "import", label: tr("Import") },
     { name: "edit", label: tr("Edit") },
     { name: "color", label: tr("Color") },
-    { name: "effects", label: tr("Effects") },
-    { name: "audio", label: tr("Audio") },
+    { name: "export", label: tr("Export") },
   ];
   const bins = $derived(app.state.bins.filter((b) => b.name.toLowerCase().includes(search.trim().toLowerCase())));
   const current = $derived(tools.find((t) => t.name === app.tool) ?? tools[0]!);
   const clip = $derived(app.state.sequence?.clips.find((c) => c.id === app.state.selected) ?? app.state.sequence?.clips[0]);
+  const tracks = $derived.by(() => {
+    const all = app.state.sequence?.tracks ?? [];
+    return [...all.filter((t) => t.kind === "video").reverse(), ...all.filter((t) => t.kind === "audio")];
+  });
+  const span = $derived(Math.max(120, ...(app.state.sequence?.clips ?? []).map((c) => c.start + c.length), app.state.playhead + 24));
+  const ticks = $derived(Array.from({ length: Math.ceil(span / 24) + 1 }, (_, i) => i * 24));
   const px = 4;
 
   function choose(fn: () => void) {
     menu = "";
     fn();
+  }
+
+  function setSpace(name: string) {
+    space = name;
+    inspectTab = name === "color" ? "color" : name === "export" ? "export" : "effects";
+    app.run("workspace.set", { name: name === "import" || name === "export" ? "edit" : name });
   }
 
   function binName(id: number) {
@@ -69,62 +85,84 @@
     if ((e.key === "Delete" || e.key === "Backspace") && clip) app.run("clip.remove", { id: clip.id });
   }
 
-  function blit(canvas: HTMLCanvasElement | undefined, pixels: Uint8Array, width: number, height: number) {
+  async function blit(canvas: HTMLCanvasElement | undefined, pixels: Uint8Array, width: number, height: number, grade: { exposure?: number; opacity?: number } = {}) {
     if (!canvas) return;
-    canvas.width = width;
-    canvas.height = height;
-    const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
-    if (!gl) return;
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    const vs = gl.createShader(gl.VERTEX_SHADER)!;
-    gl.shaderSource(vs, "#version 300 es\nin vec2 p;out vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0,1);}");
-    gl.compileShader(vs);
-    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
-    gl.shaderSource(fs, "#version 300 es\nprecision mediump float;in vec2 uv;uniform sampler2D t;out vec4 c;void main(){c=texture(t,vec2(uv.x,1.0-uv.y));}");
-    gl.compileShader(fs);
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, "p");
-    gl.linkProgram(prog);
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.viewport(0, 0, width, height);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const gpu = viewOf(canvas);
+    await gpu.ready();
+    gpu.blit(pixels, width, height, grade);
+    app.gpu = gpu.kind;
   }
 
-  function draw() {
+  function filmPixels(at: number) {
+    const seq = app.state.sequence!;
+    const clip = seq.clips.find((c) => at >= c.start && at < c.start + c.length) ?? seq.clips[0];
+    const bin = clip ? app.state.bins.find((b) => b.id === clip.source) : undefined;
+    if (clip && bin && bin.kind === "still" && bin.width === seq.width && bin.height === seq.height) {
+      return { pixels: app.engine.still(bin.id, bin.width, bin.height), exposure: clip.exposure, opacity: clip.opacity };
+    }
+    return { pixels: app.engine.frame(at, seq.width, seq.height), exposure: 0, opacity: 1 };
+  }
+
+  function drawScope(pixels: Uint8Array, width: number, height: number) {
+    if (!scope) return;
+    const w = 160, h = 160;
+    const plot = new Uint8Array(w * h * 4);
+    for (let i = 0; i < plot.length; i += 4) {
+      plot[i] = 12;
+      plot[i + 1] = 14;
+      plot[i + 2] = 16;
+      plot[i + 3] = 255;
+    }
+    for (let x = 0; x < width; x += Math.max(1, Math.floor(width / w))) {
+      for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 40))) {
+        const i = (y * width + x) * 4;
+        const luma = Math.round(0.2126 * pixels[i]! + 0.7152 * pixels[i + 1]! + 0.0722 * pixels[i + 2]!);
+        const px = Math.min(w - 1, Math.floor((x / width) * w));
+        const py = Math.min(h - 1, h - 1 - Math.floor((luma / 255) * (h - 1)));
+        const o = (py * w + px) * 4;
+        plot[o] = 180;
+        plot[o + 1] = 220;
+        plot[o + 2] = 160;
+      }
+    }
+    void blit(scope, plot, w, h);
+  }
+
+  async function draw() {
     if (!app.state.sequence) return;
     const seq = app.state.sequence;
     try {
-      blit(program, app.engine.frame(app.state.playhead, seq.width, seq.height), seq.width, seq.height);
+      const shot = filmPixels(app.state.playhead);
+      await blit(program, shot.pixels, seq.width, seq.height, { exposure: shot.exposure, opacity: shot.opacity });
+      if (space === "color") drawScope(shot.pixels, seq.width, seq.height);
     } catch { /* sequence may be empty */ }
     const bin = app.state.bins.find((b) => b.id === app.state.viewer) ?? app.state.bins[0];
     if (bin && source && app.state.sequence) {
       try {
-        blit(source, app.engine.frame(0, app.state.sequence.width, app.state.sequence.height), app.state.sequence.width, app.state.sequence.height);
+        const shot = filmPixels(0);
+        await blit(source, shot.pixels, app.state.sequence.width, app.state.sequence.height, { exposure: shot.exposure, opacity: shot.opacity });
       } catch { /* source stays empty until a sequence exists */ }
     }
+    app.preview = async () => {
+      const shot = filmPixels(app.state.playhead);
+      const gpu = await offscreen(seq.width, seq.height);
+      gpu.blit(shot.pixels, seq.width, seq.height, { exposure: shot.exposure, opacity: shot.opacity });
+      app.gpu = gpu.kind;
+      return gpu.read();
+    };
   }
 
   $effect(() => {
     app.state.playhead;
     app.state.sequence;
     app.state.viewer;
-    draw();
+    space;
+    void draw();
   });
 
   function seek(e: PointerEvent, lane: HTMLElement) {
     const box = lane.getBoundingClientRect();
-    app.run("transport.seek", { at: Math.max(0, Math.round((e.clientX - box.left) / px)) });
+    app.run("transport.seek", { at: Math.max(0, Math.round((e.clientX - box.left + lane.scrollLeft) / px)) });
   }
 
   function clipDown(e: PointerEvent, item: FilmClip) {
@@ -168,11 +206,15 @@
     else if (kind === "slip") app.run("clip.slip", { id: clip.id, delta: 1 });
     else if (kind === "rate") app.run("clip.rate", { id: clip.id, speed: 2 });
   }
+
+  function trackLabel(track: FilmTrack) {
+    return track.name || (track.kind === "video" ? "V1" : "A1");
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div id="film">
+<div id="film" class={"space-" + space}>
   <header id="top">
     <ProductSwitch kind="film" tool={current} />
     <div id="menus">
@@ -231,8 +273,8 @@
         {#if menu === "view"}
           <div role="menu" aria-label={tr("View")}>
             <button type="button" role="menuitem" onclick={() => choose(() => app.play())}>{app.state.playing ? tr("Stop") : tr("Play")}</button>
-            <button type="button" role="menuitem" onclick={() => choose(() => app.run("workspace.set", { name: "color" }))}>{tr("Color layout")}</button>
-            <button type="button" role="menuitem" onclick={() => choose(() => app.run("workspace.set", { name: "audio" }))}>{tr("Audio layout")}</button>
+            <button type="button" role="menuitem" onclick={() => choose(() => setSpace("color"))}>{tr("Color layout")}</button>
+            <button type="button" role="menuitem" onclick={() => choose(() => setSpace("edit"))}>{tr("Audio layout")}</button>
             <button type="button" role="menuitem" onclick={() => choose(() => app.run("scope.read", { kind: "waveform" }))}>{tr("Read waveform")}</button>
           </div>
         {/if}
@@ -240,78 +282,144 @@
     </div>
     <div class="spaces">
       {#each spaces as item (item.name)}
-        <button type="button" class={{ on: space === item.name }} onclick={() => { space = item.name; app.run("workspace.set", { name: item.name === "edit" ? "edit" : item.name }); }}>{item.label}</button>
+        <button type="button" class={{ on: space === item.name }} onclick={() => setSpace(item.name)}>{item.label}</button>
       {/each}
     </div>
+    <strong class="doc">{app.state.name}</strong>
     <label class="find">{tr("Find")}<input bind:value={find} onkeydown={(e) => { if (e.key === "Enter") app.run("find.command", { q: find }); }} /></label>
     <span class="grow"></span>
     <output class="time">{timecode(app.state.playhead)}</output>
   </header>
   <div id="workspace">
-    <aside id="bins">
-      <div class="panel-head">
-        <strong>{tr("Bins")}</strong>
-        <button type="button" onclick={() => file?.click()}>{tr("Import")}</button>
-      </div>
-      <label class="search">{tr("Search")}<input bind:value={search} /></label>
-      {#if app.state.bins.length === 0}
-        <p class="note">{tr("Add a still, a video, or a sound.")}</p>
-      {/if}
-      <div class="bin-grid">
-        {#each bins as item (item.id)}
-          <button type="button" class={["file", { on: app.state.viewer === item.id }]} onclick={() => app.run("clip.viewer", { id: item.id })} ondblclick={() => app.run("clip.place", { source: item.id, start: app.state.playhead })}>
-            <i class={item.kind}></i>
-            <strong>{item.name}</strong>
-            <small>{item.kind} {item.width} × {item.height}</small>
-          </button>
-        {/each}
-      </div>
-    </aside>
-    <section id="viewer">
-      <div class="monitors">
-        <figure>
-          <figcaption>{tr("Source")}</figcaption>
-          <canvas bind:this={source} width="320" height="180" aria-label={tr("Source")}></canvas>
-          <div class="transport">
-            <button type="button" onclick={() => app.run("mark.in", { at: app.state.playhead })}>{tr("Mark in")}</button>
-            <button type="button" onclick={() => app.run("mark.out", { at: app.state.playhead })}>{tr("Mark out")}</button>
-            <button type="button" onclick={() => app.state.bins[0] && app.run("edit.insert", { source: app.state.viewer || app.state.bins[0].id })}>{tr("Insert")}</button>
-            <button type="button" onclick={() => app.state.bins[0] && app.run("edit.overwrite", { source: app.state.viewer || app.state.bins[0].id })}>{tr("Overwrite")}</button>
+    {#if space === "color"}
+      <aside id="scopes">
+        <div class="panel-head"><strong>{tr("Color")}</strong></div>
+        <canvas bind:this={scope} width="160" height="160" aria-label={tr("Read waveform")}></canvas>
+        <button type="button" onclick={() => app.run("scope.read", { kind: "waveform" })}>{tr("Read waveform")}</button>
+        <button type="button" onclick={() => app.run("scope.read", { kind: "vectorscope" })}>{tr("Read vectorscope")}</button>
+      </aside>
+      <section id="viewer">
+        <div class="monitors single">
+          <figure>
+            <figcaption>{tr("Program")}</figcaption>
+            <canvas bind:this={program} width="640" height="360" aria-label={tr("Sequence viewer")}></canvas>
+            <div class="transport">
+              <output>{timecode(app.state.playhead)}</output>
+              <button type="button">{tr("Fit")}</button>
+              <button type="button" class="icon" aria-label={tr("Return")} onclick={() => app.run("transport.seek", { at: 0 })}><Icon name="skip" /></button>
+              <button type="button" class="icon" aria-label={app.state.playing ? tr("Stop") : tr("Play")} onclick={() => app.play()}><Icon name={app.state.playing ? "stop" : "play"} /></button>
+            </div>
+          </figure>
+        </div>
+      </section>
+    {:else if space === "export"}
+      <section id="viewer">
+        <div class="monitors single">
+          <figure>
+            <figcaption>{tr("Program")}</figcaption>
+            <canvas bind:this={program} width="640" height="360" aria-label={tr("Sequence viewer")}></canvas>
+            <div class="transport">
+              <button type="button" class="icon" aria-label={app.state.playing ? tr("Stop") : tr("Play")} onclick={() => app.play()}><Icon name={app.state.playing ? "stop" : "play"} /></button>
+              <output>{timecode(app.state.playhead)}</output>
+            </div>
+          </figure>
+        </div>
+      </section>
+    {:else}
+      <aside id="bins">
+        <div class="tabs">
+          <button type="button" class={{ on: binTab === "project" }} onclick={() => (binTab = "project")}>{tr("Project")}</button>
+          <button type="button" class={{ on: binTab === "markers" }} onclick={() => (binTab = "markers")}>{tr("Markers")}</button>
+          <button type="button" class={{ on: binTab === "history" }} onclick={() => (binTab = "history")}>{tr("History")}</button>
+        </div>
+        {#if binTab === "project"}
+          <div class="panel-head">
+            <strong>{app.state.name}</strong>
+            <button type="button" onclick={() => file?.click()}>{tr("Import")}</button>
           </div>
-        </figure>
-        <figure>
-          <figcaption>{tr("Program")}</figcaption>
-          <canvas bind:this={program} width="640" height="360" aria-label={tr("Sequence viewer")}></canvas>
-          <div class="transport">
-            <button type="button" class="icon" aria-label={app.state.playing ? tr("Stop") : tr("Play")} onclick={() => app.play()}><Icon name={app.state.playing ? "stop" : "play"} /></button>
-            <output>{timecode(app.state.playhead)}</output>
+          <label class="search">{tr("Search")}<input bind:value={search} /></label>
+          {#if app.state.bins.length === 0}
+            <p class="note">{tr("Add a still, a video, or a sound.")}</p>
+          {/if}
+          <div class="bin-grid">
+            {#each bins as item (item.id)}
+              <button type="button" class={["file", { on: app.state.viewer === item.id }]} onclick={() => app.run("clip.viewer", { id: item.id })} ondblclick={() => app.run("clip.place", { source: item.id, start: app.state.playhead })}>
+                <i class={item.kind}></i>
+                <strong>{item.name}</strong>
+                <small>{item.kind} {item.width} × {item.height}</small>
+              </button>
+            {/each}
           </div>
-        </figure>
-      </div>
-    </section>
+        {:else if binTab === "markers"}
+          {#each app.state.sequence?.markers ?? [] as marker (marker.at)}
+            <button type="button" class="file" onclick={() => app.run("transport.seek", { at: marker.at })}>{marker.name} {timecode(marker.at)}</button>
+          {/each}
+          <button type="button" class="file" onclick={() => app.run("marker.add")}>{tr("Add marker")}</button>
+        {:else}
+          <button type="button" class="file" onclick={() => app.run("edit.undo")}>{tr("Undo")}</button>
+          <button type="button" class="file" onclick={() => app.run("edit.redo")}>{tr("Redo")}</button>
+        {/if}
+      </aside>
+      <section id="viewer">
+        <div class="monitors">
+          <figure>
+            <figcaption>{tr("Source")}</figcaption>
+            <canvas bind:this={source} width="320" height="180" aria-label={tr("Source")}></canvas>
+            <div class="transport">
+              <output>{timecode(0)}</output>
+              <button type="button" onclick={() => app.run("mark.in", { at: app.state.playhead })}>{tr("Mark in")}</button>
+              <button type="button" onclick={() => app.run("mark.out", { at: app.state.playhead })}>{tr("Mark out")}</button>
+              <button type="button" onclick={() => app.state.bins[0] && app.run("edit.insert", { source: app.state.viewer || app.state.bins[0].id })}>{tr("Insert")}</button>
+              <button type="button" onclick={() => app.state.bins[0] && app.run("edit.overwrite", { source: app.state.viewer || app.state.bins[0].id })}>{tr("Overwrite")}</button>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>{tr("Program")}</figcaption>
+            <canvas bind:this={program} width="640" height="360" aria-label={tr("Sequence viewer")}></canvas>
+            <div class="transport">
+              <output>{timecode(app.state.playhead)}</output>
+              <button type="button">{tr("Fit")}</button>
+              <button type="button" class="icon" aria-label={tr("Return")} onclick={() => app.run("transport.seek", { at: 0 })}><Icon name="skip" /></button>
+              <button type="button" class="icon" aria-label={app.state.playing ? tr("Stop") : tr("Play")} onclick={() => app.play()}><Icon name={app.state.playing ? "stop" : "play"} /></button>
+            </div>
+          </figure>
+        </div>
+      </section>
+    {/if}
     <aside id="grade">
-      <div class="panel-head"><strong>{space === "edit" ? tr("Inspector") : spaces.find((s) => s.name === space)?.label}</strong></div>
-      {#if !clip}
+      <div class="tabs">
+        <button type="button" class={{ on: inspectTab === "effects" }} onclick={() => (inspectTab = "effects")}>{tr("Inspector")}</button>
+        <button type="button" class={{ on: inspectTab === "color" }} onclick={() => (inspectTab = "color")}>{tr("Color")}</button>
+        <button type="button" class={{ on: inspectTab === "audio" }} onclick={() => (inspectTab = "audio")}>{tr("Audio")}</button>
+        {#if space === "export"}
+          <button type="button" class={{ on: inspectTab === "export" }} onclick={() => (inspectTab = "export")}>{tr("Export")}</button>
+        {/if}
+      </div>
+      {#if inspectTab === "export"}
+        <button type="button" onclick={() => app.run("export.video", { format: "webm", encoder: true })}>{tr("Export WebM")}</button>
+        <button type="button" onclick={() => app.run("audio.export")}>{tr("Export mix")}</button>
+        <button type="button" onclick={() => app.run("interchange.otio")}>{tr("Write timeline")}</button>
+      {:else if !clip}
         <p class="note">{tr("Choose a clip first.")}</p>
-      {:else if space === "color" || space === "edit"}
+      {:else if inspectTab === "color"}
         <label>{tr("Exposure")} <input type="range" min="-2" max="2" step="0.05" value={clip.exposure} oninput={(e) => app.run("grade.set", { id: clip.id, exposure: +e.currentTarget.value })} /></label>
         <label>{tr("Saturation")} <input type="range" min="0" max="2" step="0.05" value="1" oninput={(e) => app.run("grade.set", { id: clip.id, saturation: +e.currentTarget.value })} /></label>
+        <label>{tr("Warmth")} <input type="range" min="-1" max="1" step="0.05" value="0" oninput={(e) => app.run("grade.set", { id: clip.id, temperature: +e.currentTarget.value })} /></label>
         <label>{tr("Opacity")} <input type="range" min="0" max="1" step="0.05" value={clip.opacity} oninput={(e) => app.run("motion.set", { id: clip.id, opacity: +e.currentTarget.value })} /></label>
         <button type="button" onclick={() => app.run("grade.set", { id: clip.id, temperature: 0.4, tint: 0.1 })}>{tr("Warm the clip")}</button>
         <button type="button" onclick={() => app.run("grade.look", { id: clip.id, name: "warm", intensity: 1 })}>{tr("Apply look")}</button>
         <button type="button" onclick={() => app.run("grade.vignette", { id: clip.id, amount: 0.5 })}>{tr("Add vignette")}</button>
         <button type="button" onclick={() => app.run("scope.read", { kind: "vectorscope" })}>{tr("Read vectorscope")}</button>
-      {/if}
-      {#if clip && (space === "effects" || space === "edit")}
+      {:else if inspectTab === "audio"}
+        <label>{tr("Volume")} <input type="range" min="0" max="2" step="0.05" value={clip.volume ?? 1} oninput={(e) => app.run("audio.volume", { id: clip.id, volume: +e.currentTarget.value })} /></label>
+        <button type="button" onclick={() => app.run("audio.fade", { id: clip.id, in: 6, out: 6 })}>{tr("Fade clip")}</button>
+        <button type="button" onclick={() => app.run("audio.loudness")}>{tr("Read loudness")}</button>
+      {:else}
+        <label>{tr("Opacity")} <input type="range" min="0" max="1" step="0.05" value={clip.opacity} oninput={(e) => app.run("motion.set", { id: clip.id, opacity: +e.currentTarget.value })} /></label>
         <button type="button" onclick={() => app.run("effect.add", { id: clip.id, kind: "blur" })}>{tr("Add blur")}</button>
         <button type="button" onclick={() => app.run("effect.dissolve", { id: clip.id, duration: 8 })}>{tr("Add dissolve")}</button>
         <button type="button" onclick={() => app.run("keyframe.add", { id: clip.id, opacity: 0.7, at: app.state.playhead })}>{tr("Keyframe opacity")}</button>
         <button type="button" onclick={() => app.run("mask.add", { id: clip.id, kind: "ellipse", cx: 4, cy: 4, rx: 3, ry: 3 })}>{tr("Add ellipse mask")}</button>
-      {/if}
-      {#if clip && (space === "audio" || space === "edit")}
-        <label>{tr("Volume")} <input type="range" min="0" max="2" step="0.05" value={clip.volume ?? 1} oninput={(e) => app.run("audio.volume", { id: clip.id, volume: +e.currentTarget.value })} /></label>
-        <button type="button" onclick={() => app.run("audio.fade", { id: clip.id, in: 6, out: 6 })}>{tr("Fade clip")}</button>
-        <button type="button" onclick={() => app.run("audio.loudness")}>{tr("Read loudness")}</button>
       {/if}
     </aside>
   </div>
@@ -323,27 +431,35 @@
     </div>
     <div class="tracks">
       <div class="ruler">
-        <button type="button" class="seek" aria-label={tr("Playhead")} onpointerdown={(e) => seek(e, e.currentTarget)}></button>
+        <button type="button" class="seek" aria-label={tr("Playhead")} onpointerdown={(e) => seek(e, e.currentTarget.parentElement!)}></button>
+        {#each ticks as at (at)}
+          <i style="left:{at * px}px">{timecode(at)}</i>
+        {/each}
+        {#each app.state.sequence?.markers ?? [] as marker (marker.at)}
+          <em style="left:{marker.at * px}px"></em>
+        {/each}
         <b style="left:{app.state.playhead * px}px"></b>
       </div>
-      {#each app.state.sequence?.tracks ?? [] as track (track.id)}
-        <div class="track">
+      {#each tracks as track (track.id)}
+        <div class={["track", track.kind]}>
           <div class="head">
-            <strong>{track.name}</strong>
-            <button type="button" aria-pressed={track.mute} onclick={() => app.run("track.mix", { id: track.id, mute: !track.mute })}>{tr("Mute")}</button>
+            <b>{track.kind === "video" ? "V" : "A"}</b>
+            <strong>{trackLabel(track)}</strong>
+            <button type="button" aria-pressed={track.mute} aria-label={tr("Mute")} onclick={() => app.run("track.mix", { id: track.id, mute: !track.mute })}>{tr("Mute")}</button>
           </div>
-          <div class="lane">
+          <div class="lane" style="min-width:{span * px}px">
             {#each (app.state.sequence?.clips ?? []).filter((c) => c.track === track.id) as item (item.id)}
               <button type="button" class={["clip", track.kind, { on: clip?.id === item.id }]} style="left:{item.start * px}px;width:{Math.max(16, item.length * px)}px"
                 onpointerdown={(e) => clipDown(e, item)} onpointermove={clipMove} onpointerup={clipUp}>{binName(item.source)}</button>
             {/each}
+            <u style="left:{app.state.playhead * px}px"></u>
           </div>
         </div>
       {/each}
     </div>
-    <aside class="meters" aria-hidden="true"><i></i><i></i></aside>
+    <aside class="meters" aria-label={tr("Meters")}><i></i><i></i></aside>
   </section>
-  <footer id="status">{app.notice || "FilmFool"}</footer>
+  <footer id="status">{app.notice || current.label}</footer>
   <input bind:this={file} type="file" hidden accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.mp4,.webm,.mov,.wav,.mp3,.flac,.aac,image/*,video/*,audio/*" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) app.importFile(f); e.currentTarget.value = ""; }} />
   <input bind:this={project} type="file" hidden accept=".filmfool" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) app.openProject(f); e.currentTarget.value = ""; }} />
   {#if app.recover}

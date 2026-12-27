@@ -14,6 +14,19 @@ test("TextureFool opens a cube project and can paint a dot", async () => {
   expect(mid).toEqual([1, 2, 3, 255]);
 });
 
+test("TextureFool GPU view matches the CPU paint", async () => {
+  await page.run(() => (globalThis as any).texturefool.app.run("paint.dot", { x: 3, y: 4, r: 9, g: 8, b: 7 }));
+  await page.wait("preview", async () => ((await (globalThis as any).texturefool.app.preview()) as Uint8Array).length > 0);
+  const result = await page.run(async () => {
+    const app = (globalThis as any).texturefool.app;
+    const cpu = [...app.engine.pixels().slice((4 * 256 + 3) * 4, (4 * 256 + 3) * 4 + 4)];
+    const gpu = [...(await app.preview()).slice((4 * 256 + 3) * 4, (4 * 256 + 3) * 4 + 4)];
+    return { kind: app.gpu, cpu, gpu };
+  });
+  expect(["webgpu", "webgl2"]).toContain(result.kind);
+  expect(result.gpu).toEqual(result.cpu);
+});
+
 test("TextureFool gate: bake, mask, export, trace, save, and reopen", async () => {
   const result = await page.run(() => {
     const app = (globalThis as any).texturefool.app;

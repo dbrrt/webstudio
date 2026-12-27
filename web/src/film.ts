@@ -65,6 +65,7 @@ type Exports = {
   ff_open: (ptr: number, len: number) => number;
   ff_frame: (at: number, ptr: number) => number;
   ff_tick: () => void;
+  ff_bin: (id: number, ptr: number) => number;
 };
 
 export class FilmError extends Error {}
@@ -164,5 +165,18 @@ export class FilmEngine {
 
   tick(): void {
     this.#x.ff_tick();
+  }
+
+  still(id: number, width: number, height: number): Uint8Array {
+    const n = width * height * 4;
+    const ptr = this.#x.ff_alloc(n);
+    if (!ptr) throw new FilmError(tr("There is not enough memory for this. Nothing was changed."));
+    try {
+      const wrote = this.#x.ff_bin(id, ptr);
+      if (!wrote) return new Uint8Array(n);
+      return this.#bytes(ptr, wrote).slice();
+    } finally {
+      this.#x.ff_free(ptr, n);
+    }
   }
 }

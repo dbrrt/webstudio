@@ -12,6 +12,42 @@ test("FigFool opens an empty file and can add a frame", async () => {
   expect(await page.run(() => (globalThis as any).figfool.app.state.layers[0].w)).toBe(200);
 });
 
+test("FigFool GPU canvas matches the CPU render", async () => {
+  await page.run(() => {
+    const app = (globalThis as any).figfool.app;
+    app.run("document.new", { name: "Gpu" });
+    app.run("layer.add.rectangle", { name: "Card", x: 0, y: 0, w: 40, h: 40 });
+    app.run("layer.fill", { id: app.state.layers[0].id, r: 10, g: 20, b: 30 });
+  });
+  await page.wait("preview", async () => ((await (globalThis as any).figfool.app.preview()) as Uint8Array).length > 0);
+  const result = await page.run(async () => {
+    const app = (globalThis as any).figfool.app;
+    const cpu = [...app.engine.frame(40, 40, 0, 0)];
+    const gpu = [...await app.preview()];
+    return { kind: app.gpu, cpu: cpu.slice(0, 4), gpu: gpu.slice(0, 4) };
+  });
+  expect(["webgpu", "webgl2"]).toContain(result.kind);
+  expect(result.gpu[0]).toBeGreaterThan(result.cpu[0] - 3);
+  expect(result.gpu[0]).toBeLessThan(result.cpu[0] + 3);
+  expect(result.cpu.slice(0, 3)).toEqual([10, 20, 30]);
+});
+
+test("FigFool layout gate: auto layout a row, resize a child, and undo", async () => {
+  const result = await page.run(() => {
+    const app = (globalThis as any).figfool.app;
+    app.run("document.new", { name: "Layout" });
+    app.run("layer.add.frame", { name: "Row", x: 0, y: 0, w: 200, h: 60 });
+    app.run("layer.add.rectangle", { name: "A", w: 40, h: 20, parent: app.state.layers[0].id });
+    app.run("layout.auto", { id: app.state.layers[0].id, dir: "row", gap: 10, pad: 8 });
+    const before = app.state.layers[1].x;
+    app.run("layer.resize", { id: app.state.layers[1].id, w: 60, h: 20 });
+    app.run("edit.undo");
+    return { before, after: app.state.layers[1].w };
+  });
+  expect(result.before).toBe(8);
+  expect(result.after).toBe(40);
+});
+
 test("FigFool gate: layout, component, variable, prototype, inspect, export, save", async () => {
   const result = await page.run(() => {
     const app = (globalThis as any).figfool.app;

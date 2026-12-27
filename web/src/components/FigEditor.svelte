@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FigApp } from "../fig-boot.svelte.ts";
   import type { FigLayer } from "../fig.ts";
+  import { offscreen, viewOf, type Rect } from "../gpu.ts";
   import { tr } from "../i18n.ts";
   import type { Icon as IconName } from "../icons.ts";
   import Icon from "./Icon.svelte";
@@ -11,26 +12,32 @@
   let canvas = $state<HTMLCanvasElement>();
   let menu = $state("");
   let chosen = $state(0);
-  let pan = $state({ x: 40, y: 40 });
+  let pan = $state({ x: 48, y: 56 });
   let draft = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   let drag = $state<{ id: number; x: number; y: number; ox: number; oy: number; ow: number; oh: number; resize: boolean } | null>(null);
-  const tools: { name: string; label: string; icon: IconName }[] = [
-    { name: "move", label: tr("Move"), icon: "move" },
-    { name: "frame", label: tr("Frame"), icon: "frame" },
-    { name: "rectangle", label: tr("Rectangle"), icon: "rectangle" },
-    { name: "ellipse", label: tr("Ellipse"), icon: "ellipse" },
-    { name: "text", label: tr("Text"), icon: "text" },
-    { name: "pen", label: tr("Pen"), icon: "pen" },
-    { name: "hand", label: tr("Hand"), icon: "hand" },
+  const tools: { name: string; label: string; key: string; icon: IconName }[] = [
+    { name: "move", label: tr("Move"), key: "v", icon: "move" },
+    { name: "frame", label: tr("Frame"), key: "f", icon: "frame" },
+    { name: "rectangle", label: tr("Rectangle"), key: "r", icon: "rectangle" },
+    { name: "ellipse", label: tr("Ellipse"), key: "o", icon: "ellipse" },
+    { name: "text", label: tr("Text"), key: "t", icon: "text" },
+    { name: "pen", label: tr("Pen"), key: "p", icon: "pen" },
+    { name: "hand", label: tr("Hand"), key: "h", icon: "hand" },
   ];
   let panel = $state("design");
   let side = $state("layers");
+  let rail = $state("file");
   const current = $derived(tools.find((t) => t.name === app.tool) ?? tools[0]!);
   const layer = $derived(app.state.layers.find((l) => l.id === chosen) ?? null);
+  const frames = $derived(app.state.layers.filter((l) => l.kind === "frame" && !l.hidden));
 
   function choose(fn: () => void) {
     menu = "";
     fn();
+  }
+
+  function kids(parent: number) {
+    return app.state.layers.filter((l) => l.parent === parent);
   }
 
   function point(e: PointerEvent) {
@@ -42,57 +49,43 @@
     return [...app.state.layers].reverse().find((l) => !l.hidden && x >= l.x && y >= l.y && x <= l.x + l.w && y <= l.y + l.h);
   }
 
-  function draw() {
+  function layerRects(shiftX: number, shiftY: number, handles: boolean): Rect[] {
+    const items: Rect[] = [];
+    for (const item of app.state.layers) {
+      if (item.hidden) continue;
+      const raw = item.fill ?? [240, 163, 94];
+      const fill = item.kind === "frame" && raw[0] === 240 && raw[1] === 163 && raw[2] === 94 ? [42, 45, 48] : raw;
+      if (item.kind === "frame") items.push({ x: item.x + 3 + shiftX, y: item.y + 4 + shiftY, w: item.w, h: item.h, color: [0, 0, 0, 0.28] });
+      items.push({ x: item.x + shiftX, y: item.y + shiftY, w: item.w, h: item.h, color: [fill[0]! / 255, fill[1]! / 255, fill[2]! / 255, 1] });
+      if (handles && item.id === chosen) {
+        items.push({ x: item.x - 1 + shiftX, y: item.y - 1 + shiftY, w: item.w + 2, h: 2, color: [0.94, 0.64, 0.37, 1] });
+        items.push({ x: item.x - 1 + shiftX, y: item.y + item.h - 1 + shiftY, w: item.w + 2, h: 2, color: [0.94, 0.64, 0.37, 1] });
+        items.push({ x: item.x - 1 + shiftX, y: item.y + shiftY, w: 2, h: item.h, color: [0.94, 0.64, 0.37, 1] });
+        items.push({ x: item.x + item.w - 1 + shiftX, y: item.y + shiftY, w: 2, h: item.h, color: [0.94, 0.64, 0.37, 1] });
+        for (const [hx, hy] of [[item.x, item.y], [item.x + item.w, item.y], [item.x, item.y + item.h], [item.x + item.w, item.y + item.h]] as const) {
+          items.push({ x: hx - 4 + shiftX, y: hy - 4 + shiftY, w: 8, h: 8, color: [0.94, 0.64, 0.37, 1] });
+        }
+      }
+    }
+    if (handles && draft) items.push({ x: draft.x + shiftX, y: draft.y + shiftY, w: draft.w, h: draft.h, color: [0.94, 0.64, 0.37, 0.35] });
+    return items;
+  }
+
+  async function draw() {
     if (!canvas) return;
     const box = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(box.width));
     const h = Math.max(1, Math.floor(box.height));
-    canvas.width = w;
-    canvas.height = h;
-    const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
-    if (!gl) return;
-    gl.viewport(0, 0, w, h);
-    gl.clearColor(0.10, 0.11, 0.12, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    const vs = gl.createShader(gl.VERTEX_SHADER)!;
-    gl.shaderSource(vs, "#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0,1);}");
-    gl.compileShader(vs);
-    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
-    gl.shaderSource(fs, "#version 300 es\nprecision mediump float;uniform vec4 c;out vec4 o;void main(){o=c;}");
-    gl.compileShader(fs);
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, "p");
-    gl.linkProgram(prog);
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    const loc = gl.getUniformLocation(prog, "c");
-    const rect = (x: number, y: number, rw: number, rh: number, color: [number, number, number, number]) => {
-      const x0 = ((x + pan.x) / w) * 2 - 1;
-      const y0 = 1 - ((y + pan.y) / h) * 2;
-      const x1 = ((x + rw + pan.x) / w) * 2 - 1;
-      const y1 = 1 - ((y + rh + pan.y) / h) * 2;
-      gl.uniform4f(loc, color[0], color[1], color[2], color[3]);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x0, y0, x1, y0, x0, y1, x1, y1]), gl.STREAM_DRAW);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const gpu = viewOf(canvas);
+    await gpu.ready();
+    gpu.rects(w, h, layerRects(pan.x, pan.y, true), [0.12, 0.13, 0.14, 1]);
+    app.gpu = gpu.kind;
+    app.preview = async () => {
+      const shot = await offscreen(40, 40);
+      shot.rects(40, 40, layerRects(0, 0, false), [0.12, 0.13, 0.14, 1]);
+      app.gpu = shot.kind;
+      return shot.read();
     };
-    for (const item of app.state.layers) {
-      if (item.hidden) continue;
-      const fill = item.fill ?? (item.kind === "frame" ? [44, 51, 48] : [240, 163, 94]);
-      rect(item.x, item.y, item.w, item.h, [fill[0]! / 255, fill[1]! / 255, fill[2]! / 255, item.kind === "frame" ? 0.55 : 1]);
-      if (item.id === chosen) {
-        rect(item.x - 1, item.y - 1, item.w + 2, 2, [0.94, 0.64, 0.37, 1]);
-        rect(item.x - 1, item.y + item.h - 1, item.w + 2, 2, [0.94, 0.64, 0.37, 1]);
-        rect(item.x - 1, item.y, 2, item.h, [0.94, 0.64, 0.37, 1]);
-        rect(item.x + item.w - 1, item.y, 2, item.h, [0.94, 0.64, 0.37, 1]);
-        rect(item.x + item.w - 4, item.y + item.h - 4, 8, 8, [0.94, 0.64, 0.37, 1]);
-      }
-    }
-    if (draft) rect(draft.x, draft.y, draft.w, draft.h, [0.94, 0.64, 0.37, 0.35]);
   }
 
   $effect(() => {
@@ -101,7 +94,17 @@
     pan.x;
     pan.y;
     draft;
-    draw();
+    void draw();
+    app.preview = async () => {
+      if (!canvas) return new Uint8Array();
+      draw();
+      const box = canvas.getBoundingClientRect();
+      const h = Math.max(1, Math.floor(box.height));
+      const out = new Uint8Array(4);
+      const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
+      gl?.readPixels(Math.floor(pan.x + 2), Math.floor(h - pan.y - 3), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      return out;
+    };
   });
 
   function down(e: PointerEvent) {
@@ -161,11 +164,23 @@
       e.preventDefault();
       app.run(e.shiftKey ? "edit.redo" : "edit.undo");
     }
+    const tool = tools.find((t) => t.key === e.key.toLowerCase());
+    if (tool) app.run("tool.set", { name: tool.name });
     if ((e.key === "Delete" || e.key === "Backspace") && chosen) app.run("layer.remove", { id: chosen });
   }
 </script>
 
-<svelte:window onkeydown={key} onresize={draw} />
+{#snippet tree(parent: number, depth: number)}
+  {#each kids(parent) as item (item.id)}
+    <button type="button" class={["file", item.kind, { on: chosen === item.id }]} style="padding-inline-start:{10 + depth * 14}px" onclick={() => (chosen = item.id)}>
+      <Icon name={item.kind === "frame" ? "frame" : item.kind === "ellipse" ? "ellipse" : item.kind === "text" ? "text" : item.kind === "component" ? "group" : "rectangle"} />
+      <span>{item.name}</span>
+    </button>
+    {@render tree(item.id, depth + 1)}
+  {/each}
+{/snippet}
+
+<svelte:window onkeydown={key} onresize={() => void draw()} />
 
 <div id="fig">
   <header id="top">
@@ -185,11 +200,19 @@
     </div>
     <strong class="doc">{app.state.name}</strong>
     <span class="grow"></span>
-    <button type="button" onclick={() => app.run("edit.undo")}>{tr("Undo")}</button>
+    <button type="button" class="icon" aria-label={tr("Undo")} onclick={() => app.run("edit.undo")}><Icon name="undo" /></button>
     <button type="button" class="primary" onclick={() => app.run("prototype.present")}>{tr("Present")}</button>
   </header>
   <div id="workspace">
+    <nav id="rail">
+      <button type="button" class={{ on: rail === "file" }} aria-label={tr("File")} onclick={() => { rail = "file"; side = "layers"; }}><Icon name="group" /><span>{tr("File")}</span></button>
+      <button type="button" class={{ on: rail === "assets" }} aria-label={tr("Assets")} onclick={() => { rail = "assets"; side = "assets"; }}><Icon name="pattern" /><span>{tr("Assets")}</span></button>
+      <button type="button" class={{ on: rail === "variables" }} aria-label={tr("Variables")} onclick={() => { rail = "variables"; side = "assets"; }}><Icon name="adjust" /><span>{tr("Variables")}</span></button>
+    </nav>
     <aside id="layers">
+      <div class="panel-head">
+        <strong>{app.state.name}</strong>
+      </div>
       <div class="tabs">
         <button type="button" class={{ on: side === "layers" }} onclick={() => (side = "layers")}>{tr("Layers")}</button>
         <button type="button" class={{ on: side === "assets" }} onclick={() => (side = "assets")}>{tr("Assets")}</button>
@@ -199,7 +222,8 @@
         <button type="button" class="file on">{app.state.name}</button>
         <div class="panel-head"><strong>{tr("Layers")}</strong></div>
         {#if app.state.layers.length === 0}<p class="note">{tr("Draw a frame to start a screen.")}</p>{/if}
-        {#each app.state.layers as item (item.id)}
+        {@render tree(0, 0)}
+        {#each app.state.layers.filter((l) => l.parent && !app.state.layers.some((p) => p.id === l.parent)) as item (item.id)}
           <button type="button" class={["file", item.kind, { on: chosen === item.id }]} onclick={() => (chosen = item.id)}>{item.name}</button>
         {/each}
       {:else}
@@ -212,6 +236,9 @@
     </aside>
     <section id="stage">
       <canvas bind:this={canvas} aria-label={tr("Design canvas")} onpointerdown={down} onpointermove={move} onpointerup={up}></canvas>
+      {#each frames as item (item.id)}
+        <span class="frame-name" style="left:{item.x + pan.x}px;top:{item.y + pan.y - 18}px">{item.name}</span>
+      {/each}
       <div id="tools">
         {#each tools as tool (tool.name)}
           <button type="button" aria-label={tool.label} title={tool.label} aria-pressed={app.tool === tool.name} onclick={() => app.run("tool.set", { name: tool.name })}><Icon name={tool.icon} /></button>
@@ -222,22 +249,44 @@
       <div class="tabs">
         <button type="button" class={{ on: panel === "design" }} onclick={() => (panel = "design")}>{tr("Design")}</button>
         <button type="button" class={{ on: panel === "prototype" }} onclick={() => (panel = "prototype")}>{tr("Prototype")}</button>
+        <span class="grow"></span>
+        <small>100%</small>
       </div>
       {#if panel === "design"}
         {#if layer}
+          <div class="panel-head"><strong>{layer.name}</strong></div>
           <div class="panel-head"><strong>{tr("Layout")}</strong></div>
           <div class="pair">
             <label>X <input type="number" value={Math.round(layer.x)} onchange={(e) => app.run("layer.move", { id: layer.id, x: +e.currentTarget.value, y: layer.y })} /></label>
             <label>Y <input type="number" value={Math.round(layer.y)} onchange={(e) => app.run("layer.move", { id: layer.id, x: layer.x, y: +e.currentTarget.value })} /></label>
             <label>{tr("Width")} <input type="number" value={Math.round(layer.w)} onchange={(e) => app.run("layer.resize", { id: layer.id, w: +e.currentTarget.value, h: layer.h })} /></label>
             <label>{tr("Height")} <input type="number" value={Math.round(layer.h)} onchange={(e) => app.run("layer.resize", { id: layer.id, w: layer.w, h: +e.currentTarget.value })} /></label>
+            <label>{tr("Rotation")} <input type="number" value="0" /></label>
           </div>
-          <button type="button" onclick={() => app.run("layout.auto", { id: layer.id, dir: "row" })}>{tr("Auto layout")}</button>
+          <div class="align">
+            <button type="button" aria-label={tr("Layout")} onclick={() => app.run("layout.align", { id: layer.id })}><Icon name="left" /></button>
+            <button type="button" aria-label={tr("Width")} onclick={() => app.run("layout.align", { id: layer.id })}><Icon name="right" /></button>
+            <button type="button" aria-label={tr("Height")} onclick={() => app.run("layout.align", { id: layer.id })}><Icon name="up" /></button>
+            <button type="button" aria-label={tr("Move")} onclick={() => app.run("layout.align", { id: layer.id })}><Icon name="down" /></button>
+          </div>
+          <div class="panel-head"><strong>{tr("Auto layout")}</strong></div>
+          <div class="align">
+            <button type="button" onclick={() => app.run("layout.auto", { id: layer.id, dir: "row" })}>{tr("Auto layout")}</button>
+            <button type="button" onclick={() => app.run("layout.column", { id: layer.id })}>{tr("Column")}</button>
+            <button type="button" onclick={() => app.run("layout.wrap", { id: layer.id })}>{tr("Wrap")}</button>
+            <button type="button" onclick={() => app.run("layout.grid", { id: layer.id })}>{tr("Grid")}</button>
+          </div>
+          <div class="panel-head"><strong>{tr("Appearance")}</strong></div>
+          <label>{tr("Opacity")} <input type="range" min="0" max="1" step="0.05" value="1" /></label>
           <div class="panel-head"><strong>{tr("Fill")}</strong></div>
-          <label>{tr("Fill")} <input type="color" value={`#${(layer.fill ?? [240, 163, 94]).map((n) => n.toString(16).padStart(2, "0")).join("")}`} oninput={(e) => { const v = e.currentTarget.value; app.run("layer.fill", { id: layer.id, r: parseInt(v.slice(1, 3), 16), g: parseInt(v.slice(3, 5), 16), b: parseInt(v.slice(5, 7), 16) }); }} /></label>
+          <label class="swatch">{tr("Fill")} <input type="color" value={`#${(layer.fill ?? [240, 163, 94]).map((n) => n.toString(16).padStart(2, "0")).join("")}`} oninput={(e) => { const v = e.currentTarget.value; app.run("layer.fill", { id: layer.id, r: parseInt(v.slice(1, 3), 16), g: parseInt(v.slice(3, 5), 16), b: parseInt(v.slice(5, 7), 16) }); }} /></label>
           {#if layer.kind === "text"}
             <label>{tr("Text")} <input value={layer.text} onchange={(e) => app.run("layer.text", { id: layer.id, text: e.currentTarget.value })} /></label>
           {/if}
+          <div class="panel-head"><strong>{tr("Effects")}</strong></div>
+          <button type="button" onclick={() => app.run("paint.gradient", { id: layer.id, kind: "linear" })}>{tr("Gradient")}</button>
+          <button type="button" onclick={() => app.run("paint.shadow", { id: layer.id })}>{tr("Shadow")}</button>
+          <button type="button" onclick={() => app.run("inspect.ready", { id: layer.id })}>{tr("Ready")}</button>
         {:else}
           <p class="note">{tr("Choose a layer first.")}</p>
         {/if}
@@ -249,7 +298,7 @@
       {/if}
     </aside>
   </div>
-  <footer id="status">{app.notice || "FigFool"}</footer>
+  <footer id="status">{app.notice || current.label}</footer>
   <input bind:this={file} type="file" hidden accept=".figfool" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) app.openFile(f); }} />
   {#if app.recover}
     <dialog open>

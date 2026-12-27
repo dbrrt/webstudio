@@ -3,6 +3,11 @@ const t = std.testing;
 const gpa = t.allocator;
 const Document = @import("session.zig").Document;
 const commands = @import("commands.zig");
+const waves = @import("waves.zig");
+
+test {
+    _ = waves;
+}
 
 fn run(d: *Document, json: []const u8) !void {
     try commands.run(d, json);
@@ -100,6 +105,17 @@ test "layout, components, variables, prototypes, inspect, and boards keep their 
     try run(&d, "{\"name\":\"board.vote\"}");
     try t.expectEqual(@as(u32, 1), d.vote);
     try run(&d, "{\"name\":\"export.png\"}");
+}
+
+test "the CPU render paints a rectangle fill" {
+    var d = Document.init(gpa);
+    defer d.deinit();
+    try run(&d, "{\"name\":\"document.new\",\"params\":{\"name\":\"Draw\"}}");
+    try run(&d, "{\"name\":\"layer.add.rectangle\",\"params\":{\"name\":\"Card\",\"x\":0,\"y\":0,\"w\":2,\"h\":2}}");
+    try run(&d, "{\"name\":\"layer.fill\",\"params\":{\"id\":1,\"r\":10,\"g\":20,\"b\":30}}");
+    var out: [2 * 2 * 4]u8 = undefined;
+    try @import("render.zig").frame(&d, 2, 2, 0, 0, &out);
+    try t.expectEqualSlices(u8, &.{ 10, 20, 30, 255 }, out[0..4]);
 }
 
 test "native FigCraft pieces are refused by name" {

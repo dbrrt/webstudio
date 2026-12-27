@@ -335,47 +335,108 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 :root[data-look="light"] #sound #roll .step.black { background: #d5d8dc; }
 
 #film, #fig, #texture { display: grid; width: 100%; height: 100dvh; background: var(--workspace); color: var(--ink); }
-#film { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+#film { grid-template-rows: auto minmax(0, 1fr) 248px auto; }
 #fig, #texture { grid-template-rows: auto minmax(0, 1fr) auto; }
 #film #top, #fig #top, #texture #top, #film #status, #fig #status, #texture #status { grid-area: auto; }
-#film #top, #fig #top, #texture #top { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
-#film #top .grow, #fig #top .grow, #texture #top .grow { flex: 1; }
+#film #top, #fig #top, #texture #top { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#film #top .grow, #fig #top .grow, #texture #top .grow, #fig #props .grow { flex: 1; }
 #film #menus, #fig #menus, #texture #menus { display: flex; flex: none; }
 #film #menus .menu, #fig #menus .menu, #texture #menus .menu { position: relative; }
 #film #menus [role="menu"], #fig #menus [role="menu"], #texture #menus [role="menu"] { position: absolute; z-index: 4; min-width: 180px; padding: 4px; background: var(--panel); border: 1px solid var(--line); }
 #film #menus [role="menu"] button, #fig #menus [role="menu"] button, #texture #menus [role="menu"] button { display: block; width: 100%; text-align: start; }
-#film #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; min-height: 0; }
-#fig #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; min-height: 0; }
-#texture #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
-#fig #props, #texture #sets label { display: grid; gap: 4px; padding: 6px 8px; }
-#fig #props { display: grid; align-content: start; gap: 8px; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 6px; }
+#film #workspace { display: grid; grid-template-columns: 260px minmax(0, 1fr) 240px; min-height: 0; }
+#film.space-import #workspace { grid-template-columns: minmax(280px, 1.1fr) minmax(0, 1fr) 240px; }
+#film.space-color #workspace { grid-template-columns: 200px minmax(0, 1fr) 260px; }
+#film.space-export #workspace { grid-template-columns: minmax(0, 1fr) 260px; }
+#fig #workspace { display: grid; grid-template-columns: 52px 220px minmax(0, 1fr) 260px; min-height: 0; }
+#texture #workspace { display: grid; grid-template-columns: 44px 188px minmax(0, 1fr) 260px; min-height: 0; }
+#film .spaces, #fig .tabs, #film .tabs, #texture .spaces { display: flex; align-items: center; gap: 2px; }
+#film .spaces button, #fig .tabs button, #film .tabs button, #texture .spaces button { border-color: transparent; background: none; min-height: 26px; padding: 2px 8px; }
+#film .spaces button.on, #fig .tabs button.on, #film .tabs button.on, #texture .spaces button.on { background: var(--raised); }
+#film .doc, #fig .doc { font-weight: 600; margin-inline: 8px; }
+#film .time { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
+#film #bins .panel-head, #fig #layers .panel-head, #texture #sets .panel-head, #texture #shelf .panel-head, #film #grade .panel-head, #fig #props .panel-head, #film #scopes .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; }
+#film .search, #texture #shelf .search { display: grid; gap: 4px; padding: 6px 8px; }
+#film .bin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; }
+#film .bin-grid .file { margin: 0; width: auto; }
+#film .bin-grid i { display: block; height: 56px; border-radius: 3px; background: #2a3138; }
+#film .bin-grid i.video { background: #243044; }
+#film .bin-grid i.audio { background: #24382c; }
+#film .bin-grid small, #film .file small, #texture .file small { color: var(--quiet); font-size: 11px; }
+#film .transport { display: flex; align-items: center; gap: 6px; padding: 6px 0 0; }
+#film .transport output { font-variant-numeric: tabular-nums; color: var(--accent); min-width: 92px; }
+#film .transport .icon { width: 28px; height: 28px; padding: 4px; }
+#film .transport svg, #film #tools svg, #fig #tools svg, #texture #tools svg, #fig #rail svg, #fig #layers svg, #texture #sets svg { width: 16px; height: 16px; }
+#film #timeline { display: grid; grid-template-columns: 40px minmax(0, 1fr) 36px; min-height: 248px; overflow: hidden; background: #1b1d20; border-top: 1px solid var(--line); }
+#film #tools, #fig #tools, #texture #tools { grid-area: auto; width: auto; grid-template-columns: none; overflow: visible; border: 0; }
+#film #timeline #tools, #texture #tools { display: grid; grid-template-columns: 1fr; align-content: start; gap: 2px; padding: 6px 4px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; }
+#film #timeline #tools button, #texture #tools button, #fig #tools button { width: 28px; min-height: 28px; padding: 4px; }
+#film .tracks { overflow: auto; background: #16181b; }
+#film .track { display: grid; grid-template-columns: 108px minmax(0, 1fr); min-height: 46px; border-bottom: 1px solid #2a2d31; }
+#film .track.audio { min-height: 40px; }
+#film .track .head { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--panel); border-right: 1px solid var(--line); }
+#film .track .head b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; background: #2d4d6d; color: #f4f7f2; font-size: 10px; }
+#film .track.audio .head b { background: #2d5a3c; }
+#film .track .head button { min-height: 22px; padding: 0 6px; font-size: 11px; }
+#film .clip.video, #film .clip { background: #2d4d6d; color: #f4f7f2; overflow: hidden; text-overflow: ellipsis; }
+#film .clip.audio { background: #2d5a3c; }
+#film .meters { display: flex; align-items: end; gap: 3px; padding: 8px 6px; background: #111; }
+#film .meters i { flex: 1; height: 70%; background: #3d8f5a; }
+#fig #rail { display: grid; align-content: start; gap: 4px; padding: 8px 4px; background: var(--panel); border-right: 1px solid var(--line); }
+#fig #rail button { display: grid; justify-items: center; gap: 2px; width: 44px; min-height: 44px; padding: 4px 2px; border-color: transparent; background: none; color: var(--quiet); font-size: 10px; }
+#fig #rail button.on { color: var(--ink); background: var(--raised); }
+#fig #stage { position: relative; overflow: hidden; background: #1c1e21; }
+#fig #tools { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 2px; width: auto; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; z-index: 2; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); }
+#fig .frame-name { position: absolute; color: var(--quiet); font-size: 11px; pointer-events: none; }
+#fig #props .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 8px; }
+#fig #props .align { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px; }
+#fig #layers .file { display: flex; align-items: center; gap: 6px; }
+#fig #layers .file.frame { font-weight: 600; }
+#texture #shelf { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); align-content: start; }
+#texture .mats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px; }
+#texture .mat { display: grid; gap: 4px; justify-items: center; padding: 6px; }
+#texture .mat i { width: 52px; height: 52px; border-radius: 50%; box-shadow: inset -8px -10px 16px #0007, inset 6px 6px 10px #fff3; }
+#texture #sets { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); }
+#texture #sets .file.layer { display: grid; grid-template-columns: 16px 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+#texture #sets .file.layer i { width: 16px; height: 16px; border-radius: 3px; }
+#fig #props, #texture #sets label, #film #grade label, #film #scopes { display: grid; gap: 4px; }
+#fig #props label, #texture #sets label, #film #grade label { padding: 6px 8px; }
+#fig #props { display: grid; align-content: start; gap: 4px; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); }
 #fig #props label, #fig #props input { width: 100%; }
-#film .monitors { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; min-height: 0; padding: 8px; }
-#film .monitors figure { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
-#film .monitors figcaption { color: var(--quiet); font-size: 12px; padding: 0 0 4px; }
-#film .ruler { position: relative; height: 18px; background: var(--raised); }
+#fig #props .swatch { grid-template-columns: auto 1fr; align-items: center; }
+#film .monitors { display: grid; grid-template-columns: 1fr 1.15fr; gap: 8px; min-height: 0; padding: 8px; background: #141618; }
+#film .monitors.single { grid-template-columns: minmax(0, 1fr); }
+#film .monitors figure { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; background: #000; }
+#film .monitors figcaption, #texture .views figcaption { color: var(--quiet); font-size: 12px; padding: 4px 6px 0; background: #141618; }
+#film .monitors canvas { width: 100%; height: 100%; object-fit: contain; object-position: center; background: #000; }
+#film .ruler { position: relative; height: 22px; background: #22262a; }
 #film .ruler .seek { position: absolute; inset: 0; width: 100%; border: 0; background: none; }
-#film .ruler b { position: absolute; top: 0; width: 2px; height: 100%; background: var(--accent); }
+#film .ruler i { position: absolute; top: 2px; color: var(--quiet); font-size: 10px; font-style: normal; }
+#film .ruler em { position: absolute; top: 0; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid var(--accent); }
+#film .ruler b, #film .lane u { position: absolute; top: 0; width: 2px; height: 100%; background: var(--accent); pointer-events: none; }
 #film .clip.on, #fig .file.on, #texture .file.on, #film .file.on { outline: 1px solid var(--accent); }
 #texture .views { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; height: 100%; }
+#texture .views figure { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; padding: 6px; background: #141618; }
 #texture .views canvas { width: 100%; height: 100%; }
-#texture #view { grid-template-rows: auto minmax(0, 1fr); }
-#film #grade label { display: grid; gap: 2px; font-size: 12px; }
-#film #grade { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 6px; display: grid; align-content: start; gap: 4px; }
-#film #grade button { width: 100%; text-align: start; }
+#film #grade, #film #scopes { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 6px; display: grid; align-content: start; gap: 4px; }
+#film #scopes { border-left: 0; border-right: 1px solid var(--line); }
+#film #scopes canvas { width: 100%; height: 160px; background: #0c0e10; }
+#film #grade button, #film #scopes button, #fig #props > button { width: calc(100% - 12px); margin: 2px 6px; text-align: start; }
 #film .find { display: flex; align-items: center; gap: 4px; }
 #film .find input { width: 120px; }
-#film #bins, #fig #layers, #texture #sets { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
+#film #bins, #fig #layers, #texture #sets, #texture #shelf { overflow: auto; background: var(--panel); }
+#film #bins, #fig #layers { border-right: 1px solid var(--line); }
 #film .file, #fig .file, #texture .file { display: grid; width: calc(100% - 12px); margin: 4px 6px; padding: 6px 8px; text-align: start; }
-#film #viewer, #fig #stage, #texture #view { position: relative; inset: auto; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
-#film #tools, #fig #tools, #texture #tools { grid-area: auto; display: flex; flex-wrap: wrap; grid-template-columns: none; align-content: start; justify-content: start; gap: 4px; width: auto; overflow: visible; padding: 6px; border: 0; }
-#film #tools > button, #fig #tools > button, #texture #tools > button { display: inline-flex; width: auto; min-height: 28px; padding: 3px 10px; border-color: var(--line); background: var(--raised); color: var(--ink); }
+#film #viewer, #fig #stage, #texture #view { position: relative; inset: auto; display: grid; min-width: 0; min-height: 0; }
+#film #viewer, #fig #stage, #texture #view { grid-template-rows: minmax(0, 1fr); }
+#film #tools > button, #fig #tools > button, #texture #tools > button { display: inline-flex; align-items: center; justify-content: center; width: 28px; min-height: 28px; padding: 4px; border-color: transparent; background: none; color: var(--ink); }
+#film #tools > button[aria-pressed="true"], #fig #tools > button[aria-pressed="true"], #texture #tools > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #film canvas, #fig canvas, #texture canvas { width: 100%; height: 100%; object-fit: contain; background: #111; }
-#film #timeline, #texture #maps { min-height: 120px; overflow: auto; background: var(--panel); border-top: 1px solid var(--line); }
-#film .track { display: grid; grid-template-columns: 48px minmax(0, 1fr); min-height: 36px; border-bottom: 1px solid var(--line); }
-#film .lane { position: relative; }
-#film .clip { position: absolute; top: 4px; height: 28px; }
-#film #status, #fig #status, #texture #status { padding: 4px 8px; border-top: 1px solid var(--line); color: var(--quiet); }
+#film .lane { position: relative; min-height: 46px; }
+#film .clip { position: absolute; top: 5px; height: 34px; border: 0; border-radius: 3px; padding: 0 6px; text-align: start; }
+#film .track.audio .clip { height: 28px; }
+#film #status, #fig #status, #texture #status { padding: 3px 8px; border-top: 1px solid var(--line); color: var(--quiet); background: var(--panel); }
+#film .note, #fig .note, #texture .note { padding: 8px; }
 
 @media (max-width: 980px) {
   #apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
