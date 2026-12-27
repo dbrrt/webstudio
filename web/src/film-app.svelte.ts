@@ -41,7 +41,7 @@ export class FilmApp {
     try {
       if (!this.state.open) this.engine.run("project.new", { name: tr("Untitled") });
       const name = file.name;
-      if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) {
+      if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(name)) {
         const bitmap = await createImageBitmap(file);
         const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
         const ctx = canvas.getContext("2d")!;
@@ -51,7 +51,7 @@ export class FilmApp {
       } else if (file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(name)) {
         const meta = await videoMeta(file);
         this.engine.addVideo(name, meta.width, meta.height, meta.rate, meta.frames);
-      } else if (file.type.startsWith("audio/") || /\.wav$/i.test(name)) {
+      } else if (file.type.startsWith("audio/") || /\.(wav|mp3|flac|aac|m4a)$/i.test(name)) {
         const meta = await audioMeta(file);
         this.engine.addAudio(name, meta.rate, meta.frames);
       } else throw new Error(tr("This kind of file is not supported."));
@@ -60,6 +60,11 @@ export class FilmApp {
     } catch (e) {
       this.notice = e instanceof Error ? e.message : String(e);
     }
+  }
+
+  selectedClip(): number {
+    const clips = this.state.sequence?.clips ?? [];
+    return clips.find((c) => c.id === this.state.selected)?.id ?? clips[0]?.id ?? 0;
   }
 
   play(): void {

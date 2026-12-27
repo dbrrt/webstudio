@@ -66,6 +66,58 @@ pub const Project = struct {
         p.pixels[i + 3] = 255;
     }
 
+    pub fn stamp(p: *Project, x: i32, y: i32, radius: u32, r: u8, g: u8, b: u8, erase: bool) void {
+        const rad: i32 = @intCast(@max(1, radius));
+        var dy: i32 = -rad;
+        while (dy <= rad) : (dy += 1) {
+            var dx: i32 = -rad;
+            while (dx <= rad) : (dx += 1) {
+                if (dx * dx + dy * dy > rad * rad) continue;
+                const px = x + dx;
+                const py = y + dy;
+                if (px < 0 or py < 0 or px >= p.width or py >= p.height) continue;
+                const i = (@as(usize, @intCast(py)) * p.width + @as(usize, @intCast(px))) * 4;
+                if (erase) {
+                    p.pixels[i] = 0;
+                    p.pixels[i + 1] = 0;
+                    p.pixels[i + 2] = 0;
+                    p.pixels[i + 3] = 0;
+                } else {
+                    p.pixels[i] = r;
+                    p.pixels[i + 1] = g;
+                    p.pixels[i + 2] = b;
+                    p.pixels[i + 3] = 255;
+                }
+            }
+        }
+    }
+
+    pub fn flood(p: *Project, x: u32, y: u32, r: u8, g: u8, b: u8) Error!void {
+        if (x >= p.width or y >= p.height) return error.InvalidParams;
+        const start = (y * p.width + x) * 4;
+        const sr = p.pixels[start];
+        const sg = p.pixels[start + 1];
+        const sb = p.pixels[start + 2];
+        const sa = p.pixels[start + 3];
+        if (sr == r and sg == g and sb == b and sa == 255) return;
+        var stack: std.ArrayList([2]u32) = .empty;
+        defer stack.deinit(p.gpa);
+        try stack.append(p.gpa, .{ x, y });
+        while (stack.pop()) |pt| {
+            if (pt[0] >= p.width or pt[1] >= p.height) continue;
+            const i = (pt[1] * p.width + pt[0]) * 4;
+            if (p.pixels[i] != sr or p.pixels[i + 1] != sg or p.pixels[i + 2] != sb or p.pixels[i + 3] != sa) continue;
+            p.pixels[i] = r;
+            p.pixels[i + 1] = g;
+            p.pixels[i + 2] = b;
+            p.pixels[i + 3] = 255;
+            if (pt[0] > 0) try stack.append(p.gpa, .{ pt[0] - 1, pt[1] });
+            if (pt[1] > 0) try stack.append(p.gpa, .{ pt[0], pt[1] - 1 });
+            try stack.append(p.gpa, .{ pt[0] + 1, pt[1] });
+            try stack.append(p.gpa, .{ pt[0], pt[1] + 1 });
+        }
+    }
+
     pub fn remember(p: *Project) Error!void {
         try p.undo_stack.append(p.gpa, try p.snapshot());
         for (p.redo_stack.items) |snap| freeSnap(p.gpa, snap);

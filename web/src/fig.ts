@@ -11,6 +11,8 @@ export interface FigLayer {
   text: string;
   hidden: boolean;
   auto: string;
+  parent: number;
+  fill: [number, number, number];
 }
 
 export interface FigState {

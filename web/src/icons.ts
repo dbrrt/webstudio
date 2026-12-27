@@ -63,5 +63,7 @@ export const PATHS = {
   stop: "M6 6h8v8H6z",
   skip: "M5 5v10M15 5.500v9L7 10z",
   record: "M10 5.500a4.500 4.500 0 1 1 0 9 4.500 4.500 0 0 1 0-9z",
+  razor: "M4 15.500 14.500 5l1.500 1.500L5.500 17zM13 4l3 3",
+  frame: "M3 6V3h3M14 3h3v3M17 14v3h-3M6 17H3v-3",
 } as const;
 export type Icon = keyof typeof PATHS;

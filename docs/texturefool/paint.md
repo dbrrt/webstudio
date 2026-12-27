@@ -6,7 +6,7 @@ icon: paintbrush
 
 ![Painted dots on the texture view](/texturefool/paint.png)
 
-**Paint** writes a dot on the texture. **Erase** clears a dot. **Fill** covers a point.
+**Paint** draws a brush stroke on the mesh or the texture. **Erase** clears under the brush. **Fill** covers the connected area under the pointer. **Size** and **Color** set the brush.
 
 ![The Erase tool, after maps are baked](/texturefool/erase.png)
 

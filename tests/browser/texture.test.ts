@@ -9,6 +9,9 @@ test("TextureFool opens a cube project and can paint a dot", async () => {
   await page.run(() => (globalThis as any).texturefool.app.run("paint.dot", { x: 3, y: 4, r: 9, g: 8, b: 7 }));
   const pixel = await page.run(() => [...(globalThis as any).texturefool.app.engine.pixels().slice((4 * 256 + 3) * 4, (4 * 256 + 3) * 4 + 4)]);
   expect(pixel).toEqual([9, 8, 7, 255]);
+  await page.run(() => (globalThis as any).texturefool.app.run("paint.stroke", { radius: 3, r: 1, g: 2, b: 3, points: [[20, 20], [24, 20]] }));
+  const mid = await page.run(() => [...(globalThis as any).texturefool.app.engine.pixels().slice((20 * 256 + 22) * 4, (20 * 256 + 22) * 4 + 4)]);
+  expect(mid).toEqual([1, 2, 3, 255]);
 });
 
 test("TextureFool gate: bake, mask, export, trace, save, and reopen", async () => {

@@ -33,6 +33,16 @@ test "a paint dot changes a pixel, undo restores it, and save reopens" {
     try t.expectEqualStrings("Crate", q.name);
 }
 
+test "a stroke paints a brush and fill covers a region" {
+    var p = Project.init(gpa);
+    defer p.deinit();
+    try run(&p, "{\"name\":\"project.new\",\"params\":{\"name\":\"Crate\",\"mesh\":\"cube\"}}");
+    try run(&p, "{\"name\":\"paint.stroke\",\"params\":{\"radius\":3,\"r\":9,\"g\":8,\"b\":7,\"points\":[[10,10],[14,10]]}}");
+    try t.expectEqual(@as(u8, 9), p.pixels[(10 * p.width + 12) * 4]);
+    try run(&p, "{\"name\":\"paint.fill\",\"params\":{\"x\":0,\"y\":0,\"r\":1,\"g\":2,\"b\":3}}");
+    try t.expectEqual(@as(u8, 1), p.pixels[0]);
+}
+
 test "bake marks maps ready, and a damaged file is refused" {
     var p = Project.init(gpa);
     defer p.deinit();

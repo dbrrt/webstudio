@@ -23,6 +23,15 @@ test("FilmFool can razor a clip and undo the cut", async () => {
     app.run("clip.razor", { id: clip, at: 10 });
   });
   expect(await page.run(() => (globalThis as any).filmfool.app.state.sequence.clips.length)).toBe(2);
+  await page.run(() => {
+    const app = (globalThis as any).filmfool.app;
+    const id = app.state.sequence.clips[0].id;
+    app.run("clip.select", { id });
+    app.run("clip.move", { id, start: 6 });
+  });
+  expect(await page.run(() => (globalThis as any).filmfool.app.state.sequence.clips[0].start)).toBe(6);
+  await page.run(() => (globalThis as any).filmfool.app.run("edit.undo"));
+  expect(await page.run(() => (globalThis as any).filmfool.app.state.sequence.clips[0].start)).toBe(0);
   await page.run(() => (globalThis as any).filmfool.app.run("edit.undo"));
   expect(await page.run(() => (globalThis as any).filmfool.app.state.sequence.clips.length)).toBe(1);
 });
@@ -50,6 +59,26 @@ test("FilmFool editing gate: insert, razor, ripple delete, and undo", async () =
   expect(result.afterRazor).toBeGreaterThan(1);
   expect(result.afterRipple).toBeLessThan(result.afterRazor);
   expect(result.undone).toBe(result.afterRazor);
+});
+
+test("FilmFool color gate: grade a clip, read scopes, save, and reopen", async () => {
+  const result = await page.run(() => {
+    const app = (globalThis as any).filmfool.app;
+    app.run("project.new", { name: "Color" });
+    app.engine.addStill(new Uint8Array([80, 80, 80, 255]), "g.png", 1, 1);
+    app.refresh();
+    app.run("sequence.new", { width: 1, height: 1, rate: 24 });
+    app.run("clip.place", { source: app.state.bins[0].id, start: 0, length: 4 });
+    const clip = app.state.sequence.clips[0].id;
+    app.run("grade.set", { id: clip, exposure: 0.6, temperature: 0.3 });
+    app.run("scope.read", { kind: "waveform" });
+    const saved = [...app.engine.save()];
+    app.engine.open(new Uint8Array(saved));
+    app.refresh();
+    return { exposure: app.state.sequence.clips[0].exposure, name: app.state.name };
+  });
+  expect(result.name).toBe("Color");
+  expect(result.exposure).toBeCloseTo(0.6);
 });
 
 test("FilmFool gate: grade, title, caption, timeline write, save, and reopen", async () => {

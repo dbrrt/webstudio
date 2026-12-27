@@ -8,6 +8,8 @@ test("FigFool opens an empty file and can add a frame", async () => {
   expect(await page.run(() => (globalThis as any).figfool.app.state.layers.length)).toBe(0);
   await page.run(() => (globalThis as any).figfool.app.run("layer.add.frame", { name: "Phone", w: 390, h: 844 }));
   expect(await page.run(() => (globalThis as any).figfool.app.state.layers.length)).toBe(1);
+  await page.run(() => (globalThis as any).figfool.app.run("layer.resize", { id: (globalThis as any).figfool.app.state.layers[0].id, w: 200, h: 120 }));
+  expect(await page.run(() => (globalThis as any).figfool.app.state.layers[0].w)).toBe(200);
 });
 
 test("FigFool gate: layout, component, variable, prototype, inspect, export, save", async () => {

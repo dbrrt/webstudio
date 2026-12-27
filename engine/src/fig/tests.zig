@@ -47,6 +47,18 @@ test "auto layout places children in a row, and a component can make an instance
     try t.expectEqual(@as(usize, 3), d.layers.items.len);
 }
 
+test "a layer can be resized and removed" {
+    var d = Document.init(gpa);
+    defer d.deinit();
+    try run(&d, "{\"name\":\"document.new\",\"params\":{\"name\":\"Screen\"}}");
+    try run(&d, "{\"name\":\"layer.add.rectangle\",\"params\":{\"name\":\"Card\",\"x\":10,\"y\":12,\"w\":40,\"h\":20}}");
+    try run(&d, "{\"name\":\"layer.resize\",\"params\":{\"id\":1,\"w\":80,\"h\":50}}");
+    try t.expectEqual(@as(f32, 80), d.layers.items[0].w);
+    try t.expectEqual(@as(f32, 50), d.layers.items[0].h);
+    try run(&d, "{\"name\":\"layer.remove\",\"params\":{\"id\":1}}");
+    try t.expectEqual(@as(usize, 0), d.layers.items.len);
+}
+
 test "a damaged FigFool file is refused" {
     var d = Document.init(gpa);
     defer d.deinit();

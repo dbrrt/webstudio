@@ -157,8 +157,8 @@ pub const Document = struct {
         }) catch return error.OutOfMemory;
         for (d.layers.items, 0..) |l, i| {
             if (i != 0) w.writeAll(",") catch return error.OutOfMemory;
-            w.print("{{\"id\":{d},\"name\":{f},\"kind\":\"{s}\",\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d},\"text\":{f},\"hidden\":{},\"auto\":\"{s}\"}}", .{
-                l.id, std.json.fmt(l.name, .{}), @tagName(l.kind), l.x, l.y, l.w, l.h, std.json.fmt(l.text, .{}), l.hidden, @tagName(l.auto),
+            w.print("{{\"id\":{d},\"name\":{f},\"kind\":\"{s}\",\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d},\"text\":{f},\"hidden\":{},\"auto\":\"{s}\",\"parent\":{d},\"fill\":[{d},{d},{d}]}}", .{
+                l.id, std.json.fmt(l.name, .{}), @tagName(l.kind), l.x, l.y, l.w, l.h, std.json.fmt(l.text, .{}), l.hidden, @tagName(l.auto), l.parent, l.fill[0], l.fill[1], l.fill[2],
             }) catch return error.OutOfMemory;
         }
         w.writeAll("]}") catch return error.OutOfMemory;

@@ -6,7 +6,7 @@ icon: clapperboard
 
 FilmFool is the video app in the WebStudio suite. A project holds bins, a sequence, and clips. Playback and edits stay on this device.
 
-Open [FilmFool](https://dbrrt.github.io/webstudio/film/) from the suite, or from the WebStudio menu. Bins sit on the left. The sequence viewer sits in the middle. The timeline sits at the bottom.
+Open [FilmFool](https://dbrrt.github.io/webstudio/film/) from the suite, or from the WebStudio menu. Bins sit on the left. Source and Program sit in the middle. Color, effects, and audio sit on the right. The timeline sits at the bottom.
 
 ![FilmFool with bins, a dusk sequence, and clips on the timeline](/filmfool/editor.png)
 
@@ -16,6 +16,11 @@ Open [FilmFool](https://dbrrt.github.io/webstudio/film/) from the suite, or from
 - **Bins:** rename, group, and remove media without deleting the original file.
 - **Sequence:** make a sequence from a clip, place clips, play, and stop.
 - **Edit:** insert, overwrite, lift, extract, razor, and the trim tools.
+- **Color:** grade a clip, read scopes, and copy a look.
+- **Effects:** dissolve, motion, keyframes, and masks.
+- **Audio:** clip volume, fades, mix, loudness, and WAV export.
+- **Titles:** titles, shapes, captions, and burn-in.
+- **Export:** WebM, GIF, proxies, and timeline interchange.
 
 FilmFool uses the browser to read video and sound. It does not open camera RAW video, ProRes, DNxHR, or MXF.
 

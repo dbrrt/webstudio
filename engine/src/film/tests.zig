@@ -4,6 +4,11 @@ const gpa = t.allocator;
 const Project = @import("session.zig").Project;
 const commands = @import("commands.zig");
 const composite = @import("composite.zig");
+const waves = @import("waves.zig");
+
+test {
+    _ = waves;
+}
 
 fn run(p: *Project, json: []const u8) !void {
     try commands.run(p, json);

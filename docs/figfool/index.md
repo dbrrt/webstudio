@@ -13,7 +13,8 @@ Open [FigFool](https://dbrrt.github.io/webstudio/fig/) from the suite, or from t
 ## What it does
 
 - **File:** new file, save a `.figfool` file, undo, and redo.
-- **Draw:** Frame, Rectangle, Ellipse, and Text.
+- **Draw:** drag Frame, Rectangle, Ellipse, Text, or Pen on the canvas.
+- **Edit:** Move selects a layer, drags it, and resizes it from the corner. Properties shows position, size, fill, and text.
 - **Layout:** auto layout on a frame.
 - **Components:** make a component from a layer.
 

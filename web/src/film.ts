@@ -22,6 +22,7 @@ export interface FilmClip {
   speed: number;
   exposure: number;
   opacity: number;
+  volume: number;
 }
 
 export interface FilmTrack {
@@ -42,7 +43,10 @@ export interface FilmState {
   hint: string;
   tool: string;
   bins: Bin[];
-  sequence: null | { width: number; height: number; rate: number; tracks: FilmTrack[]; clips: FilmClip[]; markers: { at: number; name: string }[]; captions: { start: number; end: number; text: string }[] };
+  selected: number;
+  viewer: number;
+  workspace?: string;
+  sequence: null | { width: number; height: number; rate: number; tracks: FilmTrack[]; clips: FilmClip[]; markers: { at: number; name: string }[]; captions: { start: number; end: number; text: string }[]; titles?: { text: string; opacity: number }[] };
 }
 
 type Exports = {

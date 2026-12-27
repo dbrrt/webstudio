@@ -344,7 +344,27 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 #film #menus .menu, #fig #menus .menu, #texture #menus .menu { position: relative; }
 #film #menus [role="menu"], #fig #menus [role="menu"], #texture #menus [role="menu"] { position: absolute; z-index: 4; min-width: 180px; padding: 4px; background: var(--panel); border: 1px solid var(--line); }
 #film #menus [role="menu"] button, #fig #menus [role="menu"] button, #texture #menus [role="menu"] button { display: block; width: 100%; text-align: start; }
-#film #workspace, #fig #workspace, #texture #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
+#film #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; min-height: 0; }
+#fig #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; min-height: 0; }
+#texture #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
+#fig #props, #texture #sets label { display: grid; gap: 4px; padding: 6px 8px; }
+#fig #props { display: grid; align-content: start; gap: 8px; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 6px; }
+#fig #props label, #fig #props input { width: 100%; }
+#film .monitors { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; min-height: 0; padding: 8px; }
+#film .monitors figure { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+#film .monitors figcaption { color: var(--quiet); font-size: 12px; padding: 0 0 4px; }
+#film .ruler { position: relative; height: 18px; background: var(--raised); }
+#film .ruler .seek { position: absolute; inset: 0; width: 100%; border: 0; background: none; }
+#film .ruler b { position: absolute; top: 0; width: 2px; height: 100%; background: var(--accent); }
+#film .clip.on, #fig .file.on, #texture .file.on, #film .file.on { outline: 1px solid var(--accent); }
+#texture .views { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; height: 100%; }
+#texture .views canvas { width: 100%; height: 100%; }
+#texture #view { grid-template-rows: auto minmax(0, 1fr); }
+#film #grade label { display: grid; gap: 2px; font-size: 12px; }
+#film #grade { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 6px; display: grid; align-content: start; gap: 4px; }
+#film #grade button { width: 100%; text-align: start; }
+#film .find { display: flex; align-items: center; gap: 4px; }
+#film .find input { width: 120px; }
 #film #bins, #fig #layers, #texture #sets { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
 #film .file, #fig .file, #texture .file { display: grid; width: calc(100% - 12px); margin: 4px 6px; padding: 6px 8px; text-align: start; }
 #film #viewer, #fig #stage, #texture #view { position: relative; inset: auto; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }

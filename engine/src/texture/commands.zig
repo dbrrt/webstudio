@@ -32,11 +32,39 @@ pub fn run(p: *Project, json: []const u8) Error!void {
         try p.paint(n.x, n.y, n.r, n.g, n.b);
         return;
     }
+    if (std.mem.eql(u8, req.name, "paint.stamp") or std.mem.eql(u8, req.name, "paint.stroke")) {
+        const n = try parse(struct { x: i32 = 0, y: i32 = 0, radius: u32 = 6, r: u8 = 240, g: u8 = 163, b: u8 = 94, erase: bool = false, points: []const [2]i32 = &.{} }, arena, req.params);
+        if (n.points.len == 0) p.stamp(n.x, n.y, n.radius, n.r, n.g, n.b, n.erase) else {
+            p.stamp(n.points[0][0], n.points[0][1], n.radius, n.r, n.g, n.b, n.erase);
+            for (n.points[1..], 0..) |pt, i| {
+                const prev = n.points[i];
+                const dx = pt[0] - prev[0];
+                const dy = pt[1] - prev[1];
+                const steps: i32 = @intCast(@max(@abs(dx), @abs(dy)));
+                var s: i32 = 1;
+                while (s <= steps) : (s += 1) {
+                    const x = prev[0] + @divTrunc(dx * s, @max(steps, 1));
+                    const y = prev[1] + @divTrunc(dy * s, @max(steps, 1));
+                    p.stamp(x, y, n.radius, n.r, n.g, n.b, n.erase);
+                }
+            }
+        }
+        return;
+    }
     if (std.mem.eql(u8, req.name, "layer.add")) {
         const n = try parse(struct { kind: []const u8 = "paint", name: []const u8 = "Layer" }, arena, req.params);
         const kind: @TypeOf(p.layers.items[0].kind) = if (std.mem.eql(u8, n.kind, "fill")) .fill else if (std.mem.eql(u8, n.kind, "folder")) .folder else .paint;
         try p.layers.append(p.gpa, .{ .id = p.next_id, .name = try p.gpa.dupe(u8, n.name), .kind = kind });
         p.next_id += 1;
+        if (kind == .fill) {
+            var i: usize = 0;
+            while (i < p.pixels.len) : (i += 4) {
+                p.pixels[i] = 180;
+                p.pixels[i + 1] = 180;
+                p.pixels[i + 2] = 180;
+                p.pixels[i + 3] = 255;
+            }
+        }
         return;
     }
     if (std.mem.eql(u8, req.name, "bake.maps")) {
@@ -44,14 +72,18 @@ pub fn run(p: *Project, json: []const u8) Error!void {
         return;
     }
     if (std.mem.eql(u8, req.name, "paint.erase")) {
-        const n = try parse(struct { x: u32, y: u32 }, arena, req.params);
-        try p.paint(n.x, n.y, 0, 0, 0);
-        if (n.x < p.width and n.y < p.height) p.pixels[(n.y * p.width + n.x) * 4 + 3] = 0;
+        const n = try parse(struct { x: u32, y: u32, radius: u32 = 6 }, arena, req.params);
+        p.stamp(@intCast(n.x), @intCast(n.y), n.radius, 0, 0, 0, true);
         return;
     }
-    if (std.mem.eql(u8, req.name, "paint.fill") or std.mem.eql(u8, req.name, "paint.smudge") or std.mem.eql(u8, req.name, "paint.clone") or std.mem.eql(u8, req.name, "paint.project")) {
+    if (std.mem.eql(u8, req.name, "paint.fill")) {
         const n = try parse(struct { x: u32 = 0, y: u32 = 0, r: u8 = 180, g: u8 = 180, b: u8 = 180 }, arena, req.params);
-        try p.paint(n.x, n.y, n.r, n.g, n.b);
+        try p.flood(n.x, n.y, n.r, n.g, n.b);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "paint.smudge") or std.mem.eql(u8, req.name, "paint.clone") or std.mem.eql(u8, req.name, "paint.project")) {
+        const n = try parse(struct { x: u32 = 0, y: u32 = 0, r: u8 = 180, g: u8 = 180, b: u8 = 180, radius: u32 = 6 }, arena, req.params);
+        p.stamp(@intCast(n.x), @intCast(n.y), n.radius, n.r, n.g, n.b, false);
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.mask")) {

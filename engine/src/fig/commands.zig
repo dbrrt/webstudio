@@ -29,9 +29,10 @@ pub fn run(d: *Document, json: []const u8) Error!void {
     try d.remember();
     errdefer d.undo() catch {};
     if (std.mem.startsWith(u8, req.name, "layer.add.")) {
-        const p = try parse(struct { x: f32 = 40, y: f32 = 40, w: f32 = 160, h: f32 = 100, name: []const u8 = "Layer" }, arena, req.params);
+        const p = try parse(struct { x: f32 = 40, y: f32 = 40, w: f32 = 160, h: f32 = 100, name: []const u8 = "Layer", parent: u32 = 0 }, arena, req.params);
         const kind: Kind = if (std.mem.eql(u8, req.name, "layer.add.frame")) .frame else if (std.mem.eql(u8, req.name, "layer.add.ellipse")) .ellipse else if (std.mem.eql(u8, req.name, "layer.add.text")) .text else if (std.mem.eql(u8, req.name, "layer.add.sticky")) .sticky else .rectangle;
-        _ = try d.add(kind, p.name, p.x, p.y, p.w, p.h);
+        const id = try d.add(kind, p.name, p.x, p.y, @max(1, p.w), @max(1, p.h));
+        if (p.parent != 0) (try d.layer(id)).parent = p.parent;
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.move")) {
@@ -40,6 +41,25 @@ pub fn run(d: *Document, json: []const u8) Error!void {
         l.x = p.x;
         l.y = p.y;
         return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.resize")) {
+        const p = try parse(struct { id: u32, x: ?f32 = null, y: ?f32 = null, w: f32, h: f32 }, arena, req.params);
+        const l = try d.layer(p.id);
+        if (p.x) |x| l.x = x;
+        if (p.y) |y| l.y = y;
+        l.w = @max(1, p.w);
+        l.h = @max(1, p.h);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.remove")) {
+        const p = try parse(struct { id: u32 }, arena, req.params);
+        for (d.layers.items, 0..) |l, i| if (l.id == p.id) {
+            d.gpa.free(l.name);
+            d.gpa.free(l.text);
+            _ = d.layers.orderedRemove(i);
+            return;
+        };
+        return error.NoSuchLayer;
     }
     if (std.mem.eql(u8, req.name, "layer.fill")) {
         const p = try parse(struct { id: u32, r: u8, g: u8, b: u8 }, arena, req.params);

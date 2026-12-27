@@ -13,7 +13,8 @@ Open [TextureFool](https://dbrrt.github.io/webstudio/texture/) from the suite, o
 ## What it does
 
 - **Project:** new project from a cube, save a `.texturefool` file, undo, and redo.
-- **Paint:** click the texture to paint a dot.
+- **Paint:** drag a brush on the mesh or the texture. Erase, Fill, Smudge, and Clone sit in the same strip.
+- **View:** orbit the mesh with Shift-drag. The texture view sits beside it.
 - **Bake:** bake mesh maps for later materials.
 
 TextureFool requires WebGL2. It does not require Vulkan, Metal, or DirectX.
