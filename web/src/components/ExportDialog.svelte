@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { documentName, download } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { fine, informed, layered, make, TYPES, WHAT, type FileType, type Made, type Settings } from "../export.ts";
+  import { fine, informed, layered, make, TYPES, typesOf, WHAT, type FileType, type Made, type Settings } from "../export.ts";
   import { canWrite } from "../images.ts";
   import Modal from "./Modal.svelte";
   import { digits, tr } from "../i18n.ts";
@@ -95,7 +95,7 @@
     {/if}
     <label class="row"><span>{tr("Format")}</span>
       <select id="export-type" bind:value={s.type}>
-        {#each Object.entries(TYPES) as [type, { title }] (type)}<option value={type as FileType} disabled={type === "avif" && !avif}>{title}{type === "avif" && !avif ? tr(" (not in this browser)") : ""}</option>{/each}
+        {#each Object.entries(typesOf(app.kind)) as [type, { title }] (type)}<option value={type as FileType} disabled={type === "avif" && !avif}>{title}{type === "avif" && !avif ? tr(" (not in this browser)") : ""}</option>{/each}
       </select>
     </label>
     {#if !whole}

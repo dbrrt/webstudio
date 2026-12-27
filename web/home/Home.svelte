@@ -1,26 +1,25 @@
 <script lang="ts">
+  import ProductSwitch from "../src/components/ProductSwitch.svelte";
   import { tr } from "../src/i18n.ts";
-  import { asset } from "../src/root.ts";
+  import { DOCS, PRODUCTS, href, iconHref } from "../src/products.ts";
 </script>
 
 <main id="home">
   <header>
-    <img src={asset("icon.svg")} alt="" width="48" height="48" />
+    <ProductSwitch kind="home" />
     <div>
       <h1>WebStudio</h1>
       <p>{tr("Pictures and drawings stay on this device.")}</p>
     </div>
   </header>
   <nav id="apps" aria-label={tr("Apps")}>
-    <a href="layers/">
-      <img src="layers/layers.svg" alt="" width="72" height="72" />
-      <strong>Layers</strong>
-      <span>{tr("Edit pictures in layers.")}</span>
-    </a>
-    <a href="paths/">
-      <img src="paths/paths.svg" alt="" width="72" height="72" />
-      <strong>Paths</strong>
-      <span>{tr("Draw shapes and paths.")}</span>
-    </a>
+    {#each PRODUCTS as product (product.kind)}
+      <a href={href(product.path)}>
+        <img src={iconHref(product.icon, "home")} alt="" width="72" height="72" />
+        <strong>{product.name}</strong>
+        <span>{product.kind === "paths" ? tr("Draw shapes and paths.") : tr("Edit pictures in layers.")}</span>
+      </a>
+    {/each}
   </nav>
+  <p class="docs"><a href={href(DOCS.path)}>{tr("Open the documentation")}</a></p>
 </main>

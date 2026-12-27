@@ -62,21 +62,38 @@ export class Recovery {
   #revisions = new Map<number, number>();
   #busy = false;
   #warned = false;
+  #markOpen = () => {};
+  #opened = new Promise<void>((resolve) => {
+    this.#markOpen = resolve;
+  });
 
   constructor(readonly app: App) {}
 
   async start(): Promise<Copy[]> {
     try {
-      const open = indexedDB.open("webstudio-recovery", 1);
-      open.onupgradeneeded = () => {
-        open.result.createObjectStore("copies", { keyPath: "key" });
-        open.result.createObjectStore("tiles");
-      };
-      this.#db = await result(open);
+      return await Promise.race([this.#open(), new Promise<Copy[]>((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000))]);
     } catch {
+      this.#db?.close();
+      this.#db = null;
       this.#warn();
       return [];
+    } finally {
+      this.#markOpen();
     }
+  }
+
+  async #open(): Promise<Copy[]> {
+    const open = indexedDB.open(this.app.kind === "paths" ? "vectorfool-recovery" : "photofool-recovery", 1);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore("copies", { keyPath: "key" });
+      open.result.createObjectStore("tiles");
+    };
+    this.#db = await result(open);
+    this.#db.onversionchange = () => this.#db?.close();
+    addEventListener("pagehide", () => {
+      this.#db?.close();
+      this.#db = null;
+    });
     // The lock lasts as long as this tab, so other tabs can tell that its copies are in use.
     if (navigator.locks) {
       void navigator.locks.request(`webstudio-${this.session}`, () => new Promise(() => {}));
@@ -96,6 +113,7 @@ export class Recovery {
 
   /** Stores the active document if it has changes, and drops copies that are no longer needed. */
   async store(): Promise<void> {
+    if (!this.#db) await this.#opened;
     if (!this.#db || this.#busy) return;
     this.#busy = true;
     try {

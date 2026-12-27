@@ -52,9 +52,19 @@ input[type="color"] { width: 36px; height: 28px; padding: 2px; border: 1px solid
 
 #top { grid-area: top; display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
 .brand { font-size: 14px; margin-inline: 4px 8px; color: inherit; text-decoration: none; }
+#products { position: relative; z-index: 12; }
+#products > button.brand { display: flex; align-items: center; gap: 6px; min-height: 28px; margin-inline: 0 8px; padding: 2px 8px; border-color: transparent; background: none; font-weight: 600; }
+#products > button.brand img, #products [role="menu"] img { width: 18px; height: 18px; border-radius: 4px; }
+#products > button.brand svg { width: 12px; height: 12px; opacity: 0.7; }
+#products [role="menu"] { min-width: 180px; }
+#products [role="menu"] a { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; color: inherit; text-decoration: none; }
+#products [role="menu"] a:is(:hover, :focus-visible), #products [role="menu"] a[aria-current="page"] { background: var(--raised); }
 #home { min-height: 100dvh; display: grid; align-content: start; gap: 36px; padding: 48px 32px; background: var(--workspace); }
 #home header { display: flex; align-items: center; gap: 16px; }
-#home header img { width: 48px; height: 48px; }
+#home #products > button.brand.logo { margin: 0; padding: 2px 4px; }
+#home #products > button.brand.logo img { width: 48px; height: 48px; }
+#home .docs { max-width: 720px; }
+#home .docs a { color: var(--accent); }
 #apps img { width: 72px; height: 72px; }
 #home h1 { font-size: 28px; }
 #apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; max-width: 720px; }
@@ -215,7 +225,7 @@ kbd { font: inherit; color: var(--quiet); }
 
 @media (max-width: 800px) {
   body { grid-template: "top top" auto "options options" auto "tools tabs" auto "tools main" minmax(0, 1fr) "panels panels" minmax(0, 34vh) "status status" auto / auto minmax(0, 1fr); }
-  .brand { display: none; }
+  #top #products > button.brand span { display: none; }
   #menus button { padding-inline: 6px; }
   #panels { width: auto; border-inline-start: 0; border-top: 1px solid var(--line); }
 }

@@ -6,10 +6,12 @@ import { Engine } from "./engine.ts";
 import { Recovery, type Copy } from "./recovery.ts";
 import { language, tr } from "./i18n.ts";
 import { asset } from "./root.ts";
+import { useStore } from "./store.ts";
 
 export async function start(kind: Kind): Promise<void> {
+  useStore(kind);
   document.documentElement.lang = language;
-  document.title = kind === "paths" ? "Paths" : "Layers";
+  document.title = kind === "paths" ? "VectorFool" : "PhotoFool";
   const missing = [
     [typeof WebAssembly === "object", "WebAssembly"],
     [typeof OffscreenCanvas === "function", "OffscreenCanvas"],
@@ -28,10 +30,10 @@ export async function start(kind: Kind): Promise<void> {
 
   const recovery = new Recovery(app);
   Object.assign(globalThis, { webstudio: { app, recovery, actions: actions(app) } });
-  const copies = await recovery.start();
   if (kind === "paths" && !app.doc) app.run("document.create", { width: 1600, height: 1200, background: [255, 255, 255], name: tr("Untitled") });
   document.documentElement.dataset.ready = "true";
   if ("serviceWorker" in navigator) navigator.serviceWorker.register(asset("sw.js")).catch(() => app.notice(tr("Offline use is not available in this browser right now.")));
+  const copies = await recovery.start();
   if (copies.length) await offer(app, recovery, copies);
 }
 

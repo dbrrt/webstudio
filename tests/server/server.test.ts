@@ -135,7 +135,12 @@ test("every built file arrives whole, with its type and security headers", async
     const r = await fetch(server.url + path);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(await r.text()).toContain(path.startsWith("layers") ? "Layers" : "Paths");
+    expect(await r.text()).toContain(path.startsWith("layers") ? "PhotoFool" : "VectorFool");
+  }
+  for (const path of ["docs", "docs/", "docs/photofool/", "docs/vectorfool/", "docs/process/"]) {
+    const r = await fetch(server.url + path);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
   }
   const head = await fetch(server.url + "engine.wasm", { method: "HEAD" });
   expect(Number(head.headers.get("content-length"))).toBe(Bun.file(join(dist, "engine.wasm")).size);

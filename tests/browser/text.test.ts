@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { active, command, fresh, notices, page, pixel, tool, useBrowser } from "./helpers.ts";
+import { active, command, fresh, page, tool, useBrowser } from "./helpers.ts";
 
 useBrowser();
 
-const act = (id: string) => page.run((i) => void (globalThis as any).webstudio.actions.find((a: any) => a.id === i).run(), id);
 const set = (o: object) => page.run((v) => void Object.assign((globalThis as any).webstudio.app.options, v), o);
 const layer = async () => { const d = await active(); return d.layers.find((l: any) => l.id === d.layer); };
 /** The part of the canvas that the layer covers. */
@@ -44,33 +43,4 @@ test("a drag makes a text box, and selected letters get their own style", async 
   await command("history.undo");
   await command("history.undo");
   expect((await layer()).text.styles).toEqual([]);
-});
-
-test("text stands on the path of a shape, and turns into a shape", async () => {
-  await fresh(300, 300, [255, 255, 255]);
-  await set({ color: [0, 0, 0], textSize: 30, filled: true, outlined: false });
-  await tool("Draw oval");
-  await page.drag([[50, 50], [100, 100], [250, 250]]);
-  const shape = await layer();
-  await tool("Text");
-  await page.drag([[20, 20]]);
-  await field();
-  await type("Round and round it goes");
-  const text = await layer();
-  await act("text-path");
-  expect(await notices()).toContain("Choose a text layer and a layer with a shape first");
-  await page.run((id) => (globalThis as any).webstudio.app.choose(id, true), shape.id);
-  await act("text-path");
-  expect((await layer()).id).toBe(text.id);
-  expect((await layer()).text.path).toHaveLength(1);
-  // The letters leave the line they were on.
-  expect((await extent()).h).toBeGreaterThan(100);
-  await act("text-shape");
-  const l = await layer();
-  expect(l.text).toBeNull();
-  expect(l.shape).toMatchObject({ kind: "path", fill: [0, 0, 0] });
-  expect(l.shape.outlines.length).toBeGreaterThan(19);
-  await command("history.undo");
-  expect((await layer()).text.text).toBe("Round and round it goes");
-  expect(await pixel(150, 150)).toEqual([0, 0, 0, 255]);
 });

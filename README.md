@@ -1,10 +1,12 @@
 # WebStudio
 
 A suite of creative apps that run entirely in the browser. Nothing to install, no account, and files
-stay on your device. The home page opens **Layers**, a layered image editor, and **Paths**, a vector
-drawing app. The engine is written in Zig and compiled to WebAssembly, layers are drawn with
-WebGL2, and the interface is built with Svelte 5. The interface talks to the engine in the page, so
-the suite is at [dbrrt.github.io/webstudio](https://dbrrt.github.io/webstudio/).
+stay on your device. The home page opens **PhotoFool**, a layered image editor, and **VectorFool**, a
+vector drawing app. The WebStudio menu lists every product. Documentation is at
+[dbrrt.github.io/webstudio/docs](https://dbrrt.github.io/webstudio/docs/). The engine is written in
+Zig and compiled to WebAssembly, layers are drawn with WebGL2, and the interface is built with
+Svelte 5. The interface talks to the engine in the page, so the suite is at
+[dbrrt.github.io/webstudio](https://dbrrt.github.io/webstudio/).
 
 ![A poster with mountains, a sun and a title, next to the histogram and the list of its layers](docs/editor.png)
 
@@ -22,7 +24,7 @@ Adjustments, such as this curve, are layers of their own and can be changed at a
 <details>
 <summary>Shapes and paths</summary>
 
-Shapes and text stay editable. Here the pen moves the points of a mountain ridge.
+In VectorFool, shapes and text stay editable. Here the pen moves the points of a mountain ridge.
 
 ![The pen tool with the points and handles of a path, and its settings in the panel](docs/path.png)
 
@@ -58,7 +60,7 @@ Select by shape, by color or by edge. The history goes back to any earlier state
 <details>
 <summary>Text on a path</summary>
 
-Text can follow any shape, and both stay editable.
+In VectorFool, text can follow any shape, and both stay editable.
 
 ![Text that runs around the sun on a circle, with its settings in the panel](docs/text.png)
 
@@ -67,7 +69,7 @@ Text can follow any shape, and both stay editable.
 <details>
 <summary>Combined shapes</summary>
 
-Join shapes, cut one out of another, or keep only where they overlap.
+In VectorFool, join shapes, cut one out of another, or keep only where they overlap.
 
 ![A badge made of two circles and a star](docs/combine.png)
 
@@ -173,7 +175,7 @@ just preview     # builds, then opens http://127.0.0.1:8080
 
 Without [just](https://just.systems): `bun install`, `bun run build`, `bun run start`.
 
-`dist/` can be served by any static file host. The included server is optional. The home page is `/`, Layers is `/layers/`, and Paths is `/paths/`.
+`dist/` can be served by any static file host. The included server is optional. The home page is `/`, PhotoFool is `/layers/`, VectorFool is `/paths/`, and the docs are `/docs/`. Building the docs needs [OpenMint](https://dbrrt.github.io/openmint/).
 
 ## Edit many files at once
 
@@ -222,7 +224,8 @@ moon run :check :test    # everything, as bun run test does
 | `server/` | Optional server in Zig: static files and the gRPC service |
 | `web/cli.ts` | Plays recordings on files from the command line |
 | `web/home/`, `web/layers/`, `web/paths/` | Each product: its page, icon, manifest and start file |
-| `web/src/` | Shared Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations |
+| `docs/` | OpenMint documentation, published at `/docs/` |
+| `web/src/` | Shared Svelte interface in `components/`, plus input, WebGL, recordings, recovery and translations. PhotoFool and VectorFool keep separate tools, menus, files and recovery |
 | `tests/browser/` | End-to-end tests and GPU/engine comparisons |
 | `tests/server/` | Server tests over HTTP/1.1, HTTP/2 and HTTP/3 |
 | `web/public/fonts/` | Fonts for text layers; see `THIRD_PARTY.md` |

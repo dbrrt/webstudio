@@ -83,7 +83,7 @@ test("recordings survive a reload, and are shared as files", async () => {
     const { recorder } = (globalThis as any).webstudio.app;
     return recorder.file(recorder.list[0]) as string;
   });
-  expect(await page.run(() => JSON.parse(localStorage.getItem("recordings")!).length)).toBe(1);
+  expect(await page.run(() => JSON.parse(localStorage.getItem("photofool:recordings")!).length)).toBe(1);
   await page.run(() => (globalThis as any).webstudio.app.recorder.remove("Recording 1"));
   await drop("mine.json", btoa(text));
   await page.wait("the recording", () => (globalThis as any).webstudio.app.recorder.list.length === 1);

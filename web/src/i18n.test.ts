@@ -10,7 +10,7 @@ const web = `${root}/..`;
 const engine = `${root}/../../engine/src`;
 const TEXT = ["label", "title", "placeholder", "aria-label", "text", "alt"];
 /** Not texts: names of keys, files, fonts and errors, and the languages themselves. */
-const NOT_TEXT = /^(#version[^]*|English|Deutsch|WebStudio|Layers|Paths|Liberation.*|GIMP Palette|Columns: 0|Shader error|Program error|Color \$\{|.*\b(url|matchMedia)\(.*|:scope .*|\(?px\)?|linear-gradient.*)$/;
+const NOT_TEXT = /^(#version[^]*|English|Deutsch|WebStudio|PhotoFool|VectorFool|Docs|Layers|Paths|Liberation.*|GIMP Palette|Columns: 0|Shader error|Program error|Color \$\{|.*\b(url|matchMedia)\(.*|:scope .*|\(?px\)?|linear-gradient.*)$/;
 
 interface Found { keys: Set<string>; bare: string[] }
 

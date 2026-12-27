@@ -57,7 +57,7 @@ test("a saved brush survives a reload, and can be shared as a file", async () =>
   });
   const want = { name: "Dry", size: 33, spacing: 0.5, scatter: 1, flow: 0.4, tips: 1, known: true };
   expect(await dry()).toEqual(want);
-  await page.run(() => localStorage.removeItem("brushes"));
+  await page.run(() => localStorage.removeItem("photofool:brushes"));
   await reload();
   expect(await dry()).toBeNull();
   await fresh(60, 60);

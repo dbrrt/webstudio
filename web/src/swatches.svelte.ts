@@ -3,6 +3,7 @@ import type { App } from "./app.svelte.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import { MOST_SWATCHES, readPalette, writePalette, type Swatch } from "./palette.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 const START = ["#000000", "#ffffff", "#808080", "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#16a085", "#2980b9", "#2c3e8f", "#8e44ad", "#d35f8d", "#6d4c33", "#e8cfa9"];
 
@@ -12,7 +13,7 @@ export class Swatches {
   constructor(readonly app: App) {
     let kept: Swatch[] | null = null;
     try {
-      const text = globalThis.localStorage?.getItem("swatches");
+      const text = readStore("swatches");
       if (text) kept = readPalette(text);
     } catch {
       // What is stored cannot be read any more.
@@ -23,7 +24,7 @@ export class Swatches {
   #set(list: Swatch[]): void {
     this.list = list;
     try {
-      localStorage.setItem("swatches", this.file());
+      writeStore("swatches", this.file());
     } catch {
       this.app.notice(tr("This browser cannot keep the swatches after the page closes. Save them as a file to keep them."), "error");
     }

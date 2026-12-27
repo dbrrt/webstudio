@@ -4,6 +4,7 @@ import type { Doc } from "./engine.ts";
 import { encodeDocument, type ImageType } from "./images.ts";
 import { grown, layers, needsFonts, parse, play, session, VERSION, type Params, type Recording, type Ref, type Step } from "./recording.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 interface Entry {
   /** Null for a change that cannot be recorded, which undo still has to step over. */
@@ -30,7 +31,7 @@ export class Recorder {
 
   constructor(readonly app: App) {
     try {
-      this.list = parse(JSON.stringify({ webstudio_recordings: VERSION, recordings: JSON.parse(globalThis.localStorage?.getItem("recordings") ?? "[]") }), this.#known);
+      this.list = parse(JSON.stringify({ webstudio_recordings: VERSION, recordings: JSON.parse(readStore("recordings") ?? "[]") }), this.#known);
     } catch {
       // What is stored cannot be read any more, so there is nothing to offer.
     }
@@ -106,7 +107,7 @@ export class Recorder {
 
   #store(): void {
     try {
-      localStorage.setItem("recordings", JSON.stringify(this.list));
+      writeStore("recordings", JSON.stringify(this.list));
     } catch {
       this.app.notice(tr("This browser cannot keep the recordings after the page closes. Save them as files to keep them."), "error");
     }

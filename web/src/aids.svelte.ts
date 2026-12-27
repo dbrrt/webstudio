@@ -3,6 +3,7 @@ import type { App } from "./app.svelte.ts";
 import type { Guide } from "./engine.ts";
 import type { Box, Point } from "./handles.ts";
 import { closest, edges, type Places } from "./aids.ts";
+import { readStore, writeStore } from "./store.ts";
 
 /** How close things snap, in pixels of the page. */
 const REACH = 6;
@@ -19,7 +20,7 @@ export interface Hold {
 }
 
 type Setting = "rulers" | "guides" | "grid" | "snap";
-const read = (key: string) => globalThis.localStorage?.getItem(key) ?? null;
+const read = (key: string) => readStore(key);
 
 export class Aids {
   rulers = $state(read("aid-rulers") === "on");
@@ -48,7 +49,7 @@ export class Aids {
 
   #keep(key: string, value: string): void {
     try {
-      localStorage.setItem(key, value);
+      writeStore(key, value);
     } catch {
       // Without storage the choice lasts until the page closes.
     }

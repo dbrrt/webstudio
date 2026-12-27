@@ -3,6 +3,7 @@ import type { App } from "./app.svelte.ts";
 import type { Tip } from "./brushes.svelte.ts";
 import type { Layer, Style } from "./engine.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 /** A style with the fill opacity that belongs to it. */
 export interface Look {
@@ -44,7 +45,7 @@ export class Styles {
 
   constructor(readonly app: App) {
     try {
-      const text = globalThis.localStorage?.getItem("styles");
+      const text = readStore("styles");
       if (text) this.list = parseStyles(text).styles;
     } catch {
       // What is stored cannot be read any more, so there is nothing to offer.
@@ -53,7 +54,7 @@ export class Styles {
 
   #store(): void {
     try {
-      localStorage.setItem("styles", JSON.stringify({ webstudio_styles: VERSION, styles: this.list, patterns: [] }));
+      writeStore("styles", JSON.stringify({ webstudio_styles: VERSION, styles: this.list, patterns: [] }));
     } catch {
       this.app.notice(tr("This browser cannot keep the styles after the page closes. Save them as a file to keep them."), "error");
     }

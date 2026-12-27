@@ -37,7 +37,7 @@ test("shortcuts change, and never belong to two actions", async () => {
   expect(await page.run(() => { const { app } = (globalThis as any).webstudio; return app.view.scale / app.dpr; })).toBeLessThanOrEqual(1);
   // Tips name the new keys, and they are there again after a restart.
   expect(await page.run(() => document.querySelector('#tools [aria-label="Paint"]')!.getAttribute("title"))).toBe("Paint (E)");
-  expect(await page.run(() => JSON.parse(localStorage.getItem("shortcuts")!))).toEqual({ "tool-brush": "E", "tool-eraser": "", "zoom-fit": "Mod+Shift+Q" });
+  expect(await page.run(() => JSON.parse(localStorage.getItem("photofool:shortcuts")!))).toEqual({ "tool-brush": "E", "tool-eraser": "", "zoom-fit": "Mod+Shift+Q" });
   await page.run(() => (globalThis as any).webstudio.app.shortcuts.reset());
   await page.key("b");
   await page.key("v");

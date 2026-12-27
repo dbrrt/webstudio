@@ -98,8 +98,9 @@ test("layers and shapes snap to guides, the grid and other layers on the exact p
   // A new box starts and ends on the grid.
   await page.run(() => void (globalThis as any).webstudio.app.aids.setGrid(40));
   await aid("grid", true);
-  await tool("Draw box");
-  await page.drag([[42, 158], [100, 180], [117, 243]]);
+  await command("layer.add_shape", { x: 42, y: 158, shape: { kind: "rectangle", width: 80, height: 80, fill: [0, 0, 200] } });
+  await tool("Move");
+  await page.drag([[80, 190], [82, 192]]);
   expect((await layer()).shape).toMatchObject({ width: 80, height: 80 });
   expect(await left()).toEqual([40, 160]);
   expect(await page.run(() => document.querySelectorAll("#aids .hit").length)).toBe(0);

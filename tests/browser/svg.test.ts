@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { active, command, fresh, notices, page, pixel, useBrowser } from "./helpers.ts";
 
-useBrowser();
+useBrowser("paths/");
 
 const open = (name: string, text: string) => page.run(async (n, t) => (globalThis as any).webstudio.app.openFiles([new File([t], n, { type: "image/svg+xml" })], "document"), name, text);
 

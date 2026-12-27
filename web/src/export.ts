@@ -15,6 +15,8 @@ export const TYPES = {
   svg: { title: tr("SVG (sharp shapes)"), mime: "image/svg+xml", end: "svg" },
 } as const;
 export type FileType = keyof typeof TYPES;
+export const typesOf = (kind: "layers" | "paths") =>
+  kind === "paths" ? { svg: TYPES.svg, png: TYPES.png } : Object.fromEntries(Object.entries(TYPES).filter(([type]) => type !== "svg")) as typeof TYPES;
 export const WHAT = { image: tr("The whole image"), layers: tr("Each layer as a file"), slices: tr("Each slice as a file"), sheet: tr("All layers side by side") } as const;
 
 export interface Settings {

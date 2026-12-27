@@ -1,1 +1,1 @@
-{ "name": "Layers", "short_name": "Layers", "start_url": "./", "display": "standalone", "background_color": "#35383b", "theme_color": "#232528", "icons": [{ "src": "layers.svg", "sizes": "any", "type": "image/svg+xml" }] }
+{ "name": "PhotoFool", "short_name": "PhotoFool", "start_url": "./", "display": "standalone", "background_color": "#35383b", "theme_color": "#232528", "icons": [{ "src": "layers.svg", "sizes": "any", "type": "image/svg+xml" }] }

@@ -1,6 +1,7 @@
 /** Brush tips, patterns and saved brushes. They stay in the browser, and can be shared as files. */
 import type { App, BrushOptions } from "./app.svelte.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 export interface Tip {
   /** Follows from the content, so it is the same everywhere. */
@@ -67,7 +68,7 @@ export class Brushes {
   constructor(readonly app: App) {
     // Patterns are kept on their own, because they can take much more room.
     for (const key of ["brushes", "patterns"]) try {
-      const text = globalThis.localStorage?.getItem(key);
+      const text = readStore(key);
       if (text) this.#add(text);
     } catch {
       // What is stored cannot be read any more, so there is nothing to offer.
@@ -76,7 +77,7 @@ export class Brushes {
 
   #store(): void {
     try {
-      localStorage.setItem("brushes", this.#text(this.list, this.tips));
+      writeStore("brushes", this.#text(this.list, this.tips));
     } catch {
       this.app.notice(tr("This browser cannot keep the brushes after the page closes. Save them as a file to keep them."), "error");
     }
@@ -84,7 +85,7 @@ export class Brushes {
 
   #storePatterns(): void {
     try {
-      localStorage.setItem("patterns", this.#text([], this.patterns));
+      writeStore("patterns", this.#text([], this.patterns));
     } catch {
       this.app.notice(tr("This browser has no room to keep the pattern after the page closes. A smaller one takes less."), "error");
     }

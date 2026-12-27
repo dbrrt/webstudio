@@ -33,9 +33,7 @@ test("a gradient follows the drag, and a form does the same without a pointer", 
 
 test("a drawn shape stays editable, and is protected from painting", async () => {
   await fresh(200, 100);
-  await set({ color: [0, 0, 200], filled: true, outlined: false, radius: 0 });
-  await tool("Draw box");
-  await drag([20, 20], [80, 60]);
+  await command("layer.add_shape", { x: 20, y: 20, shape: { kind: "rectangle", width: 60, height: 40, fill: [0, 0, 200] } });
   expect(await layer()).toMatchObject({ kind: "pixel", shape: { kind: "rectangle", width: 60, height: 40 } });
   expect(await pixel(50, 40)).toEqual([0, 0, 200, 255]);
   await page.run(() => {

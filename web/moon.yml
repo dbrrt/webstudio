@@ -24,6 +24,7 @@ fileGroups:
     - home/**/*
     - layers/**/*
     - paths/**/*
+    - /docs/**/*
     - '*.ts'
     - fonts-license.txt
     - /package.json

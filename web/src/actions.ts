@@ -3,10 +3,12 @@ import type { App, Field, Question, Values } from "./app.svelte.ts";
 import { START } from "./brushes.svelte.ts";
 import { bend, BENDS, BEND_PARTS } from "./handles.ts";
 import { addText, newShape, toolsOf } from "./tools.ts";
+import { menusOf, type Entry, type Menu } from "./menus.ts";
 import { fromHex, toHex, type Color } from "./color.ts";
 import type { ImageType } from "./images.ts";
 import { LABELS, baseOf, EngineError, type Guide, type Kept, type Layer, type Settings, type Shape, type Style } from "./engine.ts";
 import { chooseLanguage, chosenLanguage, LANGUAGES, named, tr, type Language } from "./i18n.ts";
+import { asset } from "./root.ts";
 
 export interface Action {
   id: string;
@@ -242,8 +244,30 @@ export async function editFilter(app: App, layer: Layer, at: number): Promise<vo
     (v) => ({ id: layer.id, filters: layer.filters.with(at, { ...layer.filters[at]!, filter: { [f.id]: { ...settings(v), ...seed } } }) }));
 }
 
+const PICTURES = "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb,.webstudio,.cube";
+const DRAWINGS = ".svg,.webstudio,image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb";
+const filesOf = (app: App) => (app.kind === "paths" ? DRAWINGS : PICTURES);
+
+function menuIds(items: Entry[], into = new Set<string>()): Set<string> {
+  for (const item of items) {
+    if (item === "-") continue;
+    if ("items" in item) menuIds(item.items, into);
+    else into.add(item.id);
+  }
+  return into;
+}
+
+/** Shared chrome still calls these, even when a product menu leaves them out. */
+export const SHELL = ["new", "open", "undo", "redo", "find", "export", "colors-swap", "rename", "layer-add", "layer-group", "layer-duplicate", "layer-delete", "layer-up", "layer-down", "layer-clip", "mask-add", "mask-toggle", "mask-delete", "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "swatch-add", "swatch-remove"];
+
+function ofProduct(app: App, menus: Menu[], all: Action[]): Action[] {
+  const ids = new Set([...SHELL, ...menus.flatMap((m) => [...menuIds(m.items)])]);
+  for (const tool of toolsOf(app)) ids.add(`tool-${tool.name}`);
+  return all.filter((a) => ids.has(a.id));
+}
+
 export function openPicker(app: App, place: "document" | "layer" | "font" | "recording" | "brush" | "style" | "lookup" | "palette"): void {
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb,.svg,.webstudio,.cube" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: place === "font" ? ".ttf,.otf" : place === "recording" || place === "brush" || place === "style" ? ".json" : place === "lookup" ? ".cube" : place === "palette" ? ".gpl" : filesOf(app) });
   input.onchange = () => void app.openFiles(input.files ?? [], place === "layer" ? "layer" : "document");
   input.click();
 }
@@ -489,7 +513,7 @@ async function playFiles(app: App): Promise<void> {
     { key: "quality", label: tr("Quality of JPEG and WebP (%)"), value: 90, min: 1, max: 100 },
   ], tr("Your files stay as they are. The results are saved as downloads."));
   if (!c) return;
-  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: "image/png,image/jpeg,image/webp,image/avif,image/gif,.tif,.tiff,.psd,.psb,.svg,.webstudio" });
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: filesOf(app) });
   input.onchange = () => void app.recorder.playFiles(c.recording, [...(input.files ?? [])], { type: c.v.type as ImageType, quality: Number(c.v.quality) / 100 }, download);
   input.click();
 }
@@ -586,6 +610,7 @@ export function actions(app: App): Action[] {
   const brush = (color: Color) => ({ layer: id(), target: app.target, color, opacity: app.options.opacity });
   const all: Action[] = [
     { id: "find", title: tr("Find an action"), keys: "Mod+K", run: () => (app.dialog = { kind: "finder" }) },
+    { id: "docs", title: tr("Open the documentation"), run: () => { location.href = asset("docs/"); } },
     { id: "open", title: tr("Open files"), asks: true, keys: "Mod+O", run: () => openPicker(app, "document") },
     { id: "place", title: tr("Add image as layer"), asks: true, needs: "document", run: () => openPicker(app, "layer") },
     { id: "new", title: tr("New document"), asks: true, keys: "Shift+N", run: () => create(app) },
@@ -955,12 +980,13 @@ export function actions(app: App): Action[] {
     })),
     ...toolsOf(app).map((t): Action => ({ id: `tool-${t.name}`, title: tr`Tool: ${t.label}`, ...(t.key ? { keys: t.key.toUpperCase() } : {}), run: () => (app.tool = t.name) })),
   ];
+  const kept = ofProduct(app, menusOf(app.kind), all);
   // The keys are looked up each time, because a person can change them.
-  for (const a of all) {
+  for (const a of kept) {
     const { keys } = a;
     if (!app.shortcuts) continue; // without an application, as in tests
     if (keys) app.shortcuts.start(a.id, keys);
     Object.defineProperty(a, "keys", { get: () => app.shortcuts.of(a.id) });
   }
-  return all;
+  return kept;
 }

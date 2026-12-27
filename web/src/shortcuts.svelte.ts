@@ -2,6 +2,7 @@
 import type { App } from "./app.svelte.ts";
 import { assign, keysOf, type Changed } from "./shortcuts.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 export class Shortcuts {
   /** By action. An empty text means that the action has none. */
@@ -11,7 +12,7 @@ export class Shortcuts {
 
   constructor(readonly app: App) {
     try {
-      const all: unknown = JSON.parse(globalThis.localStorage?.getItem("shortcuts") ?? "{}");
+      const all: unknown = JSON.parse(readStore("shortcuts") ?? "{}");
       if (all && typeof all === "object") this.changed = Object.fromEntries(Object.entries(all).filter(([, v]) => typeof v === "string"));
     } catch {
       // What is stored cannot be read any more.
@@ -41,7 +42,7 @@ export class Shortcuts {
   #store(changed: Changed): void {
     this.changed = changed;
     try {
-      localStorage.setItem("shortcuts", JSON.stringify(changed));
+      writeStore("shortcuts", JSON.stringify(changed));
     } catch {
       this.app.notice(tr("This browser cannot keep the shortcuts after the page closes."), "error");
     }

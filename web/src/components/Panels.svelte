@@ -29,8 +29,10 @@
   <Panel {app} name="history" extra><History {app} {doc} /></Panel>
   <Panel {app} name="color"><ColorPanel {app} /></Panel>
   <Panel {app} name="swatches" extra><Swatches {app} {action} /></Panel>
-  <Panel {app} name="brush"><BrushSettings {app} {action} /></Panel>
-  <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
+  {#if app.kind !== "paths"}
+    <Panel {app} name="brush"><BrushSettings {app} {action} /></Panel>
+    <Panel {app} name="histogram"><Histogram {app} {doc} /></Panel>
+  {/if}
   <Panel {app} name="properties">
     <div class="properties">
       {#if layer}

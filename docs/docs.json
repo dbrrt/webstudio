@@ -1,0 +1,74 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "WebStudio",
+  "description": "Browser apps for pictures and drawings. Files stay on your device.",
+  "theme": "aspen",
+  "version": 2,
+  "colors": {
+    "primary": "#b5550a",
+    "light": "#f0a35e",
+    "dark": "#8a3f08"
+  },
+  "icons": { "library": "lucide" },
+  "logo": {
+    "light": "/logo.svg",
+    "dark": "/logo.svg",
+    "href": "https://dbrrt.github.io/webstudio/"
+  },
+  "favicon": "/favicon.svg",
+  "seo": {
+    "metatags": {
+      "canonical": "https://dbrrt.github.io/webstudio/docs"
+    }
+  },
+  "navbar": {
+    "links": [
+      { "label": "Home", "href": "https://dbrrt.github.io/webstudio/" },
+      { "label": "PhotoFool", "href": "https://dbrrt.github.io/webstudio/layers/" },
+      { "label": "VectorFool", "href": "https://dbrrt.github.io/webstudio/paths/" },
+      { "type": "github", "href": "https://github.com/dbrrt/webstudio" }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/dbrrt/webstudio"
+    }
+  },
+  "navigation": {
+    "products": [
+      {
+        "product": "WebStudio",
+        "description": "The suite and how it is built",
+        "icon": "/logo.svg",
+        "groups": [
+          {
+            "group": "Suite",
+            "pages": ["index", "process/index"]
+          }
+        ]
+      },
+      {
+        "product": "PhotoFool",
+        "description": "Edit pictures in layers",
+        "icon": "/photofool.svg",
+        "groups": [
+          {
+            "group": "PhotoFool",
+            "pages": ["photofool/index", "photofool/layers", "photofool/export"]
+          }
+        ]
+      },
+      {
+        "product": "VectorFool",
+        "description": "Draw shapes and paths",
+        "icon": "/vectorfool.svg",
+        "groups": [
+          {
+            "group": "VectorFool",
+            "pages": ["vectorfool/index", "vectorfool/paths", "vectorfool/export"]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -17,6 +17,7 @@ import type { Point } from "./handles.ts";
 import { around, MAX_ZOOM, MIN_ZOOM, turnBy, wrapped, zoomAt } from "./view.ts";
 import { tr } from "./i18n.ts";
 import { asset } from "./root.ts";
+import { readStore, writeStore } from "./store.ts";
 
 /** The first one is used for new text. */
 const FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"];
@@ -117,9 +118,9 @@ export class App {
   /** The filter used last, with its settings. */
   lastFilter: { id: string; settings: object } | null = null;
   /** Whether new filters stay editable, when they go on the pixels of a layer. */
-  keepFilters = $state(globalThis.localStorage?.getItem("keep-filters") !== "off");
+  keepFilters = $state(readStore("keep-filters") !== "off");
   /** Whether shortcuts that only type a character work. */
-  typedKeys = $state(globalThis.localStorage?.getItem("typed-keys") !== "off");
+  typedKeys = $state(readStore("typed-keys") !== "off");
   /** Which panels are expanded. */
   panels = $state({ navigator: false, info: false, history: false, swatches: false, color: true, brush: false, histogram: false, properties: true, layers: true });
   /** Whether painting goes to the active layer's mask. */
@@ -163,9 +164,9 @@ export class App {
   /** The size of the area that shows the canvas, in pixels of the page. */
   room: Point = $state.raw([0, 0]);
   /** Whether the interface is dark or light. The system decides, unless a person does. */
-  look: Look = $state((globalThis.localStorage?.getItem("look") as Look | null) ?? "system");
+  look: Look = $state((readStore("look") as Look | null) ?? "system");
   /** Which controls the color panel shows. */
-  colorBy = $state(globalThis.localStorage?.getItem("color-by") ?? "rgb");
+  colorBy = $state(readStore("color-by") ?? "rgb");
   /** Where the pointer is over the canvas, in document pixels. */
   pointer: Point | null = $state.raw(null);
   /** Layers chosen together with the active one. */
@@ -430,7 +431,7 @@ export class App {
 
   #remember(key: string, value: boolean | string): void {
     try {
-      localStorage.setItem(key, typeof value === "string" ? value : value ? "on" : "off");
+      writeStore(key, typeof value === "string" ? value : value ? "on" : "off");
     } catch {
       // Without storage the choice lasts until the page closes.
     }
@@ -554,6 +555,10 @@ export class App {
           continue;
         }
         const info = this.engine.probe(bytes);
+        if (this.kind === "layers" && info.format === "svg") {
+          this.notice(tr("This kind of file is not supported."), "error");
+          continue;
+        }
         if (info.format === "native" || info.format === "psd" || info.format === "svg" || info.format === "tiff" || info.format === "gif" || info.bits === 16) {
           const warnings = this.engine.open(bytes, name, place === "document" || !this.doc);
           if (warnings.length) this.notice(tr`Some of ${file.name} could not be kept. ${warnings.join(" ")}`);

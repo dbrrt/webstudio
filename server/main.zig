@@ -13,6 +13,17 @@ const headers_common = [_]bolt.Header{
     .{ .name = "content-security-policy", .value = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
 };
 
+/// OpenMint writes a theme script into each page, and loads its type from Google Fonts.
+const headers_docs = [_]bolt.Header{
+    .{ .name = "cache-control", .value = "no-cache" },
+    .{ .name = "x-content-type-options", .value = "nosniff" },
+    .{ .name = "referrer-policy", .value = "no-referrer" },
+    .{ .name = "content-security-policy", .value = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
+};
+
+threadlocal var redirect_to: [256]u8 = undefined;
+threadlocal var index_path: [256]u8 = undefined;
+
 /// Read once at the start: Bolt may still be sending a body after the handler returns.
 var files: std.StringHashMapUnmanaged([]const u8) = .empty;
 
@@ -71,16 +82,26 @@ fn handle(req: *const bolt.Request, resp: *bolt.Response) void {
     if (folder(req.target)) |name| {
         resp.status = 302;
         resp.headers_len = 0;
-        resp.setHeader("location", if (std.mem.eql(u8, name, "layers")) "layers/" else "paths/") catch {};
+        const location = std.fmt.bufPrint(&redirect_to, "{s}/", .{name}) catch return missing(resp);
+        resp.setHeader("location", location) catch {};
         resp.body = "";
         return;
     }
-    const path = resolve(req.target) orelse return missing(resp);
-    const body = files.get(path) orelse return missing(resp);
+    var path = resolve(req.target) orelse return missing(resp);
+    var body = files.get(path);
+    if (body == null) {
+        const nested = std.fmt.bufPrint(&index_path, "{s}/index.html", .{path}) catch return missing(resp);
+        if (files.get(nested)) |page| {
+            path = nested;
+            body = page;
+        }
+    }
+    const content = body orelse return missing(resp);
     resp.headers_len = 0;
     resp.setHeader("content-type", mime(path)) catch {};
-    for (headers_common) |h| resp.setHeader(h.name, h.value) catch {};
-    resp.body = body;
+    const headers = if (std.mem.startsWith(u8, path, "docs/")) headers_docs else headers_common;
+    for (headers) |h| resp.setHeader(h.name, h.value) catch {};
+    resp.body = content;
 }
 
 fn missing(resp: *bolt.Response) void {
@@ -98,19 +119,21 @@ fn resolve(target: []const u8) ?[]const u8 {
     if (path[path.len - 1] == '/') path = path[0 .. path.len - 1];
     if (path.len == 0) return "index.html";
     var parts = std.mem.splitScalar(u8, path, '/');
-    while (parts.next()) |part| if (part.len == 0 or part[0] == '.') return null;
+    while (parts.next()) |part| if (part.len == 0 or (part[0] == '.' and !std.mem.eql(u8, part, ".well-known"))) return null;
     for (path) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "/._-", c) == null) return null;
     if (std.mem.eql(u8, path, "layers")) return "layers/index.html";
     if (std.mem.eql(u8, path, "paths")) return "paths/index.html";
+    if (std.mem.eql(u8, path, "docs")) return "docs/index.html";
     return path;
 }
 
-/// `/layers` and `/paths` need a trailing slash, so that the page loads files from its folder.
+/// Folder URLs need a trailing slash, so that the page loads files from its folder.
 fn folder(target: []const u8) ?[]const u8 {
     const end = std.mem.indexOfAny(u8, target, "?#") orelse target.len;
     if (end < 2 or target[0] != '/') return null;
     const path = target[1..end];
-    if (std.mem.eql(u8, path, "layers") or std.mem.eql(u8, path, "paths")) return path;
+    if (std.mem.eql(u8, path, "layers") or std.mem.eql(u8, path, "paths") or std.mem.eql(u8, path, "docs")) return path;
+    if (std.mem.startsWith(u8, path, "docs/") and path[path.len - 1] != '/' and std.mem.indexOfScalar(u8, path, '.') == null) return path;
     return null;
 }
 
@@ -119,6 +142,8 @@ fn mime(path: []const u8) []const u8 {
         .{ ".html", "text/html; charset=utf-8" }, .{ ".js", "text/javascript; charset=utf-8" },
         .{ ".css", "text/css; charset=utf-8" },   .{ ".wasm", "application/wasm" },
         .{ ".ttf", "font/ttf" },                 .{ ".svg", "image/svg+xml" },             .{ ".webmanifest", "application/manifest+json" },
+        .{ ".json", "application/json" },        .{ ".txt", "text/plain; charset=utf-8" }, .{ ".md", "text/markdown; charset=utf-8" },
+        .{ ".xml", "application/xml" },
     };
     inline for (types) |t| if (std.mem.endsWith(u8, path, t[0])) return t[1];
     return "application/octet-stream";
@@ -136,6 +161,13 @@ test resolve {
     try t.expectEqualStrings("paths/index.html", resolve("/paths").?);
     try t.expectEqualStrings("paths/index.html", resolve("/paths/").?);
     try t.expectEqualStrings("layers/index.html", resolve("/layers/index.html").?);
+    try t.expectEqualStrings("docs", folder("/docs").?);
+    try t.expectEqualStrings("docs/photofool", folder("/docs/photofool").?);
+    try t.expectEqual(null, folder("/docs/"));
+    try t.expectEqualStrings("docs/index.html", resolve("/docs").?);
+    try t.expectEqualStrings("docs/index.html", resolve("/docs/").?);
+    try t.expectEqualStrings("docs/photofool", resolve("/docs/photofool/").?);
+    try t.expectEqualStrings("docs/.well-known/llms.txt", resolve("/docs/.well-known/llms.txt").?);
     for ([_][]const u8{ "/../x", "/a/../x", "//etc", "/%2e%2e/x", "/.git/config", "x", "", "/a\\b" }) |bad|
         try t.expectEqual(null, resolve(bad));
 }

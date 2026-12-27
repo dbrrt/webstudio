@@ -6,6 +6,7 @@ on:
     paths:
       - engine/**
       - web/**
+      - docs/**
       - build.zig
       - build.zig.zon
       - .zigversion
@@ -44,7 +45,21 @@ jobs:
         run: |
           bun install --frozen-lockfile
           zig build engine
-          bun web/build.ts
+          DOCS_BUILD=0 bun web/build.ts
+
+      - name: Build the docs
+        uses: dbrrt/openmint@v0.1.1
+        with:
+          directory: docs
+          checks: |
+            validate
+            broken-links --check-anchors
+          out: dist/docs
+          base-path: /webstudio/docs
+          version: latest
+
+      - name: Use the docs not-found page
+        run: cp dist/docs/404.html dist/404.html
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

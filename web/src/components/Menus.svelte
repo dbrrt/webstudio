@@ -2,12 +2,12 @@
   import { flushSync } from "svelte";
   import { available, showKeys, type Action } from "../actions.ts";
   import type { App } from "../app.svelte.ts";
-  import { MENUS, PATH_MENUS, type Entry } from "../menus.ts";
+  import { menusOf, type Entry } from "../menus.ts";
   import Icon from "./Icon.svelte";
   import { tr } from "../i18n.ts";
   let { app, action }: { app: App; action: (id: string) => Action } = $props();
 
-  const menus = $derived(app.kind === "paths" ? PATH_MENUS : MENUS);
+  const menus = $derived(menusOf(app.kind));
   let open = $state(-1);
   /** The title of the open submenu. */
   let sub = $state("");

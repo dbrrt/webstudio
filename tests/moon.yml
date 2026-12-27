@@ -43,6 +43,7 @@ tasks:
       - /web/home/**/*
       - /web/layers/**/*
       - /web/paths/**/*
+      - /docs/**/*
       - /web/public/**/*
     options:
       cache: false

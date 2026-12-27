@@ -2,19 +2,22 @@
 import type { App } from "./app.svelte.ts";
 import { readSettings, START, type Settings } from "./export.ts";
 import { tr } from "./i18n.ts";
+import { readStore, writeStore } from "./store.ts";
 
 export interface Preset { name: string; settings: Settings }
 const MOST = 100;
 
 export class Presets {
   list: Preset[] = $state.raw([]);
-  readonly start = START;
+  readonly start: Settings;
   /** The newest settings, for the next export. */
-  last: Settings = START;
+  last: Settings;
 
   constructor(readonly app: App) {
+    this.start = app.kind === "paths" ? { ...START, type: "svg" } : START;
+    this.last = this.start;
     try {
-      const kept: unknown = JSON.parse(globalThis.localStorage?.getItem("export-presets") ?? "[]");
+      const kept: unknown = JSON.parse(readStore("export-presets") ?? "[]");
       if (Array.isArray(kept)) this.list = kept.filter((p) => typeof p?.name === "string" && p.name).slice(0, MOST).map((p) => ({ name: p.name.slice(0, 60), settings: readSettings(p.settings) }));
     } catch {
       // What is stored cannot be read any more.
@@ -24,7 +27,7 @@ export class Presets {
   #set(list: Preset[]): void {
     this.list = list;
     try {
-      localStorage.setItem("export-presets", JSON.stringify(list));
+      writeStore("export-presets", JSON.stringify(list));
     } catch {
       this.app.notice(tr("This browser cannot keep the presets after the page closes."), "error");
     }

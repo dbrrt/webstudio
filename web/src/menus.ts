@@ -31,18 +31,24 @@ const ADJUSTMENTS: Entry[] = [
 
 export const PATH_MENUS: Menu[] = [
   { title: tr("File"), items: list("new", "open", "-", "close", "save", "-", "export", "place") },
-  { title: tr("Edit"), items: list("undo", "redo", "clear-history") },
+  { title: tr("Edit"), items: [
+    ...list("undo", "redo", "clear-history", "-", "colors-swap", "colors-reset", "-"),
+    { title: tr("Swatches"), items: list("swatch-add", "swatch-remove", "swatches-reset", "-", "swatches-open", "swatches-save") },
+  ] },
   { title: tr("Object"), items: [
     ...list("text-add", "shape-add"),
+    { title: tr("Text"), items: [{ id: "text-path", text: tr("Put on path") }, { id: "text-shape", text: tr("Turn into shape") }] },
     { title: tr("Shapes"), items: [{ id: "shape-join", text: tr("Join") }, { id: "shape-subtract", text: tr("Cut out") }, { id: "shape-intersect", text: tr("Overlap only") }, { id: "shape-exclude", text: tr("Without the overlap") }, "-", { id: "shape-path", text: tr("Turn into path") }] },
-    ...list("layer-duplicate", "layer-delete", "-", "rename", "toggle-visible", "-", "layer-group", "layer-out"),
+    ...list("layer-add", "layer-duplicate", "layer-delete", "-", "rename", "toggle-visible", "-", "layer-group", "layer-out", "-", "layer-up", "layer-down"),
   ] },
   { title: tr("View"), items: [...list("zoom-in", "zoom-out", "zoom-fit", "zoom-100", "-"),
     { title: tr("Appearance"), items: [{ id: "look-system", text: tr("Like the system") }, { id: "look-dark", text: tr("Dark") }, { id: "look-light", text: tr("Light") }] },
     { title: tr("Language"), items: [{ id: "language-own", text: tr("Like the browser") }, { id: "language-en", text: "English" }, { id: "language-de", text: "Deutsch" }] },
   ] },
-  { title: tr("Help"), items: list("find") },
+  { title: tr("Help"), items: list("find", "docs") },
 ];
+
+export const menusOf = (kind: "layers" | "paths") => (kind === "paths" ? PATH_MENUS : MENUS);
 
 export const MENUS: Menu[] = [
   { title: tr("File"), items: [
@@ -64,9 +70,8 @@ export const MENUS: Menu[] = [
     ...list("layer-add"),
     { title: tr("New adjustment layer"), items: ADJUSTMENTS },
     { title: tr("New fill layer"), items: [{ id: "add-fill-color", text: tr("Color") }, { id: "add-fill-gradient", text: tr("Gradient") }, { id: "add-fill-pattern", text: tr("Pattern") }] },
-    ...list("text-add", "shape-add"),
-    { title: tr("Text"), items: [{ id: "text-path", text: tr("Put on path") }, { id: "text-shape", text: tr("Turn into shape") }] },
-    { title: tr("Shapes"), items: [{ id: "shape-join", text: tr("Join") }, { id: "shape-subtract", text: tr("Cut out") }, { id: "shape-intersect", text: tr("Overlap only") }, { id: "shape-exclude", text: tr("Without the overlap") }, "-", { id: "shape-path", text: tr("Turn into path") }] },
+    ...list("text-add"),
+    { title: tr("Text"), items: [{ id: "text-shape", text: tr("Turn into shape") }] },
     ...list("layer-duplicate", "selection-copy", "selection-cut", "layer-delete", "-", "rename", "toggle-visible", "-"),
     { title: tr("Layer style"), items: [
       { id: "style-shadow", text: tr("Shadow") }, { id: "style-glow", text: tr("Glow") }, { id: "style-stroke", text: tr("Outline") }, { id: "style-overlay", text: tr("Color overlay") },
@@ -100,5 +105,5 @@ export const MENUS: Menu[] = [
     { title: tr("Language"), items: [{ id: "language-own", text: tr("Like the browser") }, { id: "language-en", text: "English" }, { id: "language-de", text: "Deutsch" }] },
   ] },
   { title: tr("Window"), items: list("panel-navigator", "panel-info", "panel-history", "-", "panel-color", "panel-swatches", "panel-brush", "panel-histogram", "panel-properties", "panel-layers") },
-  { title: tr("Help"), items: list("find") },
+  { title: tr("Help"), items: list("find", "docs") },
 ];

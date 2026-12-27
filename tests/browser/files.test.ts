@@ -100,7 +100,7 @@ test("layers become files with names that differ, and presets keep the settings"
   expect((await look(files["button 2.png"]!, "image/png", [])).size).toEqual([100, 20]);
 
   // The preset is there again after the page was loaded anew.
-  const kept = await page.run(() => JSON.parse(localStorage.getItem("export-presets")!));
+  const kept = await page.run(() => JSON.parse(localStorage.getItem("photofool:export-presets")!));
   expect(kept).toMatchObject([{ name: "Buttons", settings: { type: "png", what: "layers", scale: 200 } }]);
   await open();
   await field("What to export", "image");
@@ -108,7 +108,7 @@ test("layers become files with names that differ, and presets keep the settings"
   await field("Preset", "Buttons");
   expect(await page.run(() => [...document.querySelectorAll<HTMLInputElement>("#export-what, dialog input[type=number]")].map((f) => f.value))).toEqual(["layers", "200"]);
   await page.run(() => [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find((b) => b.textContent === "Delete preset")!.click());
-  expect(await page.run(() => localStorage.getItem("export-presets"))).toBe("[]");
+  expect(await page.run(() => localStorage.getItem("photofool:export-presets"))).toBe("[]");
   // The newest settings are there again.
   await saved();
   await act("export");

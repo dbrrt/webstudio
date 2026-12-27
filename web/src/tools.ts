@@ -40,13 +40,6 @@ export const TOOLS: { name: ToolName; label: string; key?: string; icon: Icon; a
   { name: "pattern", label: tr("Paint pattern"), icon: "pattern" },
   { name: "wipe", label: tr("Erase color"), icon: "wipe" },
   { name: "text", label: tr("Text"), key: "t", icon: "text", apart: true },
-  { name: "box", label: tr("Draw box"), key: "u", icon: "box" },
-  { name: "oval", label: tr("Draw oval"), key: "y", icon: "oval" },
-  { name: "line", label: tr("Draw line"), key: "n", icon: "line" },
-  { name: "sided", label: tr("Draw polygon"), icon: "sided" },
-  { name: "star", label: tr("Draw star"), icon: "star" },
-  { name: "arrow", label: tr("Draw arrow"), icon: "arrow" },
-  { name: "pen", label: tr("Draw path"), icon: "pen" },
   { name: "hand", label: tr("Pan"), key: "h", icon: "hand", apart: true },
   { name: "turn", label: tr("Turn view"), icon: "turn" },
 ];

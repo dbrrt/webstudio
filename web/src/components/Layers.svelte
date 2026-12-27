@@ -69,7 +69,9 @@
   });
   const locks = (l: Layer) => l.lock_alpha || l.lock_pixels || l.lock_position;
 
-  const BUTTONS: [string, Icon][] = [["layer-add", "plus"], ["layer-group", "group"], ["layer-duplicate", "copy"], ["mask-add", "mask"], ["layer-up", "up"], ["layer-down", "down"], ["layer-delete", "trash"]];
+  const BUTTONS: [string, Icon][] = $derived(app.kind === "paths"
+    ? [["layer-add", "plus"], ["layer-group", "group"], ["layer-duplicate", "copy"], ["layer-up", "up"], ["layer-down", "down"], ["layer-delete", "trash"]]
+    : [["layer-add", "plus"], ["layer-group", "group"], ["layer-duplicate", "copy"], ["mask-add", "mask"], ["layer-up", "up"], ["layer-down", "down"], ["layer-delete", "trash"]]);
 </script>
 
 <Panel {app} name="layers">
@@ -88,12 +90,14 @@
           <Slider label={tr("Opacity without effects")} value={layer.fill} min={0} max={1} step={0.01} show={percent} set={(fill, key) => app.follow("layer.set", { id: layer.id, fill }, key)} />
         {/if}
       {/key}
-      <label class="check"><input type="checkbox" checked={layer.clip} disabled={!layer.clip && !available(app, action("layer-clip"))}
-        onchange={(e) => {
-          action("layer-clip").run();
-          // The engine can refuse, and then the box has to follow.
-          e.currentTarget.checked = !!app.layer?.clip;
-        }} />{tr("Clip to layer below")}</label>
+      {#if app.kind !== "paths"}
+        <label class="check"><input type="checkbox" checked={layer.clip} disabled={!layer.clip && !available(app, action("layer-clip"))}
+          onchange={(e) => {
+            action("layer-clip").run();
+            // The engine can refuse, and then the box has to follow.
+            e.currentTarget.checked = !!app.layer?.clip;
+          }} />{tr("Clip to layer below")}</label>
+      {/if}
     </section>
   {/if}
   <div class="find">
@@ -121,13 +125,15 @@
     {#each BUTTONS as [id, name] (id)}
       <IconButton {name} label={action(id).title} disabled={!available(app, action(id))} onclick={action(id).run} />
     {/each}
-    <select aria-label={tr("Add adjustment")} onchange={(e) => {
-      const settings = NEW_ADJUSTMENTS[e.currentTarget.value];
-      e.currentTarget.value = "";
-      if (settings) app.run("layer.add_adjustment", { settings });
-    }}>
-      <option value="">{tr("Adjust")}</option>
-      {#each Object.keys(NEW_ADJUSTMENTS) as k (k)}<option value={k}>{tr(k)}</option>{/each}
-    </select>
+    {#if app.kind !== "paths"}
+      <select aria-label={tr("Add adjustment")} onchange={(e) => {
+        const settings = NEW_ADJUSTMENTS[e.currentTarget.value];
+        e.currentTarget.value = "";
+        if (settings) app.run("layer.add_adjustment", { settings });
+      }}>
+        <option value="">{tr("Adjust")}</option>
+        {#each Object.keys(NEW_ADJUSTMENTS) as k (k)}<option value={k}>{tr(k)}</option>{/each}
+      </select>
+    {/if}
   </footer>
 </Panel>

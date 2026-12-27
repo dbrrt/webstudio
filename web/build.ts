@@ -19,6 +19,7 @@ await cp(join(root, "web/paths/index.html"), join(dist, "paths/index.html"));
 await cp(join(root, "web/paths/paths.svg"), join(dist, "paths/paths.svg"));
 await cp(join(root, "web/paths/paths.webmanifest"), join(dist, "paths/paths.webmanifest"));
 await cp(join(root, "zig-out/bin/engine.wasm"), join(dist, "engine.wasm"));
+await buildDocs();
 
 const built = await Bun.build({
   entrypoints: [join(root, "web/home/home.ts"), join(root, "web/layers/layers.ts"), join(root, "web/paths/paths.ts")],
@@ -34,16 +35,17 @@ await cp(join(root, "node_modules/svelte/LICENSE.md"), join(dist, "licenses.txt"
 await cp(join(root, "web/fonts-license.txt"), join(dist, "fonts/license.txt"));
 
 const files = (await readdir(dist, { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => relative(dist, join(f.parentPath, f.name)).replaceAll("\\", "/")).sort();
+const appFiles = files.filter((f) => !f.startsWith("docs/"));
 const hash = new Bun.CryptoHasher("sha256");
 let size = 0;
-for (const f of files) {
+for (const f of appFiles) {
   const data = await Bun.file(join(dist, f)).bytes();
   hash.update(f).update(data);
   size += Bun.gzipSync(data).length;
 }
 const version = hash.digest("hex").slice(0, 16);
 await Bun.write(join(dist, "sw.js"), `const NAME = "webstudio-${version}";
-const FILES = ${JSON.stringify(["./", "./layers/", "./paths/", ...files.filter((f) => f !== "index.html" && f !== "layers/index.html" && f !== "paths/index.html")])};
+const FILES = ${JSON.stringify(["./", "./layers/", "./paths/", ...appFiles.filter((f) => f !== "index.html" && f !== "layers/index.html" && f !== "paths/index.html")])};
 addEventListener("install", (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => skipWaiting())));
 addEventListener("activate", (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k.startsWith("webstudio-") && k !== NAME).map((k) => caches.delete(k)))).then(() => clients.claim())));
 addEventListener("fetch", (e) => {
@@ -54,3 +56,13 @@ addEventListener("fetch", (e) => {
 const budget = 5 * 1024 * 1024;
 console.log(`Built ${files.length + 1} files, ${(size / 1024).toFixed(0)} KB compressed`);
 if (size > budget) throw new Error("The compressed download is over the 5 MB budget");
+
+async function buildDocs(): Promise<void> {
+  if (process.env.DOCS_BUILD === "0") return;
+  const omint = process.env.OMINT ?? Bun.which("omint") ?? Bun.which("openmint");
+  if (!omint) throw new Error("OpenMint is needed to build the docs. Install omint, or set OMINT to its path.");
+  const out = join(dist, "docs");
+  const base = process.env.DOCS_BASE ?? "/docs";
+  const built = Bun.spawnSync([omint, "build", join(root, "docs"), "--out", out, "--base-path", base], { stdout: "inherit", stderr: "inherit" });
+  if (built.exitCode) throw new Error("The documentation did not build");
+}

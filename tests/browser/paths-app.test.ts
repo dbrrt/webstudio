@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { active, command, fresh, page, pixel, tool, useBrowser } from "./helpers.ts";
+import { active, command, fresh, notices, page, pixel, tool, useBrowser } from "./helpers.ts";
 
 useBrowser("paths/");
 
@@ -87,4 +87,35 @@ test("a Layers file opens in Paths", async () => {
   });
   expect(opened).toEqual({ width: 80, height: 60, shapes: 1 });
   expect(await pixel(20, 20)).toEqual([10, 20, 30, 255]);
+});
+
+test("text stands on the path of a shape, and turns into a shape", async () => {
+  await fresh(300, 300, [255, 255, 255]);
+  await options({ color: [0, 0, 0], textSize: 30, filled: true, outlined: false });
+  await tool("Ellipse");
+  await page.drag([[50, 50], [100, 100], [250, 250]]);
+  const shape = await layer();
+  await tool("Type");
+  await page.drag([[20, 20]]);
+  await page.wait("the text field", () => document.activeElement?.tagName === "TEXTAREA");
+  await page.run(() => {
+    const area = document.activeElement as HTMLTextAreaElement;
+    area.setRangeText("Round and round it goes", area.selectionStart, area.selectionEnd, "end");
+    area.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
+  const text = await layer();
+  await act("text-path");
+  expect(await notices()).toContain("Choose a text layer and a layer with a shape first");
+  await page.run((id) => (globalThis as any).webstudio.app.choose(id, true), shape.id);
+  await act("text-path");
+  expect((await layer()).id).toBe(text.id);
+  expect((await layer()).text.path).toHaveLength(1);
+  await act("text-shape");
+  const drawn = await layer();
+  expect(drawn.text).toBeNull();
+  expect(drawn.shape).toMatchObject({ kind: "path", fill: [0, 0, 0] });
+  expect(drawn.shape.outlines.length).toBeGreaterThan(19);
+  await command("history.undo");
+  expect((await layer()).text.text).toBe("Round and round it goes");
+  expect(await pixel(150, 150)).toEqual([0, 0, 0, 255]);
 });
