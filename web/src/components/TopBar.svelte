@@ -10,7 +10,7 @@
 </script>
 
 <header id="top">
-  <ProductSwitch kind={app.kind} />
+  <ProductSwitch kind={app.kind} {app} />
   <Menus {app} {action} />
   <IconButton name="undo" label={app.doc?.undo ? tr`Undo: ${app.doc.undo}` : tr("Undo")} disabled={!app.doc?.undo} onclick={action("undo").run} />
   <IconButton name="redo" label={app.doc?.redo ? tr`Redo: ${app.doc.redo}` : tr("Redo")} disabled={!app.doc?.redo} onclick={action("redo").run} />

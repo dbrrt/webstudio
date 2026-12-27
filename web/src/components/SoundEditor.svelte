@@ -14,6 +14,7 @@
   let timeline = $state<HTMLElement>();
   let px = $state(0.01);
   let trackId = $state<number | null>(null);
+  let drag = $state<{ id: number; x: number; start: number; track: number } | null>(null);
   const time = $derived(format(app.state.playhead, app.state.rate));
   const length = $derived(format(app.state.length, app.state.rate));
   const selected = $derived(app.state.clips.find((c) => c.id === app.selected) ?? null);
@@ -36,12 +37,20 @@
     return `${["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][pitch % 12]}${Math.floor(pitch / 12) - 1}`;
   }
 
-  function wave(source: number, clipWidth: number): string {
+  function wave(source: number, clipWidth: number, mid: number): string {
     const n = Math.max(8, Math.floor(clipWidth));
     const peaks = app.engine.peaks(source, n);
-    const up = [...peaks].map((p, i) => `${i},${18 - p * 15}`);
-    const down = [...peaks].map((p, i) => `${i},${18 + p * 15}`).reverse();
+    const up = [...peaks].map((p, i) => `${i},${mid - p * 14}`);
+    const down = [...peaks].map((p, i) => `${i},${mid + p * 14}`).reverse();
     return [...up, ...down].join(" ");
+  }
+
+  function stereo(source: number): boolean {
+    return (app.state.sources.find((s) => s.id === source)?.channels ?? 1) > 1;
+  }
+
+  function trackIndex(id: number): number {
+    return Math.max(0, app.state.tracks.findIndex((t) => t.id === id));
   }
 
   function sourceName(id: number): string {
@@ -106,6 +115,37 @@
 
   function sync(from: HTMLElement, to: HTMLElement | undefined) {
     if (to && to.scrollTop !== from.scrollTop) to.scrollTop = from.scrollTop;
+  }
+
+  function startDrag(e: PointerEvent, clip: { id: number; start: number; track: number }) {
+    e.stopPropagation();
+    app.selected = clip.id;
+    trackId = clip.track;
+    drag = { id: clip.id, x: e.clientX, start: clip.start, track: clip.track };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function moveDrag(e: PointerEvent) {
+    if (!drag) return;
+    const next = Math.max(0, Math.round(drag.start + (e.clientX - drag.x) / px));
+    const clip = app.state.clips.find((c) => c.id === drag!.id);
+    if (clip) clip.start = next;
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    const clip = app.state.clips.find((c) => c.id === drag!.id);
+    const start = clip?.start ?? drag.start;
+    const id = drag.id;
+    const moved = start !== drag.start;
+    drag = null;
+    app.refresh();
+    if (moved) app.run("clip.move", { id, start });
+  }
+
+  function setInsert(trackId: number, slot: number, plugin: string) {
+    if (plugin) app.run("mix.insert", { track: trackId, plugin, slot });
+    else app.run("mix.clear", { track: trackId, slot });
   }
 
   function onKey(e: KeyboardEvent) {
@@ -198,10 +238,11 @@
           <strong>{tr("Files")}</strong>
           <IconButton name="plus" label={tr("Import audio")} onclick={() => file.click()} />
         </div>
+        <div class="file-head"><span>{tr("Name")}</span><span>{tr("Duration")}</span></div>
         {#each app.state.sources as source (source.id)}
           <button type="button" class="file" onclick={() => place(source.id)}>
             <b>{source.name}</b>
-            <small>{source.channels === 1 ? tr("Mono") : tr("Stereo")} · {source.rate}</small>
+            <small>{source.channels === 1 ? tr("Mono") : tr("Stereo")} · {format(source.frames, source.rate)}</small>
           </button>
         {:else}
           <p class="note">{tr("No files in this session.")}</p>
@@ -222,6 +263,21 @@
             {/if}
             <button type="button" onclick={() => { app.run("track.remove", { id: track.id }); trackId = null; app.selected = null; }}>{tr("Remove track")}</button>
           </div>
+          <div class="props">
+            <strong>{tr("Effects")}</strong>
+            {#each [0, 1, 2, 3] as slot (slot)}
+              <label>{tr("Insert")} {slot + 1}
+                <select value={track.inserts[slot]?.kind ?? ""} onchange={(e) => setInsert(track.id, slot, e.currentTarget.value)}>
+                  <option value="">{tr("None")}</option>
+                  <option value="gain">{tr("Gain")}</option>
+                  <option value="tone">{tr("Tone")}</option>
+                  <option value="squeeze">{tr("Squeeze")}</option>
+                  <option value="echo">{tr("Echo")}</option>
+                  <option value="room">{tr("Room")}</option>
+                </select>
+              </label>
+            {/each}
+          </div>
         {/if}
       </aside>
 
@@ -229,7 +285,7 @@
         <section id="editor">
           <button type="button" class="navigator" aria-label={tr("Seek")} onclick={(e) => seekRatio(e, e.currentTarget)}>
             {#each app.state.clips as clip (clip.id)}
-              <i style="left:{(clip.start / span) * 100}%;width:{Math.max(0.4, (clip.length / span) * 100)}%"></i>
+              <i style="left:{(clip.start / span) * 100}%;width:{Math.max(0.4, (clip.length / span) * 100)}%;top:{4 + (trackIndex(clip.track) % 4) * 5}px;background:{hues[trackIndex(clip.track) % hues.length]}"></i>
             {/each}
             <b style="left:{(app.state.playhead / span) * 100}%"></b>
           </button>
@@ -271,11 +327,19 @@
                   {#if item.kind === "audio"}
                     {#each app.state.clips.filter((c) => c.track === item.id) as clip (clip.id)}
                       <button type="button" class={["clip", { on: app.selected === clip.id }]} style="left:{clip.start * px}px;width:{Math.max(24, clip.length * px)}px"
-                        onclick={(e) => { e.stopPropagation(); app.selected = clip.id; trackId = item.id; }} aria-label={sourceName(clip.source)}>
+                        onclick={(e) => { e.stopPropagation(); app.selected = clip.id; trackId = clip.track; }}
+                        onpointerdown={(e) => startDrag(e, clip)} onpointermove={moveDrag} onpointerup={endDrag} aria-label={sourceName(clip.source)}>
                         <em>{sourceName(clip.source)}</em>
-                        <svg viewBox="0 0 {Math.max(8, Math.floor(clip.length * px))} 36" preserveAspectRatio="none">
-                          <polygon points={wave(clip.source, clip.length * px)} />
-                        </svg>
+                        {#if stereo(clip.source)}
+                          <svg viewBox="0 0 {Math.max(8, Math.floor(clip.length * px))} 64" preserveAspectRatio="none">
+                            <polygon points={wave(clip.source, clip.length * px, 16)} />
+                            <polygon points={wave(clip.source, clip.length * px, 48)} />
+                          </svg>
+                        {:else}
+                          <svg viewBox="0 0 {Math.max(8, Math.floor(clip.length * px))} 64" preserveAspectRatio="none">
+                            <polygon points={wave(clip.source, clip.length * px, 32)} />
+                          </svg>
+                        {/if}
                       </button>
                     {/each}
                   {:else}
@@ -288,7 +352,7 @@
               <i class="playhead" style="left:{app.state.playhead * px}px"></i>
             </div>
           </div>
-          {#if keys}
+          {#if keys && track?.kind === "instrument"}
             <section id="roll" aria-label={tr("Note roll")}>
               <div class="keys">
                 {#each pitches as pitch (pitch)}
@@ -318,7 +382,7 @@
               <strong>{item.name}</strong>
               <small>{item.kind === "audio" ? tr("Audio") : tr("Instrument")}</small>
               <label>{tr("Insert")}
-                <select onchange={(e) => { const v = e.currentTarget.value; if (v) app.run("mix.insert", { track: item.id, plugin: v, slot: 0 }); }}>
+                <select value={item.inserts[0]?.kind ?? ""} onchange={(e) => setInsert(item.id, 0, e.currentTarget.value)}>
                   <option value="">{tr("None")}</option>
                   <option value="gain">{tr("Gain")}</option>
                   <option value="tone">{tr("Tone")}</option>
@@ -350,12 +414,18 @@
 
   <footer id="transport">
     <IconButton name="skip" label={tr("Return")} onclick={() => { app.stop(); app.run("transport.seek", { at: 0 }); }} />
-    <button type="button" class="icon play" title={app.state.playing ? tr("Stop") : tr("Play")} aria-label={app.state.playing ? tr("Stop") : tr("Play")}
-      onclick={() => app.state.playing ? app.stop() : app.play()}>
-      <Icon name={app.state.playing ? "stop" : "play"} />
+    <button type="button" class="icon play" title={tr("Play")} aria-label={tr("Play")} disabled={app.state.playing} onclick={() => app.play()}>
+      <Icon name="play" />
+    </button>
+    <button type="button" class="icon" title={tr("Stop")} aria-label={tr("Stop")} onclick={() => app.stop()}>
+      <Icon name="stop" />
     </button>
     <button type="button" class={{ recording: app.recording }} onclick={() => app.record()}>{app.recording ? tr("Stop recording") : tr("Record")}</button>
     <span class="time" aria-label={tr("Playhead")}>{time}</span>
+    <div class="meters" aria-label={tr("Meters")}>
+      <i style="height:{Math.round(app.meter[0]! * 100)}%"></i>
+      <i style="height:{Math.round(app.meter[1]! * 100)}%"></i>
+    </div>
     <span class="note">{app.state.tracks.length === 1 ? tr("1 track") : tr`${app.state.tracks.length} tracks`}</span>
     {#if app.state.playing}<span class="note">{tr("Playing")}</span>{/if}
     {#if app.notice}<span class="bad" role="alert">{app.notice}</span>{/if}

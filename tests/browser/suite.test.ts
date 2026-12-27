@@ -15,14 +15,16 @@ test("the home screen lists PhotoFool, VectorFool, and SoundFool, and each tile 
   await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="layers/"]')!.click());
   await page.wait("PhotoFool", () => document.title === "PhotoFool" && !!document.querySelector("#tools button"));
   expect(await page.run(() => document.title)).toBe("PhotoFool");
-  expect(await page.run(() => document.querySelector("#top .brand")!.textContent)).toContain("WebStudio");
+  expect(await page.run(() => document.querySelector("#top .brand")!.textContent)).toContain("Pan");
   expect(await page.run(() => !!document.querySelector('#tools button[aria-label="Paint"]'))).toBe(true);
+  await page.run(() => document.querySelector<HTMLButtonElement>('#tools button[aria-label="Paint"]')!.click());
+  expect(await page.run(() => document.querySelector("#top .brand")!.textContent)).toContain("Paint");
 
   await page.open(server.url);
   await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="paths/"]')!.click());
   await page.wait("VectorFool", () => document.title === "VectorFool" && !!document.querySelector("#tools button"));
   expect(await page.run(() => document.title)).toBe("VectorFool");
-  expect(await page.run(() => document.querySelector("#top .brand")!.textContent)).toContain("WebStudio");
+  expect(await page.run(() => document.querySelector("#top .brand")!.textContent)).toContain("Selection");
   expect(await page.run(() => [...document.querySelectorAll("#tools button[aria-pressed]")].map((b) => b.getAttribute("aria-label")))).toEqual([
     "Selection", "Direct Selection", "Pen", "Rectangle", "Ellipse", "Polygon", "Star", "Line", "Type", "Hand",
   ]);
@@ -32,7 +34,7 @@ test("the home screen lists PhotoFool, VectorFool, and SoundFool, and each tile 
   await page.run(() => document.querySelector<HTMLAnchorElement>('#apps a[href="sound/"]')!.click());
   await page.wait("SoundFool", () => document.title === "SoundFool" && !!document.querySelector("#sound"));
   expect(await page.run(() => document.title)).toBe("SoundFool");
-  expect(await page.run(() => document.querySelector("#top .brand, #sound #products > button")!.textContent)).toContain("WebStudio");
+  expect(await page.run(() => document.querySelector("#top .brand, #sound #products > button")!.textContent)).toContain("SoundFool");
   expect(await page.run(() => !!document.querySelector('#sound button'))).toBe(true);
 });
 
@@ -61,9 +63,9 @@ test("the WebStudio logo opens a menu of PhotoFool, VectorFool, and SoundFool", 
   expect(await page.run(() => {
     const top = document.querySelector("#top")!;
     const first = top.firstElementChild as HTMLElement;
-    return first.id === "products" && !!first.querySelector("button img");
+    return first.id === "products" && !!first.querySelector("button .tool svg, button img");
   })).toBe(true);
-  expect(await page.run(() => document.querySelector("#products > button")!.textContent)).toContain("WebStudio");
+  expect(await page.run(() => document.querySelector("#products > button")!.textContent)).toContain("Pan");
   await page.run(() => document.querySelector<HTMLButtonElement>("#products > button")!.click());
   const items = await page.run(() => [...document.querySelectorAll("#products [role=menuitem]")].map((a) => ({
     name: a.textContent?.replace(/\s+/g, " ").trim(),

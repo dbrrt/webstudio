@@ -1,2 +1,19 @@
-# Pictures used by the README, not by this site.
-*.png
+# Old README gallery pictures, not used by this site.
+/editor.png
+/curves.png
+/path.png
+/style.png
+/filter.png
+/select.png
+/text.png
+/combine.png
+/bend.png
+/transform.png
+/mask.png
+/mirror.png
+/slices.png
+/guides.png
+/export.png
+/find.png
+/light.png
+/german.png

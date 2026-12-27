@@ -18,6 +18,7 @@ export class SoundApp {
   #timer = 0;
   #playing = false;
   recording = $state(false);
+  meter = $state([0, 0]);
   #record: { stream: MediaStream; ctx: AudioContext; chunks: Float32Array[] } | null = null;
 
   constructor(engine: SoundEngine) {
@@ -108,6 +109,13 @@ export class SoundApp {
         src.connect(this.#ctx.destination);
         src.start(this.#next);
         this.#next += frames / this.state.rate;
+        let leftPeak = 0;
+        let rightPeak = 0;
+        for (let i = 0; i < frames; i++) {
+          leftPeak = Math.max(leftPeak, Math.abs(left[i]!));
+          rightPeak = Math.max(rightPeak, Math.abs(right[i]!));
+        }
+        this.meter = [Math.max(leftPeak, this.meter[0]! * 0.86), Math.max(rightPeak, this.meter[1]! * 0.86)];
       }
       this.refresh();
       if (this.state.playhead >= this.state.length) this.stop();
@@ -120,6 +128,7 @@ export class SoundApp {
     this.#playing = false;
     cancelAnimationFrame(this.#timer);
     this.engine.run("transport.stop");
+    this.meter = [0, 0];
     this.refresh();
   }
 

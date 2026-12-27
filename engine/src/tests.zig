@@ -3010,6 +3010,28 @@ test "running out of memory changes nothing" {
     try t.expect(fail_at > 5);
 }
 
+test "documents can change places" {
+    var s: Session = .{ .gpa = gpa };
+    defer s.deinit();
+    try run(&s, "document.create", .{ .width = 8, .height = 8, .name = "A" });
+    try run(&s, "document.create", .{ .width = 8, .height = 8, .name = "B" });
+    try run(&s, "document.create", .{ .width = 8, .height = 8, .name = "C" });
+    const a = s.docs.items[0].id;
+    const b = s.docs.items[1].id;
+    const c = s.docs.items[2].id;
+    try t.expectEqual(c, s.docs.items[s.active].id);
+    try run(&s, "document.order", .{ .id = a, .to = 2 });
+    try t.expectEqualSlices(u32, &.{ b, c, a }, &.{ s.docs.items[0].id, s.docs.items[1].id, s.docs.items[2].id });
+    try t.expectEqual(c, s.docs.items[s.active].id);
+    try run(&s, "document.order", .{ .id = a, .to = 0 });
+    try t.expectEqualSlices(u32, &.{ a, b, c }, &.{ s.docs.items[0].id, s.docs.items[1].id, s.docs.items[2].id });
+    try t.expectEqual(c, s.docs.items[s.active].id);
+    try run(&s, "document.activate", .{ .id = a });
+    try run(&s, "document.order", .{ .id = a, .to = 1 });
+    try t.expectEqual(a, s.docs.items[s.active].id);
+    try t.expectError(error.NoDocument, run(&s, "document.order", .{ .id = a, .to = 9 }));
+}
+
 const Psd = struct {
     out: std.ArrayList(u8) = .empty,
 

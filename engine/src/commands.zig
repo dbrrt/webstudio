@@ -27,6 +27,7 @@ const transform = @import("transform.zig");
 
 const None = struct {};
 const Id = struct { id: u32 };
+const Place = struct { id: u32, to: u32 };
 
 /// Adjustment settings as they appear in commands and files. Only curves are written differently there.
 pub const Settings = blk: {
@@ -163,6 +164,7 @@ fn command(comptime name: []const u8, comptime title: []const u8, comptime func:
 const registry = .{
     command("document.create", "New document", createDocument),
     command("document.activate", "Switch document", activateDocument),
+    command("document.order", "Move document", orderDocument),
     command("document.close", "Close document", closeDocument),
     command("document.crop", "Crop", crop),
     command("document.crop_to_selection", "Crop to selection", cropToSelection),
@@ -363,6 +365,10 @@ fn createDocument(gpa: Allocator, s: *Session, p: NewDocument) doc.Error!void {
 
 fn activateDocument(_: Allocator, s: *Session, p: Id) doc.Error!void {
     try s.activate(p.id);
+}
+
+fn orderDocument(_: Allocator, s: *Session, p: Place) doc.Error!void {
+    try s.order(p.id, p.to);
 }
 
 fn closeDocument(_: Allocator, s: *Session, p: Id) doc.Error!void {

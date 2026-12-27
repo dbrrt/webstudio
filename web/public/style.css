@@ -56,7 +56,9 @@ input[type="color"] { width: 36px; height: 28px; padding: 2px; border: 1px solid
 #products { position: relative; z-index: 12; }
 #products > button.brand { display: flex; align-items: center; gap: 6px; min-height: 28px; margin-inline: 0 8px; padding: 2px 8px; border-color: transparent; background: none; font-weight: 600; }
 #products > button.brand img, #products [role="menu"] img { width: 18px; height: 18px; border-radius: 4px; }
-#products > button.brand svg { width: 12px; height: 12px; opacity: 0.7; }
+#products > button.brand .tool { display: flex; }
+#products > button.brand .tool svg { width: 18px; height: 18px; opacity: 1; }
+#products > button.brand > svg { width: 12px; height: 12px; opacity: 0.7; }
 #products [role="menu"] { min-width: 180px; }
 #products [role="menu"] a { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; color: inherit; text-decoration: none; }
 #products [role="menu"] a:is(:hover, :focus-visible), #products [role="menu"] a[aria-current="page"] { background: var(--raised); }
@@ -89,8 +91,10 @@ input[type="color"] { width: 36px; height: 28px; padding: 2px; border: 1px solid
 [role="menu"] hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
 
 #tabs { grid-area: tabs; display: flex; gap: 2px; padding: 3px 4px 0; overflow-x: auto; border-bottom: 1px solid var(--line); }
-.tab { display: flex; flex: none; border-radius: 5px 5px 0 0; color: var(--quiet); }
+.tab { display: flex; flex: none; border-radius: 5px 5px 0 0; color: var(--quiet); cursor: grab; }
 .tab.active { background: var(--raised); color: var(--ink); }
+.tab.dragging { opacity: 0.5; }
+.tab.over { box-shadow: inset 2px 0 0 var(--accent); }
 .tab > button:first-child { background: none; border-color: transparent; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 2px; }
 
 main { grid-area: main; position: relative; overflow: hidden; min-width: 0; min-height: 0; background: var(--workspace); }
@@ -260,11 +264,12 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 #sound .session-name { color: var(--quiet); margin-inline-end: 6px; }
 #sound button.recording { border-color: var(--bad); color: var(--bad); }
 #sound #start { position: relative; inset: auto; min-height: 0; }
-#sound #workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
+#sound #workspace { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 0; }
 #sound #files { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
 #sound .panel-head { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 #sound .panel-head strong { flex: 1; }
-#sound #files .file { display: grid; width: calc(100% - 12px); margin: 6px; padding: 6px 8px; text-align: start; }
+#sound .file-head { display: flex; justify-content: space-between; padding: 6px 10px 0; color: var(--quiet); font-size: 11px; }
+#sound #files .file { display: grid; width: calc(100% - 12px); margin: 4px 6px; padding: 6px 8px; text-align: start; }
 #sound #files .file small, #sound #mixer small, #sound .row label { color: var(--quiet); font-size: 12px; }
 #sound #files .note { padding: 10px; }
 #sound .props { display: grid; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
@@ -272,18 +277,18 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 #sound .props input { width: 100%; }
 #sound #editor { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 #sound .navigator { position: relative; display: block; width: 100%; height: 28px; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
-#sound .navigator i { position: absolute; top: 8px; height: 12px; background: var(--accent); opacity: 0.7; }
+#sound .navigator i { position: absolute; height: 4px; opacity: 0.9; }
 #sound .navigator b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); }
 #sound .tools { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
-#sound #arrange { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 0; }
+#sound #arrange { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 0; }
 #sound .headers { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
-#sound .row { display: grid; gap: 3px; height: 112px; padding: 5px 8px; border-bottom: 1px solid var(--line); overflow: hidden; }
+#sound .row { display: grid; gap: 2px; height: 92px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; }
 #sound .row.head { height: 28px; align-content: center; color: var(--quiet); }
 #sound .row.on { background: var(--raised); }
 #sound .pick { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0; border-color: transparent; background: none; text-align: start; }
 #sound .pick b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sound .msr { display: flex; gap: 4px; }
-#sound .row label { display: grid; grid-template-columns: 58px minmax(0, 1fr) 36px; align-items: center; gap: 6px; }
+#sound .row label { display: grid; grid-template-columns: 54px minmax(0, 1fr) 32px; align-items: center; gap: 4px; min-height: 18px; }
 #sound .row output { font-variant-numeric: tabular-nums; text-align: end; }
 #sound .pip { width: 8px; height: 16px; border-radius: 2px; background: var(--hue, var(--accent)); }
 #sound .tiny { min-height: 22px; padding: 0 7px; }
@@ -292,8 +297,8 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 #sound .ruler { position: sticky; top: 0; z-index: 2; display: block; height: 28px; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
 #sound .seek { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 #sound .ruler span { position: absolute; top: 6px; padding-inline-start: 4px; color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; border-inline-start: 1px solid var(--line); }
-#sound .lane { position: relative; height: 112px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 calc(var(--beat) - 1px), color-mix(in srgb, var(--line) 55%, transparent) calc(var(--beat) - 1px) var(--beat)), color-mix(in srgb, var(--hue) 18%, var(--workspace)); }
-#sound .clip { position: absolute; top: 6px; height: 100px; padding: 0; overflow: hidden; background: color-mix(in srgb, var(--hue) 72%, #111); border-color: color-mix(in srgb, var(--hue) 70%, #fff); border-radius: 3px; }
+#sound .lane { position: relative; height: 92px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 calc(var(--beat) - 1px), color-mix(in srgb, var(--line) 55%, transparent) calc(var(--beat) - 1px) var(--beat)), color-mix(in srgb, var(--hue) 18%, var(--workspace)); }
+#sound .clip { position: absolute; top: 4px; height: 84px; padding: 0; overflow: hidden; background: color-mix(in srgb, var(--hue) 72%, #111); border-color: color-mix(in srgb, var(--hue) 70%, #fff); border-radius: 3px; cursor: grab; touch-action: none; }
 #sound .clip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 #sound .clip em { position: absolute; top: 3px; left: 6px; z-index: 1; font-style: normal; font-size: 11px; color: #f4f7f2; text-shadow: 0 0 4px #000; }
 #sound .clip svg { display: block; width: 100%; height: 100%; fill: color-mix(in srgb, #fff 55%, var(--hue)); stroke: none; }
@@ -321,6 +326,8 @@ dialog:has(> .shortcuts) { width: min(600px, calc(100vw - 32px)); max-width: non
 #sound #transport .play svg, #sound #transport .icon svg { fill: currentColor; stroke: none; }
 #sound #transport .time { font-size: 18px; }
 #sound #transport .bad { color: var(--bad); }
+#sound .meters { display: flex; align-items: end; gap: 3px; width: 18px; height: 28px; padding: 2px; background: #111; border: 1px solid var(--line); }
+#sound .meters i { flex: 1; background: var(--accent); min-height: 1px; }
 :root[data-look="light"] #sound .clip em { color: #1e2124; text-shadow: none; }
 :root[data-look="light"] #sound #roll .key.black { background: #3a3e42; color: #f6f7f8; }
 :root[data-look="light"] #sound #roll .step.black { background: #d5d8dc; }

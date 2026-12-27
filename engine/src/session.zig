@@ -225,6 +225,28 @@ pub const Session = struct {
         return error.NoDocument;
     }
 
+    /// Moves a document to `to`, which is its place after the move.
+    pub fn order(s: *Session, id: u32, to: usize) !void {
+        try s.idle();
+        if (to >= s.docs.items.len) return error.NoDocument;
+        var from: usize = 0;
+        var found = false;
+        for (s.docs.items, 0..) |o, i| if (o.id == id) {
+            from = i;
+            found = true;
+            break;
+        };
+        if (!found) return error.NoDocument;
+        if (from == to) return;
+        const active_id = s.docs.items[s.active].id;
+        const item = s.docs.orderedRemove(from);
+        try s.docs.insert(s.gpa, to, item);
+        for (s.docs.items, 0..) |o, i| if (o.id == active_id) {
+            s.active = i;
+            break;
+        };
+    }
+
     /// Records a changed copy as the newest state. Takes ownership of `d`, also on failure.
     pub fn commit(s: *Session, d: Document, label: []const u8, coalesce: u64) !void {
         var owned = d;

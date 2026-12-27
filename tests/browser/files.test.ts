@@ -359,3 +359,25 @@ test("colors of files with a profile are the known ones, wherever they are decod
     expect(worst).toBeLessThanOrEqual(most);
   }
 });
+
+test("a document tab can be dragged to another place", async () => {
+  await fresh(20, 16, [255, 255, 255]);
+  await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    app.run("document.create", { width: 20, height: 16, background: [0, 0, 0], name: "Second" });
+    app.run("document.create", { width: 20, height: 16, background: [40, 80, 120], name: "Third" });
+  });
+  expect(await page.run(() => [...document.querySelectorAll("#tabs .tab > button:first-child")].map((b) => b.textContent?.replace(" •", "").trim()))).toEqual(["Test", "Second", "Third"]);
+  const boxes = await page.run(() => [...document.querySelectorAll("#tabs .tab > button:first-child")].map((b) => {
+    const r = b.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2] as [number, number];
+  }));
+  await page.run((from, to) => {
+    const start = document.querySelectorAll<HTMLElement>("#tabs .tab > button:first-child")[0]!;
+    start.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: from[0], clientY: from[1], pointerId: 1 }));
+    start.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, clientX: to[0], clientY: to[1], pointerId: 1 }));
+    start.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: to[0], clientY: to[1], pointerId: 1 }));
+  }, boxes[0]!, boxes[2]!);
+  expect(await page.run(() => [...document.querySelectorAll("#tabs .tab > button:first-child")].map((b) => b.textContent?.replace(" •", "").trim()))).toEqual(["Second", "Third", "Test"]);
+  expect(await page.run(() => document.querySelector("#tabs .tab.active > button")!.textContent?.replace(" •", "").trim())).toBe("Test");
+});

@@ -1,13 +1,16 @@
 <script lang="ts">
   import { flushSync } from "svelte";
-  import type { ProductKind as Kind } from "../app.svelte.ts";
+  import type { App, ProductKind as Kind } from "../app.svelte.ts";
   import { tr } from "../i18n.ts";
   import { DOCS, PRODUCTS, SUITE, href, iconHref } from "../products.ts";
+  import { toolsOf } from "../tools.ts";
   import Icon from "./Icon.svelte";
 
-  let { kind = "home" }: { kind?: Kind | "home" } = $props();
+  let { kind = "home", app }: { kind?: Kind | "home"; app?: App } = $props();
   let open = $state(false);
   let box: HTMLElement;
+  const tool = $derived(app && toolsOf(app).find((t) => t.name === app.tool));
+  const name = $derived(tool?.label ?? (kind === "sound" ? "SoundFool" : "WebStudio"));
 
   const items = $derived([
     { name: SUITE.name, href: href(SUITE.path, kind), icon: iconHref(SUITE.icon, kind), current: kind === "home" },
@@ -43,8 +46,12 @@
 <div id="products" bind:this={box}>
   <button type="button" class={["brand", { logo: kind === "home" }]} aria-haspopup="menu" aria-expanded={open} aria-label={tr("Choose a product")}
     onclick={() => show(!open)} onkeydown={key}>
-    <img src={iconHref(SUITE.icon, kind)} alt="" width={kind === "home" ? 48 : 18} height={kind === "home" ? 48 : 18} />
-    {#if kind !== "home"}<span>WebStudio</span>{/if}
+    {#if tool}
+      <span class="tool"><Icon name={tool.icon} /></span>
+    {:else}
+      <img src={iconHref(SUITE.icon, kind)} alt="" width={kind === "home" ? 48 : 18} height={kind === "home" ? 48 : 18} />
+    {/if}
+    {#if kind !== "home"}<span>{name}</span>{/if}
     <Icon name="down" />
   </button>
   {#if open}

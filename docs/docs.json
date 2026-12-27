@@ -55,7 +55,19 @@
         "groups": [
           {
             "group": "PhotoFool",
-            "pages": ["photofool/index", "photofool/layers", "photofool/export"]
+            "pages": ["photofool/index", "photofool/files"]
+          },
+          {
+            "group": "Edit",
+            "pages": ["photofool/tools", "photofool/paint", "photofool/select", "photofool/transform"]
+          },
+          {
+            "group": "Layers",
+            "pages": ["photofool/layers", "photofool/adjust", "photofool/filters"]
+          },
+          {
+            "group": "Share",
+            "pages": ["photofool/view", "photofool/export"]
           }
         ]
       },
@@ -66,7 +78,15 @@
         "groups": [
           {
             "group": "VectorFool",
-            "pages": ["vectorfool/index", "vectorfool/paths", "vectorfool/export"]
+            "pages": ["vectorfool/index", "vectorfool/tools"]
+          },
+          {
+            "group": "Draw",
+            "pages": ["vectorfool/paths", "vectorfool/shapes", "vectorfool/type"]
+          },
+          {
+            "group": "Share",
+            "pages": ["vectorfool/objects", "vectorfool/export"]
           }
         ]
       },
@@ -77,7 +97,15 @@
         "groups": [
           {
             "group": "SoundFool",
-            "pages": ["soundfool/index", "soundfool/mix"]
+            "pages": ["soundfool/index", "soundfool/session"]
+          },
+          {
+            "group": "Arrange",
+            "pages": ["soundfool/arrange", "soundfool/notes"]
+          },
+          {
+            "group": "Mix",
+            "pages": ["soundfool/mix", "soundfool/bounce"]
           }
         ]
       }
