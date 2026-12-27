@@ -44,7 +44,7 @@
         "groups": [
           {
             "group": "Suite",
-            "pages": ["index", "process/index"]
+            "pages": ["index", "start", "process/index"]
           }
         ]
       },
@@ -54,8 +54,8 @@
         "icon": "/photofool.svg",
         "groups": [
           {
-            "group": "PhotoFool",
-            "pages": ["photofool/index", "photofool/files"]
+            "group": "Start",
+            "pages": ["photofool/index", "photofool/start", "photofool/files", "photofool/menus", "photofool/workflows"]
           },
           {
             "group": "Edit",
@@ -67,7 +67,7 @@
           },
           {
             "group": "Share",
-            "pages": ["photofool/view", "photofool/export"]
+            "pages": ["photofool/view", "photofool/shortcuts", "photofool/export", "photofool/recordings"]
           }
         ]
       },
@@ -77,16 +77,16 @@
         "icon": "/vectorfool.svg",
         "groups": [
           {
-            "group": "VectorFool",
-            "pages": ["vectorfool/index", "vectorfool/tools"]
+            "group": "Start",
+            "pages": ["vectorfool/index", "vectorfool/start", "vectorfool/files", "vectorfool/menus"]
           },
           {
             "group": "Draw",
-            "pages": ["vectorfool/paths", "vectorfool/shapes", "vectorfool/type"]
+            "pages": ["vectorfool/tools", "vectorfool/paths", "vectorfool/shapes", "vectorfool/type"]
           },
           {
             "group": "Share",
-            "pages": ["vectorfool/objects", "vectorfool/export"]
+            "pages": ["vectorfool/objects", "vectorfool/shortcuts", "vectorfool/export"]
           }
         ]
       },
@@ -96,8 +96,8 @@
         "icon": "/soundfool.svg",
         "groups": [
           {
-            "group": "SoundFool",
-            "pages": ["soundfool/index", "soundfool/session"]
+            "group": "Start",
+            "pages": ["soundfool/index", "soundfool/start", "soundfool/session", "soundfool/menus"]
           },
           {
             "group": "Arrange",

@@ -6,6 +6,8 @@ icon: piano
 
 Add an instrument track, then choose it. The note roll opens under the timeline.
 
-Click a key to add a note at the playhead. The note lasts a short step. Click a note on the grid to remove it. Notes also show on the instrument lane in Arrange.
+Click a key to add a note at the playhead. The note lasts 12000 samples, which is a quarter of a second at 48000 Hz. Velocity is 100. Click a note on the grid to remove it. Notes also show on the instrument lane in Arrange.
 
-The demo song's Keys track is an instrument track. Open the demo, choose Keys, and the note roll shows its notes.
+The demo song's Keys track is an instrument track. Open the demo, choose Keys, and the note roll shows its notes. Those notes last a little less than the demo beat, at velocity 96.
+
+The current note roll adds and removes notes. It does not drag a note, change its length, or import a MIDI file.
