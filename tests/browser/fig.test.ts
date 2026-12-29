@@ -88,3 +88,36 @@ test("FigFool files gate: a reopened file keeps layout and nesting, and a damage
   });
   expect(result).toEqual({ refused: "This file is damaged or incomplete.", name: "Files", auto: "row", parent: 2, same: true });
 });
+
+test("FigFool canvas gate: rotate, radius, pages, pick, export SVG & PNG", async () => {
+  const result = await page.run(() => {
+    const app = (globalThis as any).figfool.app;
+    app.run("document.new", { name: "Canvas" });
+    app.run("layer.add.frame", { name: "Card", x: 10, y: 10, w: 80, h: 60 });
+    app.run("layer.rotate", { id: 1, angle: 30 });
+    app.run("layer.radius", { id: 1, radius: 10 });
+    app.run("layer.stroke", { id: 1, w: 2, r: 255, g: 200, b: 100 });
+    app.run("export.svg");
+    const png = app.engine.exportPng(1);
+    const picked = app.engine.pick(40, 40);
+    app.run("page.add", { name: "Page 2" });
+    const p2Picked = app.engine.pick(40, 40);
+    app.run("page.select", { id: 1 });
+    return {
+      pages: app.state.pages.length,
+      svgHasRect: app.state.export_text.includes("<rect"),
+      pngHeader: String.fromCharCode(...png.slice(1, 4)),
+      picked,
+      p2Picked,
+      rot: app.state.layers[0].rotation,
+    };
+  });
+  expect(result).toEqual({
+    pages: 2,
+    svgHasRect: true,
+    pngHeader: "PNG",
+    picked: 1,
+    p2Picked: 0,
+    rot: 30,
+  });
+});

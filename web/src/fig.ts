@@ -1,18 +1,79 @@
 import { tr } from "./i18n.ts";
 
+export interface FigPage {
+  id: number;
+  name: string;
+  bg: [number, number, number];
+}
+
+export interface FigLink {
+  from: number;
+  to: number;
+  trigger: string;
+  action: string;
+  transition: string;
+  when: string;
+}
+
+export interface FigGuide {
+  axis: string;
+  at: number;
+}
+
+export interface FigNote {
+  text: string;
+  x: number;
+  y: number;
+}
+
 export interface FigLayer {
   id: number;
   name: string;
   kind: string;
+  page: number;
   x: number;
   y: number;
   w: number;
   h: number;
+  rotation: number;
+  radius: number;
+  clip: boolean;
+  aspect_lock: boolean;
   text: string;
   hidden: boolean;
+  locked: boolean;
   auto: string;
+  gap: number;
+  pad: number;
+  size_mode: string;
+  pin: string;
+  grid_on: boolean;
   parent: number;
   fill: [number, number, number];
+  fill2: [number, number, number];
+  gradient: boolean;
+  stroke: number;
+  stroke_color: [number, number, number];
+  opacity: number;
+  blend: string;
+  shadow: boolean;
+  inner_shadow: boolean;
+  blur: number;
+  noise: number;
+  glass: number;
+  font_size: number;
+  weight: number;
+  list: string;
+  rtl: boolean;
+  main: number;
+  override_fill: boolean;
+  prop: string;
+  ready: boolean;
+  mode: string;
+  closed: boolean;
+  arrow: boolean;
+  point_count: number;
+  pts: number[];
 }
 
 export interface FigState {
@@ -24,6 +85,33 @@ export interface FigState {
   inspect: boolean;
   undo: boolean;
   redo: boolean;
+  zoom: number;
+  pan_x: number;
+  pan_y: number;
+  active_page: number;
+  snap: boolean;
+  pixel_grid: boolean;
+  pixel_scale: number;
+  show_links: boolean;
+  present: number;
+  start_frame: number;
+  device: string;
+  css: string;
+  export_text: string;
+  variable: string;
+  var_kind: string;
+  var_value: string;
+  mode: string;
+  dark_value: string;
+  style_name: string;
+  ready: boolean;
+  measure: number;
+  changed: boolean;
+  pages: FigPage[];
+  selection: number[];
+  links: FigLink[];
+  guides: FigGuide[];
+  notes: FigNote[];
   layers: FigLayer[];
 }
 
@@ -39,6 +127,10 @@ type Exports = {
   fg_save: () => number;
   fg_open: (ptr: number, len: number) => number;
   fg_frame: (w: number, h: number, ox: number, oy: number, ptr: number) => number;
+  fg_view: (w: number, h: number, ox: number, oy: number, zoom: number, ptr: number) => number;
+  fg_pick: (x: number, y: number) => number;
+  fg_export_bytes: () => number;
+  fg_export_ptr: () => number;
 };
 
 export class FigEngine {
@@ -85,12 +177,33 @@ export class FigEngine {
   open(bytes: Uint8Array): void {
     if (this.#with([bytes], (ptr, len) => this.#x.fg_open(ptr, len))) this.#fail();
   }
+  pick(x: number, y: number): number {
+    return this.#x.fg_pick(x, y);
+  }
+  exportPng(scale = 1): Uint8Array {
+    this.run("export.png", { scale });
+    const len = this.#x.fg_export_bytes();
+    if (!len) this.#fail();
+    return this.#bytes(this.#x.fg_export_ptr(), len).slice();
+  }
   frame(width: number, height: number, ox = 0, oy = 0): Uint8Array {
     const n = width * height * 4;
     const ptr = this.#x.fg_alloc(n);
     if (!ptr) throw new Error(tr("There is not enough memory for this. Nothing was changed."));
     try {
       const wrote = this.#x.fg_frame(width, height, ox, oy, ptr);
+      if (!wrote) throw new Error(tr("The document could not be read."));
+      return this.#bytes(ptr, n).slice();
+    } finally {
+      this.#x.fg_free(ptr, n);
+    }
+  }
+  view(width: number, height: number, ox = 0, oy = 0, zoom = 1): Uint8Array {
+    const n = width * height * 4;
+    const ptr = this.#x.fg_alloc(n);
+    if (!ptr) throw new Error(tr("There is not enough memory for this. Nothing was changed."));
+    try {
+      const wrote = this.#x.fg_view(width, height, ox, oy, zoom, ptr);
       if (!wrote) throw new Error(tr("The document could not be read."));
       return this.#bytes(ptr, n).slice();
     } finally {

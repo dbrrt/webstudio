@@ -67,3 +67,18 @@ export fn fg_frame(w: u32, h: u32, ox: f32, oy: f32, ptr: ?[*]u8) u32 {
     render.frame(&doc, w, h, ox, oy, out[0 .. w * h * 4]) catch return 0;
     return w * h * 4;
 }
+export fn fg_view(w: u32, h: u32, ox: f32, oy: f32, zoom: f32, ptr: ?[*]u8) u32 {
+    const out = ptr orelse return 0;
+    const bg = doc.activePage().bg;
+    render.view(&doc, w, h, ox, oy, zoom, .{ bg[0], bg[1], bg[2], 255 }, out[0 .. w * h * 4]) catch return 0;
+    return w * h * 4;
+}
+export fn fg_pick(x: f32, y: f32) u32 {
+    return doc.pick(x, y);
+}
+export fn fg_export_bytes() u32 {
+    return @intCast(doc.export_bytes.len);
+}
+export fn fg_export_ptr() ?[*]const u8 {
+    return if (doc.export_bytes.len == 0) null else doc.export_bytes.ptr;
+}

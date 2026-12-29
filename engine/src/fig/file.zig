@@ -13,11 +13,12 @@ const max_id = 1 << 30;
 
 /// What a file keeps of a document, next to its lists. The rest belongs to the view.
 const kept = .{
-    "name",       "board",       "next_id",    "variable",   "var_kind",   "var_value",    "mode",       "dark_value",
-    "proto",      "start_frame", "device",     "ready",      "vote",       "variant_prop", "library",    "snap",
-    "pixel_grid", "pixel_scale", "style_name", "style_fill", "style_size", "style_shadow", "style_grid", "missing_font",
+    "name",       "board",       "next_id",    "active_page", "next_page_id", "variable",   "var_kind",   "var_value",
+    "mode",       "dark_value",  "proto",      "start_frame", "device",       "ready",      "vote",       "variant_prop",
+    "library",    "snap",        "pixel_grid", "pixel_scale", "style_name",   "style_fill", "style_size", "style_shadow",
+    "style_grid", "missing_font",
 };
-const lists = .{ "layers", "slices", "guides", "links", "notes" };
+const lists = .{ "pages", "layers", "slices", "guides", "links", "notes" };
 
 pub fn save(d: *const Document, gpa: Allocator) Error![]u8 {
     var out: std.Io.Writer.Allocating = try .initCapacity(gpa, 512);
@@ -102,8 +103,20 @@ pub fn open(gpa: Allocator, bytes: []const u8) Error!Document {
 
 /// Checks the ids, and moves a layer whose parent is missing or inside it to the page.
 fn settle(d: *Document, arena: Allocator) Error!void {
-    var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
     if (d.next_id == 0 or d.next_id > max_id) return error.BadFile;
+    if (d.next_page_id == 0 or d.next_page_id > max_id) return error.BadFile;
+    var page_seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+    if (d.pages.items.len == 0) {
+        try d.pages.append(d.gpa, .{ .id = 1, .name = try d.gpa.dupe(u8, "Page 1") });
+    }
+    for (d.pages.items) |p| {
+        if (p.id == 0 or p.id >= max_id) return error.BadFile;
+        if ((try page_seen.getOrPut(arena, p.id)).found_existing) return error.BadFile;
+        d.next_page_id = @max(d.next_page_id, p.id + 1);
+    }
+    if (!page_seen.contains(d.active_page)) d.active_page = d.pages.items[0].id;
+
+    var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
     for (d.layers.items) |l| {
         if (l.id == 0 or l.id >= max_id or l.point_count > l.pts.len / 2) return error.BadFile;
         if ((try seen.getOrPut(arena, l.id)).found_existing) return error.BadFile;
@@ -111,6 +124,7 @@ fn settle(d: *Document, arena: Allocator) Error!void {
     }
     for (d.layers.items) |*l| {
         if (l.parent != 0 and (!seen.contains(l.parent) or d.isInside(l.parent, l.id))) l.parent = 0;
+        if (!page_seen.contains(l.page)) l.page = d.pages.items[0].id;
     }
 }
 

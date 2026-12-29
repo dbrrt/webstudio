@@ -8,6 +8,7 @@ const waves = @import("waves.zig");
 test {
     _ = waves;
     _ = @import("waves_files.zig");
+    _ = @import("waves_canvas.zig");
 }
 
 fn run(d: *Document, json: []const u8) !void {

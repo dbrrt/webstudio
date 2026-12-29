@@ -1,5 +1,6 @@
 const std = @import("std");
 const session = @import("session.zig");
+const export_mod = @import("export.zig");
 const Document = session.Document;
 const Error = session.Error;
 const Kind = session.Kind;
@@ -26,7 +27,40 @@ pub fn run(d: *Document, json: []const u8) Error!void {
     }
     if (std.mem.eql(u8, req.name, "refuse.native")) return error.Unsupported;
     if (!d.open) return error.NoDocument;
-    if (d.inspect and !std.mem.startsWith(u8, req.name, "inspect.") and !std.mem.eql(u8, req.name, "edit.undo")) return error.InvalidParams;
+    if (std.mem.eql(u8, req.name, "view.zoom")) {
+        const p = try parse(struct { zoom: f32 }, arena, req.params);
+        if (!std.math.isFinite(p.zoom) or p.zoom <= 0) return error.InvalidParams;
+        d.zoom = std.math.clamp(p.zoom, 0.05, 32);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "view.pan")) {
+        const p = try parse(struct { x: f32, y: f32 }, arena, req.params);
+        if (!std.math.isFinite(p.x) or !std.math.isFinite(p.y)) return error.InvalidParams;
+        d.pan_x = std.math.clamp(p.x, -session.limit, session.limit);
+        d.pan_y = std.math.clamp(p.y, -session.limit, session.limit);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "view.fit")) {
+        const p = try parse(struct { w: f32 = 800, h: f32 = 600 }, arena, req.params);
+        if (!std.math.isFinite(p.w) or !std.math.isFinite(p.h) or p.w <= 0 or p.h <= 0) return error.InvalidParams;
+        fitView(d, p.w, p.h);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "selection.set")) {
+        const p = try parse(struct { ids: []const u32 = &.{} }, arena, req.params);
+        for (p.ids) |id| _ = try d.layer(id);
+        d.selection.clearRetainingCapacity();
+        try d.selection.appendSlice(d.gpa, p.ids);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "page.select")) {
+        const p = try parse(struct { id: u32 }, arena, req.params);
+        _ = try d.page(p.id);
+        d.active_page = p.id;
+        d.selection.clearRetainingCapacity();
+        return;
+    }
+    if (d.inspect and !std.mem.startsWith(u8, req.name, "inspect.") and !std.mem.startsWith(u8, req.name, "export.") and !std.mem.eql(u8, req.name, "edit.undo")) return error.InvalidParams;
     try d.undo_stack.ensureUnusedCapacity(d.gpa, 1);
     const before = try d.clone();
     edit(d, arena, req) catch |e| {
@@ -44,10 +78,16 @@ fn edit(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
 fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
     if (std.mem.startsWith(u8, req.name, "layer.add.")) {
         const p = try parse(struct { x: f32 = 40, y: f32 = 40, w: f32 = 160, h: f32 = 100, name: []const u8 = "Layer", parent: u32 = 0 }, arena, req.params);
+        if (p.parent != 0) _ = try d.layer(p.parent);
         const kind: Kind = if (std.mem.eql(u8, req.name, "layer.add.frame")) .frame else if (std.mem.eql(u8, req.name, "layer.add.ellipse")) .ellipse else if (std.mem.eql(u8, req.name, "layer.add.text")) .text else if (std.mem.eql(u8, req.name, "layer.add.sticky")) .sticky else .rectangle;
         const id = try d.add(kind, p.name, p.x, p.y, @max(1, p.w), @max(1, p.h));
-        if (p.parent != 0) (try d.layer(id)).parent = p.parent;
-        if (d.snap) snapLayer(try d.layer(id));
+        if (p.parent != 0) {
+            const par = try d.layer(p.parent);
+            const child = try d.layer(id);
+            child.parent = p.parent;
+            child.page = par.page;
+        }
+        if (d.snap) snapLayer(d, try d.layer(id));
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.move")) {
@@ -55,19 +95,192 @@ fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
         const l = try d.layer(p.id);
         l.x = p.x;
         l.y = p.y;
-        if (d.snap) snapLayer(l);
+        if (d.snap) snapLayer(d, l);
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.resize")) {
-        const p = try parse(struct { id: u32, x: ?f32 = null, y: ?f32 = null, w: f32, h: f32 }, arena, req.params);
+        const p = try parse(struct { id: u32, x: ?f32 = null, y: ?f32 = null, w: ?f32 = null, h: ?f32 = null }, arena, req.params);
         const l = try d.layer(p.id);
         const old_w = l.w;
+        const old_h = l.h;
         if (p.x) |x| l.x = x;
         if (p.y) |y| l.y = y;
-        l.w = @max(1, p.w);
-        l.h = @max(1, p.h);
-        if (l.kind == .frame) applyPins(d, l.id, old_w, l.w);
+        if (l.aspect_lock and old_w > 0 and old_h > 0) {
+            if (p.w != null and p.h == null) {
+                l.w = @max(1, p.w.?);
+                l.h = @max(1, l.w * old_h / old_w);
+            } else if (p.h != null and p.w == null) {
+                l.h = @max(1, p.h.?);
+                l.w = @max(1, l.h * old_w / old_h);
+            } else {
+                if (p.w) |w| l.w = @max(1, w);
+                if (p.h) |h| l.h = @max(1, h);
+            }
+        } else {
+            if (p.w) |w| l.w = @max(1, w);
+            if (p.h) |h| l.h = @max(1, h);
+        }
+        if (l.kind == .frame or l.kind == .component) applyPins(d, l.id, l.x, l.y, old_w, l.w, old_h, l.h);
         if (l.ready) d.changed = l.w != l.ready_w;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.rotate")) {
+        const p = try parse(struct { id: u32, angle: f32 }, arena, req.params);
+        (try d.layer(p.id)).rotation = p.angle;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.radius")) {
+        const p = try parse(struct { id: u32, radius: f32 }, arena, req.params);
+        (try d.layer(p.id)).radius = @max(0, p.radius);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.clip")) {
+        const p = try parse(struct { id: u32, on: bool }, arena, req.params);
+        (try d.layer(p.id)).clip = p.on;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.aspect")) {
+        const p = try parse(struct { id: u32, on: bool }, arena, req.params);
+        (try d.layer(p.id)).aspect_lock = p.on;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.lock")) {
+        const p = try parse(struct { id: u32, on: bool }, arena, req.params);
+        (try d.layer(p.id)).locked = p.on;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.hide")) {
+        const p = try parse(struct { id: u32, on: bool }, arena, req.params);
+        (try d.layer(p.id)).hidden = p.on;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.rename")) {
+        const p = try parse(struct { id: u32, name: []const u8 }, arena, req.params);
+        if (p.name.len == 0) return error.InvalidParams;
+        const l = try d.layer(p.id);
+        const dup = try d.gpa.dupe(u8, p.name);
+        d.gpa.free(l.name);
+        l.name = dup;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.reorder")) {
+        const p = try parse(struct { id: u32, index: usize }, arena, req.params);
+        var found: ?usize = null;
+        for (d.layers.items, 0..) |l, i| if (l.id == p.id) {
+            found = i;
+            break;
+        };
+        const idx = found orelse return error.NoSuchLayer;
+        const target = @min(p.index, d.layers.items.len - 1);
+        const item = d.layers.orderedRemove(idx);
+        try d.layers.insert(d.gpa, target, item);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.z")) {
+        const p = try parse(struct { id: u32, where: []const u8 }, arena, req.params);
+        var found: ?usize = null;
+        for (d.layers.items, 0..) |l, i| if (l.id == p.id) {
+            found = i;
+            break;
+        };
+        const idx = found orelse return error.NoSuchLayer;
+        if (std.mem.eql(u8, p.where, "front")) {
+            const item = d.layers.orderedRemove(idx);
+            try d.layers.append(d.gpa, item);
+        } else if (std.mem.eql(u8, p.where, "back")) {
+            const item = d.layers.orderedRemove(idx);
+            try d.layers.insert(d.gpa, 0, item);
+        } else if (std.mem.eql(u8, p.where, "forward")) {
+            if (idx + 1 < d.layers.items.len) {
+                std.mem.swap(Layer, &d.layers.items[idx], &d.layers.items[idx + 1]);
+            }
+        } else if (std.mem.eql(u8, p.where, "backward")) {
+            if (idx > 0) {
+                std.mem.swap(Layer, &d.layers.items[idx], &d.layers.items[idx - 1]);
+            }
+        } else return error.InvalidParams;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.duplicate")) {
+        const p = try parse(struct { id: u32 }, arena, req.params);
+        _ = try d.layer(p.id);
+        try duplicateSubtree(d, arena, p.id);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layer.preset")) {
+        const p = try parse(struct { id: u32, preset: []const u8 }, arena, req.params);
+        const l = try d.layer(p.id);
+        const old_w = l.w;
+        const old_h = l.h;
+        if (std.mem.eql(u8, p.preset, "phone")) {
+            l.w = 390;
+            l.h = 844;
+        } else if (std.mem.eql(u8, p.preset, "tablet")) {
+            l.w = 768;
+            l.h = 1024;
+        } else if (std.mem.eql(u8, p.preset, "desktop")) {
+            l.w = 1440;
+            l.h = 900;
+        } else if (std.mem.eql(u8, p.preset, "watch")) {
+            l.w = 198;
+            l.h = 242;
+        } else if (std.mem.eql(u8, p.preset, "square")) {
+            l.w = 400;
+            l.h = 400;
+        } else if (std.mem.eql(u8, p.preset, "slide")) {
+            l.w = 1920;
+            l.h = 1080;
+        } else return error.InvalidParams;
+        if (l.kind == .frame or l.kind == .component) applyPins(d, l.id, l.x, l.y, old_w, l.w, old_h, l.h);
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "page.add")) {
+        const p = try parse(struct { name: []const u8 = "Page" }, arena, req.params);
+        if (p.name.len == 0) return error.InvalidParams;
+        const pid = d.next_page_id;
+        d.next_page_id += 1;
+        try d.pages.append(d.gpa, .{ .id = pid, .name = try d.gpa.dupe(u8, p.name) });
+        d.active_page = pid;
+        d.selection.clearRetainingCapacity();
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "page.rename")) {
+        const p = try parse(struct { id: u32, name: []const u8 }, arena, req.params);
+        if (p.name.len == 0) return error.InvalidParams;
+        const pg = try d.page(p.id);
+        const dup = try d.gpa.dupe(u8, p.name);
+        d.gpa.free(pg.name);
+        pg.name = dup;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "page.remove")) {
+        const p = try parse(struct { id: u32 }, arena, req.params);
+        if (d.pages.items.len <= 1) return error.InvalidParams;
+        var found: ?usize = null;
+        for (d.pages.items, 0..) |pg, i| if (pg.id == p.id) {
+            found = i;
+            break;
+        };
+        const idx = found orelse return error.InvalidParams;
+        const removed_page = d.pages.orderedRemove(idx);
+        d.gpa.free(removed_page.name);
+        var li = d.layers.items.len;
+        while (li > 0) {
+            li -= 1;
+            if (d.layers.items[li].page == p.id) {
+                const l = d.layers.orderedRemove(li);
+                d.gpa.free(l.name);
+                d.gpa.free(l.text);
+            }
+        }
+        cleanupReferences(d);
+        if (d.active_page == p.id) d.active_page = d.pages.items[0].id;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "page.bg")) {
+        const p = try parse(struct { id: u32 = 0, r: u8, g: u8, b: u8 }, arena, req.params);
+        const pid = if (p.id != 0) p.id else d.active_page;
+        (try d.page(pid)).bg = .{ p.r, p.g, p.b };
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.remove")) {
@@ -188,14 +401,110 @@ fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
     if (std.mem.eql(u8, req.name, "layout.align")) {
         const p = try parse(struct { id: u32 = 0, ids: []const u32 = &.{}, edge: []const u8 = "left", dx: f32 = 0 }, arena, req.params);
         if (p.ids.len >= 2) {
-            const a = try d.layer(p.ids[0]);
-            for (p.ids[1..]) |id| (try d.layer(id)).x = a.x;
+            var min_x: f32 = 1e9;
+            var min_y: f32 = 1e9;
+            var max_x: f32 = -1e9;
+            var max_y: f32 = -1e9;
+            for (p.ids) |id| {
+                const l = try d.layer(id);
+                min_x = @min(min_x, l.x);
+                min_y = @min(min_y, l.y);
+                max_x = @max(max_x, l.x + l.w);
+                max_y = @max(max_y, l.y + l.h);
+            }
+            for (p.ids) |id| {
+                const l = try d.layer(id);
+                if (std.mem.eql(u8, p.edge, "left")) {
+                    l.x = min_x;
+                } else if (std.mem.eql(u8, p.edge, "center")) {
+                    l.x = (min_x + max_x - l.w) * 0.5;
+                } else if (std.mem.eql(u8, p.edge, "right")) {
+                    l.x = max_x - l.w;
+                } else if (std.mem.eql(u8, p.edge, "top")) {
+                    l.y = min_y;
+                } else if (std.mem.eql(u8, p.edge, "middle")) {
+                    l.y = (min_y + max_y - l.h) * 0.5;
+                } else if (std.mem.eql(u8, p.edge, "bottom")) {
+                    l.y = max_y - l.h;
+                } else return error.InvalidParams;
+            }
             return;
         }
-        if (p.id != 0) {
-            const l = try d.layer(p.id);
-            l.x = @round(l.x + p.dx);
-            l.y = @round(l.y);
+        const single_id = if (p.id != 0) p.id else if (p.ids.len == 1) p.ids[0] else 0;
+        if (single_id != 0) {
+            const l = try d.layer(single_id);
+            if (p.dx != 0) {
+                l.x = @round(l.x + p.dx);
+                l.y = @round(l.y);
+                return;
+            }
+            var bx: f32 = 0;
+            var by: f32 = 0;
+            var bw: f32 = 800;
+            var bh: f32 = 600;
+            if (l.parent != 0) {
+                const par = try d.layer(l.parent);
+                bx = par.x;
+                by = par.y;
+                bw = par.w;
+                bh = par.h;
+            }
+            if (std.mem.eql(u8, p.edge, "left")) {
+                l.x = bx;
+            } else if (std.mem.eql(u8, p.edge, "center")) {
+                l.x = bx + (bw - l.w) * 0.5;
+            } else if (std.mem.eql(u8, p.edge, "right")) {
+                l.x = bx + bw - l.w;
+            } else if (std.mem.eql(u8, p.edge, "top")) {
+                l.y = by;
+            } else if (std.mem.eql(u8, p.edge, "middle")) {
+                l.y = by + (bh - l.h) * 0.5;
+            } else if (std.mem.eql(u8, p.edge, "bottom")) {
+                l.y = by + bh - l.h;
+            } else return error.InvalidParams;
+        }
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "layout.distribute")) {
+        const p = try parse(struct { ids: []const u32, axis: []const u8 = "x" }, arena, req.params);
+        if (p.ids.len < 3) return;
+        const items = try arena.alloc(*Layer, p.ids.len);
+        for (p.ids, 0..) |id, i| items[i] = try d.layer(id);
+        const by_y = std.mem.eql(u8, p.axis, "y");
+        if (by_y) {
+            std.mem.sort(*Layer, items, {}, struct {
+                fn lessThan(_: void, a: *Layer, b: *Layer) bool {
+                    return a.y < b.y;
+                }
+            }.lessThan);
+            var total_h: f32 = 0;
+            for (items) |l| total_h += l.h;
+            const first = items[0];
+            const last = items[items.len - 1];
+            const span = (last.y + last.h) - first.y;
+            const gap = (span - total_h) / @as(f32, @floatFromInt(items.len - 1));
+            var cur = first.y + first.h + gap;
+            for (items[1 .. items.len - 1]) |l| {
+                l.y = cur;
+                cur += l.h + gap;
+            }
+        } else {
+            std.mem.sort(*Layer, items, {}, struct {
+                fn lessThan(_: void, a: *Layer, b: *Layer) bool {
+                    return a.x < b.x;
+                }
+            }.lessThan);
+            var total_w: f32 = 0;
+            for (items) |l| total_w += l.w;
+            const first = items[0];
+            const last = items[items.len - 1];
+            const span = (last.x + last.w) - first.x;
+            const gap = (span - total_w) / @as(f32, @floatFromInt(items.len - 1));
+            var cur = first.x + first.w + gap;
+            for (items[1 .. items.len - 1]) |l| {
+                l.x = cur;
+                cur += l.w + gap;
+            }
         }
         return;
     }
@@ -489,8 +798,12 @@ fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.stroke")) {
-        const p = try parse(struct { id: u32, w: f32 = 1 }, arena, req.params);
-        (try d.layer(p.id)).stroke = p.w;
+        const p = try parse(struct { id: u32, w: f32 = 1, r: ?u8 = null, g: ?u8 = null, b: ?u8 = null }, arena, req.params);
+        const l = try d.layer(p.id);
+        l.stroke = @max(0, p.w);
+        if (p.r != null or p.g != null or p.b != null) {
+            l.stroke_color = .{ p.r orelse l.stroke_color[0], p.g orelse l.stroke_color[1], p.b orelse l.stroke_color[2], 255 };
+        }
         return;
     }
     if (std.mem.eql(u8, req.name, "vector.join")) {
@@ -714,8 +1027,25 @@ fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
     if (std.mem.eql(u8, req.name, "inspect.css")) {
         const p = try parse(struct { id: u32 }, arena, req.params);
         const l = try d.layer(p.id);
+        var buf: std.Io.Writer.Allocating = try .initCapacity(d.gpa, 256);
+        errdefer buf.deinit();
+        const cw = &buf.writer;
+        cw.print("width:{d}px;height:{d}px;", .{ l.w, l.h }) catch return error.OutOfMemory;
+        if (l.gradient) {
+            cw.print("background:linear-gradient(90deg,rgb({d},{d},{d}),rgb({d},{d},{d}));", .{ l.fill[0], l.fill[1], l.fill[2], l.fill2[0], l.fill2[1], l.fill2[2] }) catch return error.OutOfMemory;
+        } else {
+            cw.print("background:rgb({d},{d},{d});", .{ l.fill[0], l.fill[1], l.fill[2] }) catch return error.OutOfMemory;
+        }
+        if (l.radius > 0) cw.print("border-radius:{d}px;", .{l.radius}) catch return error.OutOfMemory;
+        if (l.opacity < 1) cw.print("opacity:{d};", .{l.opacity}) catch return error.OutOfMemory;
+        if (l.rotation != 0) cw.print("transform:rotate({d}deg);", .{l.rotation}) catch return error.OutOfMemory;
+        if (l.stroke > 0) cw.print("border:{d}px solid rgb({d},{d},{d});", .{ l.stroke, l.stroke_color[0], l.stroke_color[1], l.stroke_color[2] }) catch return error.OutOfMemory;
+        if (l.shadow) cw.writeAll("box-shadow:0 4px 12px rgba(0,0,0,0.25);") catch return error.OutOfMemory;
+        if (l.kind == .text) cw.print("font-size:{d}px;font-weight:{d};", .{ l.font_size, l.weight }) catch return error.OutOfMemory;
+        if (l.auto != .none) cw.print("display:flex;gap:{d}px;padding:{d}px;", .{ l.gap, l.pad }) catch return error.OutOfMemory;
+        const owned = buf.toOwnedSlice() catch return error.OutOfMemory;
         d.gpa.free(d.css);
-        d.css = try std.fmt.allocPrint(d.gpa, "width:{d}px;height:{d}px;", .{ l.w, l.h });
+        d.css = owned;
         return;
     }
     if (std.mem.eql(u8, req.name, "inspect.ready")) {
@@ -755,12 +1085,23 @@ fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
         d.vote += 1;
         return;
     }
-    if (std.mem.eql(u8, req.name, "board.connect") or std.mem.eql(u8, req.name, "export.svg") or std.mem.eql(u8, req.name, "export.png")) {
+    if (std.mem.eql(u8, req.name, "board.connect")) {
         if (d.layers.items.len == 0) return error.InvalidParams;
-        if (std.mem.eql(u8, req.name, "export.svg")) {
-            d.gpa.free(d.export_text);
-            d.export_text = try d.gpa.dupe(u8, "<svg></svg>");
-        }
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "export.svg")) {
+        if (d.layers.items.len == 0) return error.InvalidParams;
+        const out = try export_mod.svg(d, d.gpa);
+        d.gpa.free(d.export_text);
+        d.export_text = out;
+        return;
+    }
+    if (std.mem.eql(u8, req.name, "export.png")) {
+        if (d.layers.items.len == 0) return error.InvalidParams;
+        const p = try parse(struct { scale: f32 = 1 }, arena, req.params);
+        const out = try export_mod.png(d, d.gpa, p.scale);
+        d.gpa.free(d.export_bytes);
+        d.export_bytes = out;
         return;
     }
     return error.UnknownCommand;
@@ -778,11 +1119,20 @@ fn remove(d: *Document, arena: std.mem.Allocator, id: u32) Error!void {
         d.gpa.free(l.name);
         d.gpa.free(l.text);
     }
-    i = d.links.items.len;
+    cleanupReferences(d);
+}
+
+fn cleanupReferences(d: *Document) void {
+    var i = d.links.items.len;
     while (i > 0) {
         i -= 1;
         const link = d.links.items[i];
         if (missing(d, link.from) or missing(d, link.to)) _ = d.links.orderedRemove(i);
+    }
+    i = d.selection.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (missing(d, d.selection.items[i])) _ = d.selection.orderedRemove(i);
     }
     for (d.layers.items) |*l| if (missing(d, l.mask)) {
         l.mask = 0;
@@ -796,16 +1146,122 @@ fn missing(d: *Document, id: u32) bool {
     return false;
 }
 
-fn snapLayer(l: *Layer) void {
-    l.x = @round(l.x);
-    l.y = @round(l.y);
+fn duplicateSubtree(d: *Document, arena: std.mem.Allocator, root_id: u32) Error!void {
+    var map: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+    var to_copy: std.ArrayList(Layer) = .empty;
+    for (d.layers.items) |l| {
+        if (d.isInside(l.id, root_id)) try to_copy.append(arena, l);
+    }
+    for (to_copy.items) |orig| {
+        const nid = d.next_id;
+        d.next_id += 1;
+        try map.put(arena, orig.id, nid);
+        var copy = orig;
+        copy.id = nid;
+        copy.name = try d.gpa.dupe(u8, orig.name);
+        errdefer d.gpa.free(copy.name);
+        copy.text = try d.gpa.dupe(u8, orig.text);
+        errdefer d.gpa.free(copy.text);
+        if (orig.id == root_id) {
+            copy.x += 16;
+            copy.y += 16;
+        } else if (map.get(orig.parent)) |new_parent| {
+            copy.parent = new_parent;
+        }
+        try d.layers.append(d.gpa, copy);
+    }
 }
 
-fn applyPins(d: *Document, parent: u32, old_w: f32, new_w: f32) void {
+fn fitView(d: *Document, view_w: f32, view_h: f32) void {
+    var min_x: f32 = 1e9;
+    var min_y: f32 = 1e9;
+    var max_x: f32 = -1e9;
+    var max_y: f32 = -1e9;
+    var count: usize = 0;
+    for (d.layers.items) |l| {
+        if (l.hidden or l.page != d.active_page) continue;
+        min_x = @min(min_x, l.x);
+        min_y = @min(min_y, l.y);
+        max_x = @max(max_x, l.x + l.w);
+        max_y = @max(max_y, l.y + l.h);
+        count += 1;
+    }
+    if (count == 0) {
+        d.zoom = 1;
+        d.pan_x = 48;
+        d.pan_y = 56;
+        return;
+    }
+    const bw = @max(1, max_x - min_x);
+    const bh = @max(1, max_y - min_y);
+    const z = std.math.clamp(@min(@max(16, view_w - 80) / bw, @max(16, view_h - 80) / bh), 0.1, 4.0);
+    d.zoom = z;
+    d.pan_x = (view_w - bw * z) * 0.5 - min_x * z;
+    d.pan_y = (view_h - bh * z) * 0.5 - min_y * z;
+}
+
+fn snapLayer(d: *const Document, l: *Layer) void {
+    var best_x_dist: f32 = 5.0;
+    var best_y_dist: f32 = 5.0;
+    var snap_x = l.x;
+    var snap_y = l.y;
+    var found_x = false;
+    var found_y = false;
+    for (d.layers.items) |s| {
+        if (s.id == l.id or s.hidden or s.page != l.page or s.parent != l.parent) continue;
+        const xc = [_]f32{ s.x, s.x + s.w, s.x - l.w, s.x + s.w - l.w, s.x + (s.w - l.w) * 0.5 };
+        for (xc) |c| {
+            const dist = @abs(l.x - c);
+            if (dist < best_x_dist) {
+                best_x_dist = dist;
+                snap_x = c;
+                found_x = true;
+            }
+        }
+        const yc = [_]f32{ s.y, s.y + s.h, s.y - l.h, s.y + s.h - l.h, s.y + (s.h - l.h) * 0.5 };
+        for (yc) |c| {
+            const dist = @abs(l.y - c);
+            if (dist < best_y_dist) {
+                best_y_dist = dist;
+                snap_y = c;
+                found_y = true;
+            }
+        }
+    }
+    l.x = if (found_x) snap_x else @round(l.x);
+    l.y = if (found_y) snap_y else @round(l.y);
+}
+
+fn applyPins(d: *Document, parent_id: u32, parent_x: f32, parent_y: f32, old_w: f32, new_w: f32, old_h: f32, new_h: f32) void {
     const dx = new_w - old_w;
-    for (d.layers.items) |*l| if (l.parent == parent and std.mem.eql(u8, l.pin[0..l.pin_len], "right")) {
-        l.x += dx;
-    };
+    const dy = new_h - old_h;
+    for (d.layers.items) |*l| {
+        if (l.parent != parent_id) continue;
+        const pin = l.pinName();
+        if (std.mem.eql(u8, pin, "right")) {
+            l.x += dx;
+        } else if (std.mem.eql(u8, pin, "bottom")) {
+            l.y += dy;
+        } else if (std.mem.eql(u8, pin, "center")) {
+            l.x += dx * 0.5;
+            l.y += dy * 0.5;
+        } else if (std.mem.eql(u8, pin, "scale")) {
+            if (old_w > 0) {
+                const sx = new_w / old_w;
+                l.x = parent_x + (l.x - parent_x) * sx;
+                l.w = @max(1, l.w * sx);
+            }
+            if (old_h > 0) {
+                const sy = new_h / old_h;
+                l.y = parent_y + (l.y - parent_y) * sy;
+                l.h = @max(1, l.h * sy);
+            }
+        } else if (std.mem.eql(u8, pin, "leftright") or std.mem.eql(u8, pin, "stretch")) {
+            l.w = @max(1, l.w + dx);
+        } else if (std.mem.eql(u8, pin, "topbottom")) {
+            l.h = @max(1, l.h + dy);
+        }
+    }
 }
 
 fn applyVar(l: *Layer, value: []const u8) void {
