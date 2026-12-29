@@ -95,16 +95,6 @@
     pan.y;
     draft;
     void draw();
-    app.preview = async () => {
-      if (!canvas) return new Uint8Array();
-      draw();
-      const box = canvas.getBoundingClientRect();
-      const h = Math.max(1, Math.floor(box.height));
-      const out = new Uint8Array(4);
-      const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
-      gl?.readPixels(Math.floor(pan.x + 2), Math.floor(h - pan.y - 3), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
-      return out;
-    };
   });
 
   function down(e: PointerEvent) {

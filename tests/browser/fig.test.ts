@@ -68,3 +68,23 @@ test("FigFool gate: layout, component, variable, prototype, inspect, export, sav
   });
   expect(result).toBe(2);
 });
+
+test("FigFool files gate: a reopened file keeps layout and nesting, and a damaged file changes nothing", async () => {
+  const result = await page.run(() => {
+    const app = (globalThis as any).figfool.app;
+    app.run("document.new", { name: "Files" });
+    app.run("layer.add.rectangle", { name: "Gone" });
+    app.run("layer.add.frame", { name: "Row", x: 0, y: 0, w: 200, h: 60 });
+    app.run("layer.add.rectangle", { name: "A", w: 40, h: 20, parent: 2 });
+    app.run("layout.auto", { id: 2, dir: "row", gap: 12, pad: 8 });
+    app.run("layer.remove", { id: 1 });
+    const saved = app.engine.save();
+    app.run("document.new", { name: "Other" });
+    app.engine.open(saved);
+    let refused = "";
+    try { app.engine.open(new TextEncoder().encode("FIGFOOL2\n{")); } catch (e) { refused = (e as Error).message; }
+    app.refresh();
+    return { refused, name: app.state.name, auto: app.state.layers[0].auto, parent: app.state.layers[1].parent, same: String(app.engine.save()) === String(saved) };
+  });
+  expect(result).toEqual({ refused: "This file is damaged or incomplete.", name: "Files", auto: "row", parent: 2, same: true });
+});

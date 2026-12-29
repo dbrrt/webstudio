@@ -27,8 +27,21 @@ pub fn run(d: *Document, json: []const u8) Error!void {
     if (std.mem.eql(u8, req.name, "refuse.native")) return error.Unsupported;
     if (!d.open) return error.NoDocument;
     if (d.inspect and !std.mem.startsWith(u8, req.name, "inspect.") and !std.mem.eql(u8, req.name, "edit.undo")) return error.InvalidParams;
-    try d.remember();
-    errdefer d.undo() catch {};
+    try d.undo_stack.ensureUnusedCapacity(d.gpa, 1);
+    const before = try d.clone();
+    edit(d, arena, req) catch |e| {
+        d.restore(before);
+        return e;
+    };
+    d.commit(before);
+}
+
+fn edit(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
+    try apply(d, arena, req);
+    if (!d.isSound()) return error.InvalidParams;
+}
+
+fn apply(d: *Document, arena: std.mem.Allocator, req: Request) Error!void {
     if (std.mem.startsWith(u8, req.name, "layer.add.")) {
         const p = try parse(struct { x: f32 = 40, y: f32 = 40, w: f32 = 160, h: f32 = 100, name: []const u8 = "Layer", parent: u32 = 0 }, arena, req.params);
         const kind: Kind = if (std.mem.eql(u8, req.name, "layer.add.frame")) .frame else if (std.mem.eql(u8, req.name, "layer.add.ellipse")) .ellipse else if (std.mem.eql(u8, req.name, "layer.add.text")) .text else if (std.mem.eql(u8, req.name, "layer.add.sticky")) .sticky else .rectangle;
@@ -59,13 +72,9 @@ pub fn run(d: *Document, json: []const u8) Error!void {
     }
     if (std.mem.eql(u8, req.name, "layer.remove")) {
         const p = try parse(struct { id: u32 }, arena, req.params);
-        for (d.layers.items, 0..) |l, i| if (l.id == p.id) {
-            d.gpa.free(l.name);
-            d.gpa.free(l.text);
-            _ = d.layers.orderedRemove(i);
-            return;
-        };
-        return error.NoSuchLayer;
+        _ = try d.layer(p.id);
+        try remove(d, arena, p.id);
+        return;
     }
     if (std.mem.eql(u8, req.name, "layer.fill")) {
         const p = try parse(struct { id: u32, r: u8, g: u8, b: u8 }, arena, req.params);
@@ -83,7 +92,12 @@ pub fn run(d: *Document, json: []const u8) Error!void {
     }
     if (std.mem.eql(u8, req.name, "layer.parent")) {
         const p = try parse(struct { id: u32, parent: u32 }, arena, req.params);
-        (try d.layer(p.id)).parent = p.parent;
+        const l = try d.layer(p.id);
+        if (p.parent != 0) {
+            _ = try d.layer(p.parent);
+            if (d.isInside(p.parent, p.id)) return error.InvalidParams;
+        }
+        l.parent = p.parent;
         return;
     }
     if (std.mem.eql(u8, req.name, "layer.section")) {
@@ -750,6 +764,36 @@ pub fn run(d: *Document, json: []const u8) Error!void {
         return;
     }
     return error.UnknownCommand;
+}
+
+/// Removes a layer with everything inside it, and whatever pointed at those layers.
+fn remove(d: *Document, arena: std.mem.Allocator, id: u32) Error!void {
+    const gone = try arena.alloc(bool, d.layers.items.len);
+    for (d.layers.items, gone) |l, *g| g.* = d.isInside(l.id, id);
+    var i = gone.len;
+    while (i > 0) {
+        i -= 1;
+        if (!gone[i]) continue;
+        const l = d.layers.orderedRemove(i);
+        d.gpa.free(l.name);
+        d.gpa.free(l.text);
+    }
+    i = d.links.items.len;
+    while (i > 0) {
+        i -= 1;
+        const link = d.links.items[i];
+        if (missing(d, link.from) or missing(d, link.to)) _ = d.links.orderedRemove(i);
+    }
+    for (d.layers.items) |*l| if (missing(d, l.mask)) {
+        l.mask = 0;
+    };
+    if (missing(d, d.start_frame)) d.start_frame = 0;
+    if (missing(d, d.proto)) d.proto = 0;
+}
+
+fn missing(d: *Document, id: u32) bool {
+    _ = d.layer(id) catch return true;
+    return false;
 }
 
 fn snapLayer(l: *Layer) void {
