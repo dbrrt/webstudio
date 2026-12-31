@@ -686,6 +686,7 @@ export function actions(app: App): Action[] {
     { id: "copy", title: tr("Copy"), keys: "Mod+C", needs: "layer", run: () => app.copy(false, false) },
     { id: "copy-merged", title: tr("Copy merged"), keys: "Mod+Shift+C", needs: "document", run: () => app.copy(true, false) },
     { id: "paste", title: tr("Paste"), keys: "Mod+V", run: () => app.paste() },
+    { id: "paste-into", title: tr("Paste into selection"), keys: "Mod+Shift+V", needs: "selection", run: () => app.paste(true) },
     { id: "image-size", title: tr("Image size"), asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: tr("Canvas size"), asks: true, needs: "document", run: () => resize(app, false) },
     { id: "slice-selection", title: tr("Slice from the selection"), asks: true, needs: "selection", run: async () => {

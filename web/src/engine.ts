@@ -224,6 +224,9 @@ export interface State {
 export type Effect = "paint" | "clone" | "heal" | "dodge" | "burn" | "blur" | "sharpen" | "smudge" | "recolor" | "history" | "pattern" | "remove";
 
 export type Target = "pixels" | "mask" | "filter_mask" | "selection";
+export type PasteMode = "layer" | "document" | "into_selection" | "mask" | "filter_mask" | "selection";
+const TARGETS: Record<Target, number> = { pixels: 0, mask: 1, filter_mask: 2, selection: 3 };
+const PASTE_MODES: Record<PasteMode, number> = { layer: 0, document: 1, into_selection: 2, mask: 3, filter_mask: 4, selection: 5 };
 
 export interface Brush {
   layer: number;
@@ -343,9 +346,11 @@ interface Exports {
   ws_state(): number;
   ws_probe(ptr: number, len: number): number;
   ws_add_image(ptr: number, w: number, h: number, name: number, nameLen: number, file: number, fileLen: number, asDocument: number): number;
-  ws_copy(id: number, merged: number, cut: number): number;
-  ws_paste_png(ptr: number, len: number, name: number, nameLen: number, x: number, y: number, place: number, asDocument: number): number;
-  ws_paste_image(ptr: number, w: number, h: number, name: number, nameLen: number, x: number, y: number, place: number, asDocument: number): number;
+  ws_copy(id: number, merged: number, cut: number, target: number): number;
+  ws_paste_png(ptr: number, len: number, name: number, nameLen: number, x: number, y: number, place: number, mode: number): number;
+  ws_paste_image(ptr: number, w: number, h: number, name: number, nameLen: number, x: number, y: number, place: number, mode: number): number;
+  ws_copy_layers(ptr: number, len: number, cut: number): number;
+  ws_paste_layers(ptr: number, len: number): number;
   ws_add_info(ptr: number, len: number, location: number): number;
   ws_job_pixels(ptr: number, len: number, w: number, h: number, kind: number): number;
   ws_open(ptr: number, len: number, name: number, nameLen: number, asDocument: number): number;
@@ -401,7 +406,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 18) throw new Error(tr("The engine and the interface are different versions. Reload the page."));
+    if (x.ws_abi_version() !== 19) throw new Error(tr("The engine and the interface are different versions. Reload the page."));
     const engine = new Engine(x);
     if (language !== "en") engine.#check(engine.#with([JSON.stringify(words)], x.ws_words));
     return engine;
@@ -523,10 +528,10 @@ export class Engine {
     if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
   }
 
-  /** Copies the active layer or merged visible image as PNG, optionally cutting it from the layer. */
-  copy(id: number, merged = false, cut = false): Copied {
+  /** Copies the active layer, mask/selection plane, or merged visible image as PNG, optionally cutting it. */
+  copy(id: number, merged = false, cut = false, target: Target = "pixels"): Copied {
     if (cut) this.#changed();
-    this.#check(this.#x.ws_copy(id, merged ? 1 : 0, cut ? 1 : 0));
+    this.#check(this.#x.ws_copy(id, merged ? 1 : 0, cut ? 1 : 0, TARGETS[target]));
     if (cut) this.onStep?.(null, {}, { coalesce: "", replace: false });
     const raw = this.#result();
     const view = new DataView(raw.buffer, raw.byteOffset, 16);
@@ -539,20 +544,36 @@ export class Engine {
     };
   }
 
-  /** Pastes a PNG image as a new layer (or new document when `asDocument` is true). */
-  pastePng(bytes: Uint8Array, name: string, at: [number, number] | null, asDocument: boolean): void {
+  /** Pastes a PNG image according to `mode` (new layer, new document, into selection, or into a mask/selection plane). */
+  pastePng(bytes: Uint8Array, name: string, at: [number, number] | null, mode: PasteMode): void {
     this.#changed();
     this.#check(this.#with([bytes, name], (p, pl, s, sl) =>
-      this.#x.ws_paste_png(p!, pl!, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, asDocument ? 1 : 0)));
-    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
+      this.#x.ws_paste_png(p!, pl!, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, PASTE_MODES[mode])));
+    if (mode !== "document") this.onStep?.(null, {}, { coalesce: "", replace: false });
   }
 
-  /** Pastes decoded 8-bit RGBA pixels as a new layer (or new document when `asDocument` is true). */
-  pasteImage(px: Uint8Array, w: number, h: number, name: string, at: [number, number] | null, asDocument: boolean): void {
+  /** Pastes decoded 8-bit RGBA pixels according to `mode`. */
+  pasteImage(px: Uint8Array, w: number, h: number, name: string, at: [number, number] | null, mode: PasteMode): void {
     this.#changed();
     this.#check(this.#with([px, name], (p, _n, s, sl) =>
-      this.#x.ws_paste_image(p!, w, h, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, asDocument ? 1 : 0)));
-    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
+      this.#x.ws_paste_image(p!, w, h, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, PASTE_MODES[mode])));
+    if (mode !== "document") this.onStep?.(null, {}, { coalesce: "", replace: false });
+  }
+
+  /** Copies one or more editable layers (shapes, paths, text, groups, styles, masks) in native format. */
+  copyLayers(id: number, also: number[] = [], cut = false): Uint8Array<ArrayBuffer> {
+    if (cut) this.#changed();
+    this.#check(this.#with([JSON.stringify({ id, also })], (p, n) => this.#x.ws_copy_layers(p!, n!, cut ? 1 : 0)));
+    if (cut) this.onStep?.(null, {}, { coalesce: "", replace: false });
+    return this.#result().slice();
+  }
+
+  /** Pastes editable layers copied with `copyLayers` into the active document, returning the new root layer ids. */
+  pasteLayers(bytes: Uint8Array): number[] {
+    this.#changed();
+    const ids = this.#json<number[]>(this.#with([bytes], this.#x.ws_paste_layers));
+    this.onStep?.(null, {}, { coalesce: "", replace: false });
+    return ids;
   }
 
   /** Pictures without layers can also go into the active document. */

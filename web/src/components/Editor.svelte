@@ -132,13 +132,8 @@
         if (file) files.push(file);
       }
     }
-    if (app.kind === "layers") {
-      e.preventDefault();
-      void app.pasteFiles(files);
-    } else if (files.length) {
-      e.preventDefault();
-      void app.openFiles(files, app.doc ? "layer" : "document");
-    }
+    e.preventDefault();
+    void app.pasteFiles(files);
   }
 
   function drop(e: DragEvent) {

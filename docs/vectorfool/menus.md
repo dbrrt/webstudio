@@ -34,6 +34,9 @@ A command stays unavailable until its needs are met: a document, a layer, a shap
 | Undo | `Ctrl+Z` or `⌘Z` | Takes back the last change |
 | Redo | `Ctrl+Shift+Z` or `⌘⇧Z` | Restores the last undone change |
 | Clear undo history | | Frees memory. The drawing stays as it is. Earlier changes can no longer be undone. |
+| Cut | `Ctrl+X` or `⌘X` | Copies the chosen objects and removes them from the artboard |
+| Copy | `Ctrl+C` or `⌘C` | Copies the chosen objects, keeping shapes, paths, text, groups, styles, and masks editable |
+| Paste | `Ctrl+V` or `⌘V` | Pastes the copied objects into the current drawing, or pastes an image from the clipboard |
 | Swap colors | `X` | Exchanges the fill and outline colours |
 | Reset colors to black and white | `D` | Restores the starting colours |
 | Swatches › Add the main color to the swatches | | Adds the main colour to Swatches |

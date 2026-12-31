@@ -781,6 +781,7 @@ export const GERMAN: Record<string, string> = {
   "Partly locked": "Teilweise gesperrt",
   "Pass through": "Durchreichen",
   "Paste": "Einfügen",
+  "Paste into selection": "In Auswahl einfügen",
   "Paste layer style": "Ebenenstil einfügen",
   "Pasted": "Eingefügt",
   "Path": "Pfad",

@@ -37,10 +37,11 @@ A command stays unavailable until its needs are met: a document, a layer, a sele
 | Undo | `Ctrl+Z` or `⌘Z` | Takes back the last change. Cancels a change that is still being made. |
 | Redo | `Ctrl+Shift+Z` or `⌘⇧Z` | Restores the last undone change. |
 | Clear undo history | | Frees memory. The picture stays as it is. Earlier changes can no longer be undone. |
-| Cut | `Ctrl+X` or `⌘X` | Copies the active layer or selection and clears it from the layer. |
-| Copy | `Ctrl+C` or `⌘C` | Copies the active layer or selection. |
+| Cut | `Ctrl+X` or `⌘X` | Copies the active layer, mask, or selection and clears it. |
+| Copy | `Ctrl+C` or `⌘C` | Copies the active layer, mask, or selection. |
 | Copy merged | `Ctrl+Shift+C` or `⌘⇧C` | Copies the visible image, or the selected part of it, across all layers. |
-| Paste | `Ctrl+V` or `⌘V` | Pastes the clipboard as a new layer, or as a new document when none is open. |
+| Paste | `Ctrl+V` or `⌘V` | Pastes the clipboard as a new layer, into the active mask or selection when editing one, or as a new document when none is open. |
+| Paste into selection | `Ctrl+Shift+V` or `⌘⇧V` | Pastes the clipboard as a new layer centered in the active selection, clipped with a layer mask from the selection. |
 | Fill with the current color | `Shift+F` | Fills the layer or the selection with the main colour. |
 | Fill with the second color | | Fills with the second colour. |
 | Fill with the current pattern | | Fills a pixel layer with the current pattern. |

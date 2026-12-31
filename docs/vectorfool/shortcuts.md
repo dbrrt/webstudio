@@ -18,6 +18,9 @@ Ctrl is Command on a Mac. **Find an action** (`Ctrl+K` or `⌘K`) lists every ac
 | `Ctrl+E` or `⌘E` | Export |
 | `Ctrl+Z` or `⌘Z` | Undo |
 | `Ctrl+Shift+Z` or `⌘⇧Z` | Redo |
+| `Ctrl+X` or `⌘X` | Cut |
+| `Ctrl+C` or `⌘C` | Copy |
+| `Ctrl+V` or `⌘V` | Paste |
 | `Ctrl+K` or `⌘K` | Find an action |
 
 ## Objects

@@ -119,3 +119,38 @@ test("text stands on the path of a shape, and turns into a shape", async () => {
   expect((await layer()).text.text).toBe("Round and round it goes");
   expect(await pixel(150, 150)).toEqual([0, 0, 0, 255]);
 });
+
+test("cut, copy and paste keep vector objects editable within and across documents", async () => {
+  await fresh(120, 80, [255, 255, 255]);
+  await command("layer.add_shape", { x: 10, y: 10, shape: { kind: "rectangle", width: 30, height: 20, fill: [200, 0, 0] } });
+  await command("layer.add_shape", { x: 60, y: 20, shape: { kind: "ellipse", width: 30, height: 30, fill: [0, 0, 200] } });
+  const ids = (await active()).layers.filter((l: any) => l.shape).map((l: any) => l.id);
+  await page.run((all) => {
+    const { app } = (globalThis as any).webstudio;
+    app.choose(all[1]);
+    app.also = [all[0]];
+  }, ids);
+  // Copy and paste both shapes in the same document.
+  await page.key("c", 2);
+  await page.key("v", 2);
+  await page.wait("pasted shapes", () => (globalThis as any).webstudio.app.doc?.layers.filter((l: any) => l.shape).length === 4);
+  let doc = await active();
+  expect(doc.layers.filter((l: any) => l.shape)).toHaveLength(4);
+  expect(await page.run(() => (globalThis as any).webstudio.app.also.length)).toBe(1);
+  // Cut removes both pasted shapes in one undoable step.
+  await page.key("x", 2);
+  doc = await active();
+  expect(doc.layers.filter((l: any) => l.shape)).toHaveLength(2);
+  await page.key("z", 2);
+  doc = await active();
+  expect(doc.layers.filter((l: any) => l.shape)).toHaveLength(4);
+  // Pasting into another document preserves the editable shapes and their colors.
+  await command("document.create", { width: 120, height: 80, background: [255, 255, 255] });
+  await page.key("v", 2);
+  await page.wait("cross-doc paste", () => (globalThis as any).webstudio.app.doc?.layers.filter((l: any) => l.shape).length === 2);
+  doc = await active();
+  const pasted = doc.layers.filter((l: any) => l.shape);
+  expect(pasted.map((l: any) => l.shape.kind)).toEqual(["rectangle", "ellipse"]);
+  expect(await pixel(20, 20)).toEqual([200, 0, 0, 255]);
+  expect(await pixel(75, 35)).toEqual([0, 0, 200, 255]);
+});

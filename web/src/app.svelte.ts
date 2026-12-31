@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { EngineError, NO_MEMORY, type Copied, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
+import { EngineError, NO_MEMORY, type Copied, type Doc, type Engine, type Layer, type PasteMode, type State, type Target } from "./engine.ts";
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
@@ -176,6 +176,8 @@ export class App {
   stops = 0;
   /** The last pixels copied in this tab, kept so pasting preserves position and 16-bit depth. */
   #clipboard: Copied | null = null;
+  /** The last editable layers copied in VectorFool, stored in native format. */
+  #layerClipboard: Uint8Array<ArrayBuffer> | null = null;
   /** True while the window has stayed focused since the last copy here. */
   clipboardOwn = false;
   /** What each engine command is called. */
@@ -578,13 +580,26 @@ export class App {
     }
   }
 
-  /** Copies the active layer or merged visible image, optionally cutting it from the layer. */
+  /** Copies the active layer, mask/selection plane, merged visible image, or editable VectorFool layers. */
   copy(merged = false, cut = false): boolean {
     if (!this.doc) return false;
-    const id = merged ? 0 : (this.layer?.id ?? 0);
     try {
-      const copied = this.engine.copy(id, merged, cut);
+      if (this.kind === "paths") {
+        if (!this.layer) return false;
+        this.#layerClipboard = this.engine.copyLayers(this.layer.id, this.also, cut);
+        this.#clipboard = null;
+        this.clipboardOwn = true;
+        if (cut) {
+          this.also = [];
+          this.refresh();
+        }
+        return true;
+      }
+      const target: Target = merged ? "pixels" : this.target;
+      const id = merged ? 0 : (this.layer?.id ?? 0);
+      const copied = this.engine.copy(id, merged, cut, target);
       this.#clipboard = copied;
+      this.#layerClipboard = null;
       this.clipboardOwn = true;
       if (cut) this.refresh();
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -597,12 +612,29 @@ export class App {
     }
   }
 
+  #pasteMode(intoSelection = false): PasteMode {
+    if (!this.doc) return "document";
+    if (intoSelection) return "into_selection";
+    if (this.kind === "layers" && this.target !== "pixels") return this.target;
+    return "layer";
+  }
+
   /** Pastes from the system clipboard or from the last copy made here. */
-  async paste(): Promise<boolean> {
-    if (this.clipboardOwn && this.#clipboard) return this.#pasteCopied(this.#clipboard);
+  async paste(intoSelection = false): Promise<boolean> {
+    if (this.kind === "paths") {
+      if (this.doc && this.clipboardOwn && this.#layerClipboard) return this.#pasteLayers(this.#layerClipboard);
+      const external = await this.#readClipboardImage();
+      if (external) return this.#pasteBlob(external, "", this.#pasteMode(false));
+      if (this.doc && this.#layerClipboard) return this.#pasteLayers(this.#layerClipboard);
+      if (this.#clipboard) return this.#pasteCopied(this.#clipboard, this.#pasteMode(false));
+      this.notice(tr("There is nothing on the clipboard to paste."));
+      return false;
+    }
+    const mode = this.#pasteMode(intoSelection);
+    if (this.clipboardOwn && this.#clipboard) return this.#pasteCopied(this.#clipboard, mode);
     const external = await this.#readClipboardImage();
-    if (external) return this.#pasteBlob(external);
-    if (this.#clipboard) return this.#pasteCopied(this.#clipboard);
+    if (external) return this.#pasteBlob(external, "", mode);
+    if (this.#clipboard) return this.#pasteCopied(this.#clipboard, mode);
     this.notice(tr("There is nothing on the clipboard to paste."));
     return false;
   }
@@ -610,16 +642,18 @@ export class App {
   /** Pastes files from a browser paste event, falling back to what was copied here when none arrived. */
   async pasteFiles(files: File[]): Promise<void> {
     if (!files.length) {
-      if (this.#clipboard) this.#pasteCopied(this.#clipboard);
+      if (this.kind === "paths" && this.doc && this.#layerClipboard) this.#pasteLayers(this.#layerClipboard);
+      else if (this.#clipboard) this.#pasteCopied(this.#clipboard, this.#pasteMode(false));
       else this.notice(tr("There is nothing on the clipboard to paste."));
       return;
     }
     const other: File[] = [];
+    const mode = this.#pasteMode(false);
     for (const file of files) {
       if (/^image\/(png|jpeg|webp|gif|bmp|avif)$/i.test(file.type)) {
         // Screenshots from the browser are often called image.png; keep the default layer name for those.
         const name = /^image\.[a-z]+$/i.test(file.name) ? "" : file.name.replace(/\.[^.]*$/, "");
-        await this.#pasteBlob(file, name);
+        await this.#pasteBlob(file, name, mode);
       } else {
         other.push(file);
       }
@@ -627,9 +661,22 @@ export class App {
     if (other.length) await this.openFiles(other, this.doc ? "layer" : "document");
   }
 
-  #pasteCopied(c: Copied): boolean {
+  #pasteLayers(bytes: Uint8Array<ArrayBuffer>): boolean {
     try {
-      this.engine.pastePng(c.png, "", this.doc ? [c.x, c.y] : null, !this.doc);
+      const ids = this.engine.pasteLayers(bytes);
+      this.refresh();
+      this.also = ids.slice(0, -1);
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  #pasteCopied(c: Copied, mode: PasteMode): boolean {
+    try {
+      const at: [number, number] | null = mode === "document" || mode === "into_selection" ? null : [c.x, c.y];
+      this.engine.pastePng(c.png, "", at, mode);
       this.refresh();
       return true;
     } catch (e) {
@@ -638,18 +685,18 @@ export class App {
     }
   }
 
-  async #pasteBlob(blob: Blob, name = ""): Promise<boolean> {
+  async #pasteBlob(blob: Blob, name = "", mode: PasteMode = this.#pasteMode(false)): Promise<boolean> {
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       if (this.#clipboard && bytes.length === this.#clipboard.png.length && bytes.every((b, i) => b === this.#clipboard!.png[i])) {
-        return this.#pasteCopied(this.#clipboard);
+        return this.#pasteCopied(this.#clipboard, mode);
       }
       const info = this.engine.probe(bytes);
       if (info.format === "png") {
-        this.engine.pastePng(bytes, name, null, !this.doc);
+        this.engine.pastePng(bytes, name, null, mode);
       } else {
         const px = await decode(new Blob([bytes], { type: blob.type || `image/${info.format}` }));
-        this.engine.pasteImage(px.data, px.width, px.height, name, null, !this.doc);
+        this.engine.pasteImage(px.data, px.width, px.height, name, null, mode);
       }
       this.refresh();
       return true;

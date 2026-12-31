@@ -26,6 +26,7 @@ Ctrl is Command on a Mac. **Find an action** (`Ctrl+K` or `⌘K`) lists every ac
 | `Ctrl+C` or `⌘C` | Copy |
 | `Ctrl+Shift+C` or `⌘⇧C` | Copy merged |
 | `Ctrl+V` or `⌘V` | Paste |
+| `Ctrl+Shift+V` or `⌘⇧V` | Paste into selection |
 | `Ctrl+K` or `⌘K` | Find an action |
 
 ## Layers and selections

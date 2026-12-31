@@ -287,3 +287,38 @@ test("cut, copy, copy merged and paste work with shortcuts and clipboard events"
   await page.key("c", 2);
   expect(await notices()).toContain("There is nothing to copy here.");
 });
+
+test("paste into selection and mask clipboard work", async () => {
+  await fresh(40, 30, [20, 40, 60]);
+  await command("layer.add");
+  await command("paint.fill", { layer: 2, color: [220, 30, 40] });
+  await page.key("c", 2);
+  await command("layer.delete", { id: 2 });
+  // Paste into selection clips the pasted layer with a mask from the selection.
+  await command("select.rectangle", { x: 10, y: 8, width: 12, height: 10 });
+  await page.key("v", 2 | 8);
+  await page.wait("pasted masked layer", () => (globalThis as any).webstudio.app.doc?.layers.length === 2);
+  let doc = await active();
+  const masked = doc.layers.at(-1);
+  expect(masked).toMatchObject({ name: "Pasted", mask: true });
+  expect(await pixel(15, 12)).toEqual([220, 30, 40, 255]);
+  expect(await pixel(2, 2)).toEqual([20, 40, 60, 255]);
+  // Cut and paste the layer mask plane directly while editing the mask.
+  await command("select.none");
+  await page.run(() => (globalThis as any).webstudio.app.paintOn("mask"));
+  await page.key("x", 2);
+  expect(await pixel(15, 12)).toEqual([20, 40, 60, 255]);
+  await page.key("v", 2);
+  expect(await pixel(15, 12)).toEqual([220, 30, 40, 255]);
+  expect(await pixel(2, 2)).toEqual([20, 40, 60, 255]);
+  // Undoing twice restores the mask before cut; two more undo Clear selection and Paste into selection.
+  await page.key("z", 2);
+  expect(await pixel(15, 12)).toEqual([20, 40, 60, 255]);
+  await page.key("z", 2);
+  expect(await pixel(15, 12)).toEqual([220, 30, 40, 255]);
+  await page.key("z", 2);
+  expect((await active()).selection).toBe(true);
+  await page.key("z", 2);
+  doc = await active();
+  expect(doc.layers).toHaveLength(1);
+});
