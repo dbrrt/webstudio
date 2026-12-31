@@ -105,6 +105,8 @@
     }
     const a = all.find((x) => x.keys && (app.typedKeys || !typed(x.keys)) && matches(e, x.keys));
     if (!a) return;
+    // Let the browser's own paste event bring images from other apps without asking for clipboard access.
+    if (a.id === "paste" && a.keys === "Mod+V" && !app.clipboardOwn) return;
     e.preventDefault();
     if (a.needs && !app.doc) return;
     if (a.needs === "layer" && !app.layer) return app.notice(tr("Choose a layer first."));
@@ -118,6 +120,27 @@
     if (d?.kind === "ask") d.answer(v);
   }
 
+  function paste(e: ClipboardEvent) {
+    if (app.dialog || tools.dragging) return;
+    const field = e.target instanceof HTMLElement && (e.target.matches("input:not([type=range]):not([type=checkbox]), select, textarea") || e.target.isContentEditable);
+    if (field) return;
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length && e.clipboardData?.items) {
+      for (const item of e.clipboardData.items) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (app.kind === "layers") {
+      e.preventDefault();
+      void app.pasteFiles(files);
+    } else if (files.length) {
+      e.preventDefault();
+      void app.openFiles(files, app.doc ? "layer" : "document");
+    }
+  }
+
   function drop(e: DragEvent) {
     if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
@@ -125,9 +148,9 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} ondrop={drop}
+<svelte:window onkeydown={keydown} ondrop={drop} onblur={() => (app.clipboardOwn = false)}
   ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
-  onpaste={(e) => e.clipboardData?.files.length && app.openFiles(e.clipboardData.files, app.doc ? "layer" : "document")}
+  onpaste={paste}
   onbeforeunload={(e) => app.state.documents.some((d) => app.unsaved(d.id)) && e.preventDefault()} />
 
 <TopBar {app} {action} />

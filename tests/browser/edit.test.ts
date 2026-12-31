@@ -234,3 +234,56 @@ test("automatic contrast adds levels that can be changed", async () => {
   expect(await pixel(5, 5)).toEqual([255, 255, 255, 255]);
   expect((await active()).layers.at(-1).adjustment.levels).toMatchObject({ in_black: 90, in_white: 160 });
 });
+
+test("cut, copy, copy merged and paste work with shortcuts and clipboard events", async () => {
+  await fresh(40, 30, [10, 20, 30]);
+  // Copy and paste a selected rectangle at its original place.
+  await command("select.rectangle", { x: 6, y: 5, width: 12, height: 10 });
+  await page.key("c", 2);
+  await page.key("v", 2);
+  let doc = await active();
+  expect(doc.layers.at(-1)).toMatchObject({ name: "Pasted", x: 6, y: 5 });
+  expect(await pixel(10, 10)).toEqual([10, 20, 30, 255]);
+  // Undo removes the pasted layer; cut clears the selected area on the background.
+  await page.key("z", 2);
+  await page.key("x", 2);
+  expect(await pixel(10, 10)).toEqual([0, 0, 0, 0]);
+  expect(await pixel(0, 0)).toEqual([10, 20, 30, 255]);
+  // Paste puts the cut pixels back; two undos restore the original background.
+  await page.key("v", 2);
+  expect(await pixel(10, 10)).toEqual([10, 20, 30, 255]);
+  await page.key("z", 2);
+  expect(await pixel(10, 10)).toEqual([0, 0, 0, 0]);
+  await page.key("z", 2);
+  expect(await pixel(10, 10)).toEqual([10, 20, 30, 255]);
+  // Copy merged combines visible layers, and pasting with no open document creates a new one.
+  await command("layer.add");
+  await command("paint.fill", { layer: 2, color: [200, 100, 50], opacity: 0.5 });
+  const merged = await pixel(10, 10);
+  await page.key("c", 2 | 8);
+  await page.run(() => {
+    const { app } = (globalThis as any).webstudio;
+    for (const d of [...app.state.documents]) app.run("document.close", { id: d.id });
+  });
+  await page.key("v", 2);
+  doc = await active();
+  expect(doc).toMatchObject({ width: 12, height: 10 });
+  expect(await page.run(() => (globalThis as any).webstudio.app.state.documents[0].name)).toBe("Pasted");
+  expect(await pixel(4, 4)).toEqual(merged);
+  // A browser paste event carrying a PNG image pastes it as a new layer.
+  const png = await page.run(() => Array.from((globalThis as any).webstudio.app.engine.exportPng(1) as Uint8Array));
+  await fresh(40, 30, [0, 0, 0]);
+  await page.run((bytes: number[]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "image.png", { type: "image/png" }));
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, png);
+  await page.wait("pasted layer", () => (globalThis as any).webstudio.app.doc?.layers.length === 2);
+  doc = await active();
+  expect(doc.layers.at(-1).name).toBe("Pasted");
+  expect(await pixel(20, 15)).toEqual(merged);
+  // Copying an empty layer reports that there is nothing to copy.
+  await fresh(20, 20, null);
+  await page.key("c", 2);
+  expect(await notices()).toContain("There is nothing to copy here.");
+});

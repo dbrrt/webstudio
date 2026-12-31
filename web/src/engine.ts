@@ -310,6 +310,14 @@ export interface JobOptions {
   bits?: 8 | 16;
 }
 
+export interface Copied {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  png: Uint8Array<ArrayBuffer>;
+}
+
 const channel = new MessageChannel();
 const waiting: (() => void)[] = [];
 channel.port1.onmessage = () => waiting.shift()?.();
@@ -335,6 +343,9 @@ interface Exports {
   ws_state(): number;
   ws_probe(ptr: number, len: number): number;
   ws_add_image(ptr: number, w: number, h: number, name: number, nameLen: number, file: number, fileLen: number, asDocument: number): number;
+  ws_copy(id: number, merged: number, cut: number): number;
+  ws_paste_png(ptr: number, len: number, name: number, nameLen: number, x: number, y: number, place: number, asDocument: number): number;
+  ws_paste_image(ptr: number, w: number, h: number, name: number, nameLen: number, x: number, y: number, place: number, asDocument: number): number;
   ws_add_info(ptr: number, len: number, location: number): number;
   ws_job_pixels(ptr: number, len: number, w: number, h: number, kind: number): number;
   ws_open(ptr: number, len: number, name: number, nameLen: number, asDocument: number): number;
@@ -390,7 +401,7 @@ export class Engine {
   static async load(source: BufferSource): Promise<Engine> {
     const { instance } = (await WebAssembly.instantiate(source, {})) as unknown as WebAssembly.WebAssemblyInstantiatedSource;
     const x = instance.exports as unknown as Exports;
-    if (x.ws_abi_version() !== 17) throw new Error(tr("The engine and the interface are different versions. Reload the page."));
+    if (x.ws_abi_version() !== 18) throw new Error(tr("The engine and the interface are different versions. Reload the page."));
     const engine = new Engine(x);
     if (language !== "en") engine.#check(engine.#with([JSON.stringify(words)], x.ws_words));
     return engine;
@@ -509,6 +520,38 @@ export class Engine {
   addImage(px: Uint8Array, w: number, h: number, name: string, asDocument: boolean, file = new Uint8Array()): void {
     this.#changed();
     this.#check(this.#with([px, name, file], (p, _n, s, sn, f, fn) => this.#x.ws_add_image(p!, w, h, s!, sn!, f!, fn!, asDocument ? 1 : 0)));
+    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
+  }
+
+  /** Copies the active layer or merged visible image as PNG, optionally cutting it from the layer. */
+  copy(id: number, merged = false, cut = false): Copied {
+    if (cut) this.#changed();
+    this.#check(this.#x.ws_copy(id, merged ? 1 : 0, cut ? 1 : 0));
+    if (cut) this.onStep?.(null, {}, { coalesce: "", replace: false });
+    const raw = this.#result();
+    const view = new DataView(raw.buffer, raw.byteOffset, 16);
+    return {
+      x: view.getInt32(0, true),
+      y: view.getInt32(4, true),
+      width: view.getInt32(8, true),
+      height: view.getInt32(12, true),
+      png: raw.slice(16),
+    };
+  }
+
+  /** Pastes a PNG image as a new layer (or new document when `asDocument` is true). */
+  pastePng(bytes: Uint8Array, name: string, at: [number, number] | null, asDocument: boolean): void {
+    this.#changed();
+    this.#check(this.#with([bytes, name], (p, pl, s, sl) =>
+      this.#x.ws_paste_png(p!, pl!, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, asDocument ? 1 : 0)));
+    if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
+  }
+
+  /** Pastes decoded 8-bit RGBA pixels as a new layer (or new document when `asDocument` is true). */
+  pasteImage(px: Uint8Array, w: number, h: number, name: string, at: [number, number] | null, asDocument: boolean): void {
+    this.#changed();
+    this.#check(this.#with([px, name], (p, _n, s, sl) =>
+      this.#x.ws_paste_image(p!, w, h, s!, sl!, at ? at[0] : 0, at ? at[1] : 0, at ? 1 : 0, asDocument ? 1 : 0)));
     if (!asDocument) this.onStep?.(null, {}, { coalesce: "", replace: false });
   }
 

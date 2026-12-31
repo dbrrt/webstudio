@@ -682,6 +682,10 @@ export function actions(app: App): Action[] {
     { id: "clear-history", title: tr("Clear undo history"), needs: "history", run: async () => {
       if (await app.ask({ title: tr("Clear undo history"), submit: tr("Clear"), note: tr("This makes room in memory. The image stays as it is, but you cannot undo earlier changes any more."), fields: [] })) app.run("history.clear");
     } },
+    { id: "cut", title: tr("Cut"), keys: "Mod+X", needs: "layer", run: () => app.copy(false, true) },
+    { id: "copy", title: tr("Copy"), keys: "Mod+C", needs: "layer", run: () => app.copy(false, false) },
+    { id: "copy-merged", title: tr("Copy merged"), keys: "Mod+Shift+C", needs: "document", run: () => app.copy(true, false) },
+    { id: "paste", title: tr("Paste"), keys: "Mod+V", run: () => app.paste() },
     { id: "image-size", title: tr("Image size"), asks: true, needs: "document", run: () => resize(app, true) },
     { id: "canvas-size", title: tr("Canvas size"), asks: true, needs: "document", run: () => resize(app, false) },
     { id: "slice-selection", title: tr("Slice from the selection"), asks: true, needs: "selection", run: async () => {

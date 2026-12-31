@@ -56,7 +56,7 @@ export const MENUS: Menu[] = [
     { title: tr("Recordings"), items: list("record", "play", "play-files", "-", "recording-open", "recording-manage") },
   ] },
   { title: tr("Edit"), items: [
-    ...list("undo", "redo", "clear-history", "-", "fill", "fill-back", "fill-pattern", "gradient", "clear", "-"),
+    ...list("undo", "redo", "clear-history", "-", "cut", "copy", "copy-merged", "paste", "-", "fill", "fill-back", "fill-pattern", "gradient", "clear", "-"),
     { title: tr("Transform"), items: list("transform", "transform-handles", "distort", "bend", "scale-content", "-", "flip-h", "flip-v") },
     { title: tr("Brushes"), items: list("brush-save", "brush-manage", "brush-open", "-", "brush-tip", "brush-tip-delete", "-", "pattern-make", "pattern-delete", "-", "brush-reset") },
     { title: tr("Swatches"), items: list("swatch-add", "swatch-remove", "swatches-reset", "-", "swatches-open", "swatches-save") },

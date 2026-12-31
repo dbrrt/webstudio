@@ -56,6 +56,7 @@ pub const Error = error{
     ManyColors,
     LongText,
     NothingShown,
+    NothingToCopy,
 };
 
 pub fn checkSize(w: i64, h: i64) Error!void {

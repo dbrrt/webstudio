@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { EngineError, NO_MEMORY, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
+import { EngineError, NO_MEMORY, type Copied, type Doc, type Engine, type Layer, type State, type Target } from "./engine.ts";
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
@@ -174,6 +174,10 @@ export class App {
   also: number[] = $state.raw([]);
   /** Goes up whenever the person cancels a change. */
   stops = 0;
+  /** The last pixels copied in this tab, kept so pasting preserves position and 16-bit depth. */
+  #clipboard: Copied | null = null;
+  /** True while the window has stayed focused since the last copy here. */
+  clipboardOwn = false;
   /** What each engine command is called. */
   readonly titles: Map<string, string>;
 
@@ -329,7 +333,7 @@ export class App {
   }
 
   fail(e: unknown): void {
-    if (e instanceof EngineError && (e.code === "NothingToUndo" || e.code === "NothingToRedo")) return this.notice(e.message);
+    if (e instanceof EngineError && (e.code === "NothingToUndo" || e.code === "NothingToRedo" || e.code === "NothingToCopy")) return this.notice(e.message);
     // The browser also runs out of memory, for example for the pixels of a photo.
     const full = e instanceof RangeError && /alloc|memory/i.test(e.message);
     this.notice(full ? NO_MEMORY : e instanceof Error ? e.message : String(e), "error");
@@ -572,5 +576,99 @@ export class App {
         this.notice(`${file.name}: ${e instanceof Error ? e.message : e}`, "error");
       }
     }
+  }
+
+  /** Copies the active layer or merged visible image, optionally cutting it from the layer. */
+  copy(merged = false, cut = false): boolean {
+    if (!this.doc) return false;
+    const id = merged ? 0 : (this.layer?.id ?? 0);
+    try {
+      const copied = this.engine.copy(id, merged, cut);
+      this.#clipboard = copied;
+      this.clipboardOwn = true;
+      if (cut) this.refresh();
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        void navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([copied.png], { type: "image/png" }) })]).catch(() => {});
+      }
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  /** Pastes from the system clipboard or from the last copy made here. */
+  async paste(): Promise<boolean> {
+    if (this.clipboardOwn && this.#clipboard) return this.#pasteCopied(this.#clipboard);
+    const external = await this.#readClipboardImage();
+    if (external) return this.#pasteBlob(external);
+    if (this.#clipboard) return this.#pasteCopied(this.#clipboard);
+    this.notice(tr("There is nothing on the clipboard to paste."));
+    return false;
+  }
+
+  /** Pastes files from a browser paste event, falling back to what was copied here when none arrived. */
+  async pasteFiles(files: File[]): Promise<void> {
+    if (!files.length) {
+      if (this.#clipboard) this.#pasteCopied(this.#clipboard);
+      else this.notice(tr("There is nothing on the clipboard to paste."));
+      return;
+    }
+    const other: File[] = [];
+    for (const file of files) {
+      if (/^image\/(png|jpeg|webp|gif|bmp|avif)$/i.test(file.type)) {
+        // Screenshots from the browser are often called image.png; keep the default layer name for those.
+        const name = /^image\.[a-z]+$/i.test(file.name) ? "" : file.name.replace(/\.[^.]*$/, "");
+        await this.#pasteBlob(file, name);
+      } else {
+        other.push(file);
+      }
+    }
+    if (other.length) await this.openFiles(other, this.doc ? "layer" : "document");
+  }
+
+  #pasteCopied(c: Copied): boolean {
+    try {
+      this.engine.pastePng(c.png, "", this.doc ? [c.x, c.y] : null, !this.doc);
+      this.refresh();
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  async #pasteBlob(blob: Blob, name = ""): Promise<boolean> {
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (this.#clipboard && bytes.length === this.#clipboard.png.length && bytes.every((b, i) => b === this.#clipboard!.png[i])) {
+        return this.#pasteCopied(this.#clipboard);
+      }
+      const info = this.engine.probe(bytes);
+      if (info.format === "png") {
+        this.engine.pastePng(bytes, name, null, !this.doc);
+      } else {
+        const px = await decode(new Blob([bytes], { type: blob.type || `image/${info.format}` }));
+        this.engine.pasteImage(px.data, px.width, px.height, name, null, !this.doc);
+      }
+      this.refresh();
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  async #readClipboardImage(): Promise<Blob | null> {
+    if (!navigator.clipboard?.read) return null;
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t === "image/png") ?? item.types.find((t) => t.startsWith("image/"));
+        if (type) return await item.getType(type);
+      }
+    } catch {
+      // Without clipboard permission, pasting still works with what was copied here.
+    }
+    return null;
   }
 }

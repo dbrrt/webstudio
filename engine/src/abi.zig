@@ -22,7 +22,8 @@ const color = @import("color.zig");
 const png = @import("png.zig");
 const source = @import("source.zig");
 const transform = @import("transform.zig");
-const Style = @import("style.zig").Style;
+const style = @import("style.zig");
+const Style = style.Style;
 const Kept = @import("kept.zig").Kept;
 const Mode = @import("blend.zig").Mode;
 const Session = @import("session.zig").Session;
@@ -126,6 +127,7 @@ fn message(e: doc.Error) []const u8 {
         error.ManyColors => "A shape has one color. Give all letters the same color first.",
         error.LongText => "This text is too long to become one shape. Split it into several texts first.",
         error.NothingShown => "This shows nothing, so there is no file to make.",
+        error.NothingToCopy => "There is nothing to copy here.",
         error.Busy => "Finish the current stroke first.",
         error.Working => "Another change is still being made. Wait for it, or cancel it.",
     };
@@ -144,7 +146,7 @@ fn slice(ptr: ?[*]const u8, len: usize) []const u8 {
 }
 
 export fn ws_abi_version() u32 {
-    return 17;
+    return 18;
 }
 export fn ws_alloc(len: usize) ?[*]u8 {
     spare();
@@ -327,26 +329,45 @@ export fn ws_probe(ptr: ?[*]const u8, len: usize) u32 {
 
 /// `file` is where the pixels come from, for the photo information in it. It can be empty.
 /// `fine` holds the pixels instead of `px` when they have 16 bits.
-fn addImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8, as_document: bool, file: []const u8) doc.Error!void {
+fn placeImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8, at: ?[2]i32, paste: bool, as_document: bool, file: []const u8) doc.Error!void {
     try session.idle();
     var d: Document = if (as_document) .{ .w = w, .h = h, .deep = fine.len > 0 } else try (try session.open()).current().clone(gpa);
     {
         errdefer d.deinit(gpa);
-        const n = try d.add(gpa, .pixel, doc.word(if (as_document) "Background" else "Image"));
+        const base = if (as_document) doc.word("Background") else if (paste) doc.word("Pasted") else doc.word("Image");
+        const n = try d.add(gpa, .pixel, base);
         if (name.len > 0) n.setName(gpa, name) catch |e| if (e == error.OutOfMemory) return e;
         if (!as_document) {
-            n.x = @divFloor(d.w - w, 2);
-            n.y = @divFloor(d.h - h, 2);
+            if (at) |pos| {
+                // Keep the copied position when it overlaps the canvas; otherwise center so it is visible.
+                const overlaps = pos[0] + w > 0 and pos[1] + h > 0 and pos[0] < d.w and pos[1] < d.h;
+                n.x = if (overlaps) pos[0] else @divFloor(d.w - w, 2);
+                n.y = if (overlaps) pos[1] else @divFloor(d.h - h, 2);
+            } else {
+                n.x = @divFloor(d.w - w, 2);
+                n.y = @divFloor(d.h - h, 2);
+            }
         }
         const area: tile.Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
         if (fine.len > 0) try n.pixels.writeWide(gpa, area, fine) else try n.pixels.write(gpa, area, px);
         n.pixels.trim(gpa);
+        if (!as_document) try style.refresh(gpa, &d);
     }
     if (as_document) if (exif.find(file)) |i| {
         errdefer d.deinit(gpa);
         d.info = try gpa.dupe(u8, i);
     };
-    if (as_document) try session.addDocument(d, if (name.len > 0) name else "Untitled") else try session.commit(d, "Add image", 0);
+    if (as_document) {
+        try session.addDocument(d, if (name.len > 0) name else if (paste) doc.word("Pasted") else "Untitled");
+    } else if (paste) {
+        try session.commit(d, "Paste", 0);
+    } else {
+        try session.commit(d, "Add image", 0);
+    }
+}
+
+fn addImage(px: []const u8, fine: []const u16, w: i32, h: i32, name: []const u8, as_document: bool, file: []const u8) doc.Error!void {
+    return placeImage(px, fine, w, h, name, null, false, as_document, file);
 }
 
 pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, file: ?[*]const u8, file_len: usize, as_document: u32) u32 {
@@ -354,6 +375,192 @@ pub export fn ws_add_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8
     defer spend();
     doc.checkSize(w, h) catch |e| return finish(e);
     return finish(addImage(slice(ptr, @intCast(w * h * 4)), &.{}, w, h, slice(name, name_len), as_document != 0, slice(file, file_len)));
+}
+
+/// Copies the active layer or the merged visible image into a 16-byte `[x, y, w, h]` header followed by PNG bytes.
+fn encodeCopied(comptime T: type, d: *const Document, id: u32, merged: bool) doc.Error![]u8 {
+    const n: ?*const doc.Node = if (merged) null else try d.node(id);
+    if (n) |node| if (node.kind == .adjustment) return error.NotPaintable;
+    const box: tile.Rect = if (merged)
+        if (d.selection) |*s| (transform.content(s) orelse return error.NothingToCopy).intersect(d.canvas()) else d.canvas()
+    else if (n.?.kind == .group and n.?.flat == null) blk: {
+        const ext = transform.extent(d, n.?.id) orelse return error.NothingToCopy;
+        break :blk if (d.selection) |*s| ext.intersect(transform.content(s) orelse return error.NothingToCopy) else ext;
+    } else blk: {
+        const c = transform.content(n.?.shown()) orelse return error.NothingToCopy;
+        const layer_box: tile.Rect = .{ .x = c.x + n.?.x, .y = c.y + n.?.y, .w = c.w, .h = c.h };
+        break :blk if (d.selection) |*s| layer_box.intersect(transform.content(s) orelse return error.NothingToCopy) else layer_box;
+    };
+    if (box.w <= 0 or box.h <= 0) return error.NothingToCopy;
+    try doc.checkSize(box.w, box.h);
+    const bw: usize = @intCast(box.w);
+    const bh: usize = @intCast(box.h);
+    const px = try gpa.alloc(T, bw * bh * 4);
+    defer gpa.free(px);
+    if (merged) {
+        try composite.renderAs(gpa, d, box, T, px);
+    } else if (n.?.kind == .group and n.?.flat == null) {
+        const chunk_buf = try gpa.alloc(T, tile.size * tile.size * 4);
+        defer gpa.free(chunk_buf);
+        var cy = box.y;
+        while (cy < box.y + box.h) : (cy += tile.size) {
+            var cx = box.x;
+            while (cx < box.x + box.w) : (cx += tile.size) {
+                const c = box.intersect(.{ .x = cx, .y = cy, .w = tile.size, .h = tile.size });
+                const cw: usize = @intCast(c.w);
+                const ch: usize = @intCast(c.h);
+                try composite.inside(gpa, d, n.?.id, c, T, chunk_buf[0 .. cw * ch * 4]);
+                for (0..ch) |yi| {
+                    const dst_y: usize = @intCast(c.y - box.y);
+                    const dst_x: usize = @intCast(c.x - box.x);
+                    @memcpy(px[((dst_y + yi) * bw + dst_x) * 4 ..][0 .. cw * 4], chunk_buf[yi * cw * 4 ..][0 .. cw * 4]);
+                }
+            }
+        }
+    } else {
+        const local: tile.Rect = .{ .x = box.x - n.?.x, .y = box.y - n.?.y, .w = box.w, .h = box.h };
+        if (T == u16) n.?.shown().readWide(local, px) else n.?.shown().read(local, px);
+    }
+    const mask: ?*const tile.Plane = if (n) |node| (if (node.mask_enabled) (if (node.mask) |*m| m else null) else null) else null;
+    const sel: ?*const tile.Plane = if (d.selection) |*s| s else null;
+    const sel_row: []u8 = if (sel != null) try gpa.alloc(u8, bw) else &.{};
+    defer gpa.free(sel_row);
+    const mask_row: []T = if (mask != null) try gpa.alloc(T, bw) else &.{};
+    defer gpa.free(mask_row);
+    var lo_x: usize = bw;
+    var lo_y: usize = bh;
+    var hi_x: usize = 0;
+    var hi_y: usize = 0;
+    var any = false;
+    const max_v: u64 = std.math.maxInt(T);
+    const denom: u64 = 255 * max_v;
+    for (0..bh) |y| {
+        const doc_y = box.y + @as(i32, @intCast(y));
+        if (sel) |s| s.read(.{ .x = box.x, .y = doc_y, .w = box.w, .h = 1 }, sel_row);
+        if (mask) |m| {
+            const mr: tile.Rect = .{ .x = box.x - n.?.x, .y = doc_y - n.?.y, .w = box.w, .h = 1 };
+            if (T == u16) m.readWide(mr, mask_row) else m.read(mr, mask_row);
+        }
+        for (0..bw) |x| {
+            const p = px[(y * bw + x) * 4 ..][0..4];
+            if (sel != null or mask != null) {
+                const sv: u64 = if (sel != null) sel_row[x] else 255;
+                const mv: u64 = if (mask != null) mask_row[x] else max_v;
+                p[3] = @intCast((@as(u64, p[3]) * sv * mv + denom / 2) / denom);
+            }
+            if (p[3] == 0) {
+                p.* = @splat(0);
+            } else {
+                any = true;
+                lo_x = @min(lo_x, x);
+                lo_y = @min(lo_y, y);
+                hi_x = @max(hi_x, x);
+                hi_y = @max(hi_y, y);
+            }
+        }
+    }
+    if (!any) return error.NothingToCopy;
+    const ow: usize = hi_x - lo_x + 1;
+    const oh: usize = hi_y - lo_y + 1;
+    const enc = try png.Encoder.create(gpa, ow, oh, false, @bitSizeOf(T));
+    defer enc.destroy();
+    for (lo_y..hi_y + 1) |y| try enc.write(T, px[(y * bw + lo_x) * 4 ..][0 .. ow * 4]);
+    const encoded = try enc.finish();
+    defer gpa.free(encoded);
+    const out = try gpa.alloc(u8, 16 + encoded.len);
+    const meta = [4]i32{ box.x + @as(i32, @intCast(lo_x)), box.y + @as(i32, @intCast(lo_y)), @intCast(ow), @intCast(oh) };
+    for (meta, 0..) |v, i| std.mem.writeInt(i32, out[i * 4 ..][0..4], v, .little);
+    @memcpy(out[16..], encoded);
+    return out;
+}
+
+fn copyPixels(id_arg: u32, merged: bool, cut: bool) doc.Error!void {
+    if (cut and merged) return error.InvalidParams;
+    if (!cut) {
+        const cur = try session.visible();
+        const id = if (id_arg != 0) id_arg else cur.active;
+        const out = if (cur.deep) try encodeCopied(u16, cur, id, merged) else try encodeCopied(u8, cur, id, merged);
+        return setResult(out);
+    }
+    try session.idle();
+    var d = try (try session.open()).current().clone(gpa);
+    const out = blk: {
+        errdefer d.deinit(gpa);
+        const id = if (id_arg != 0) id_arg else d.active;
+        _ = try paint.target(&d, id, .pixels);
+        const n = try d.node(id);
+        if (n.lock_alpha) return error.AlphaLocked;
+        const out = if (d.deep) try encodeCopied(u16, &d, id, false) else try encodeCopied(u8, &d, id, false);
+        errdefer gpa.free(out);
+        if (d.selection) |*s| {
+            var keys: std.ArrayList(tile.Key) = .empty;
+            defer keys.deinit(gpa);
+            try keys.ensureTotalCapacity(gpa, n.pixels.tiles.count());
+            var it = n.pixels.tiles.keyIterator();
+            while (it.next()) |key| keys.appendAssumeCapacity(key.*);
+            const sel_buf = try gpa.alloc(u8, tile.size * tile.size);
+            defer gpa.free(sel_buf);
+            for (keys.items) |key| {
+                const r: tile.Rect = .{ .x = key.x * tile.size, .y = key.y * tile.size, .w = tile.size, .h = tile.size };
+                s.read(.{ .x = r.x + n.x, .y = r.y + n.y, .w = r.w, .h = r.h }, sel_buf);
+                if (std.mem.allEqual(u8, sel_buf, 0)) continue;
+                const t = try n.pixels.writable(gpa, key);
+                if (d.deep) try t.deepen(gpa);
+                for (sel_buf, 0..) |v, i| {
+                    if (v == 0) continue;
+                    const a: u16 = @intCast((@as(u32, t.wide(i * 4 + 3)) * (255 - v) + 127) / 255);
+                    if (a == 0 or (!d.deep and tile.narrow(a) == 0)) {
+                        for (0..4) |c| t.set(i * 4 + c, 0);
+                    } else {
+                        t.set(i * 4 + 3, a);
+                    }
+                }
+            }
+            n.pixels.trim(gpa);
+        } else {
+            n.pixels.deinit(gpa);
+            n.pixels = .{ .bpp = 4, .deep = d.deep };
+        }
+        try style.refresh(gpa, &d);
+        break :blk out;
+    };
+    errdefer gpa.free(out);
+    try session.commit(d, "Cut", 0);
+    setResult(out);
+}
+
+/// Copies the active layer (or the merged visible image when `merged` is 1) into a 16-byte `[x, y, w, h]` header
+/// followed by PNG bytes. When `cut` is 1, erases the copied pixels from the active layer in an undoable step.
+pub export fn ws_copy(id: u32, merged: u32, cut: u32) u32 {
+    spare();
+    defer spend();
+    return finish(copyPixels(id, merged != 0, cut != 0));
+}
+
+fn pastePng(bytes: []const u8, name: []const u8, at: ?[2]i32, as_document: bool) doc.Error!void {
+    var p = try png.read(gpa, bytes);
+    defer p.deinit(gpa);
+    if (exif.find(bytes)) |i| {
+        p = if (p.wide.len > 0) try tiff.upright(gpa, u16, p, tiff.orientation(i)) else try tiff.upright(gpa, u8, p, tiff.orientation(i));
+    }
+    try placeImage(p.px, p.wide, p.w, p.h, name, at, true, as_document, bytes);
+}
+
+pub export fn ws_paste_png(ptr: ?[*]const u8, len: usize, name: ?[*]const u8, name_len: usize, x: i32, y: i32, place: u32, as_document: u32) u32 {
+    spare();
+    defer spend();
+    if (place != 0 and (@abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20)) return finish(error.InvalidParams);
+    const at: ?[2]i32 = if (place != 0) .{ x, y } else null;
+    return finish(pastePng(slice(ptr, len), slice(name, name_len), at, as_document != 0));
+}
+
+pub export fn ws_paste_image(ptr: ?[*]const u8, w: i32, h: i32, name: ?[*]const u8, name_len: usize, x: i32, y: i32, place: u32, as_document: u32) u32 {
+    spare();
+    defer spend();
+    doc.checkSize(w, h) catch |e| return finish(e);
+    if (place != 0 and (@abs(@as(i64, x)) > 1 << 20 or @abs(@as(i64, y)) > 1 << 20)) return finish(error.InvalidParams);
+    const at: ?[2]i32 = if (place != 0) .{ x, y } else null;
+    return finish(placeImage(slice(ptr, @intCast(w * h * 4)), &.{}, w, h, slice(name, name_len), at, true, as_document != 0, ""));
 }
 
 /// Puts the photo information of the document into a finished file.
@@ -817,4 +1024,106 @@ test "new layers are called as in the language of the interface" {
     try std.testing.expectEqual(0, ws_state());
     for ([_][]const u8{ "\"Hintergrund\"", "\"Ebene 2\"", "\"Group\"" }) |name| try std.testing.expect(std.mem.indexOf(u8, result, name) != null);
     try std.testing.expectEqual(1, ws_words("[]", 2));
+}
+
+fn copyMeta(bytes: []const u8) [4]i32 {
+    var out: [4]i32 = undefined;
+    for (&out, 0..) |*v, i| v.* = std.mem.readInt(i32, bytes[i * 4 ..][0..4], .little);
+    return out;
+}
+
+test "copy, cut, copy merged and paste" {
+    defer reset();
+    const run = struct {
+        fn call(s: []const u8) !void {
+            try std.testing.expectEqual(0, ws_command(s.ptr, s.len));
+        }
+        fn px(x: i32, y: i32) ![4]u8 {
+            try std.testing.expectEqual(0, ws_composite(x, y, 1, 1));
+            return result[0..4].*;
+        }
+    };
+    try run.call("{\"name\":\"document.create\",\"params\":{\"width\":40,\"height\":30,\"background\":[10,20,30]}}");
+    // Copy a selected rectangle from the background.
+    try run.call("{\"name\":\"select.rectangle\",\"params\":{\"x\":5,\"y\":6,\"width\":10,\"height\":8}}");
+    try std.testing.expectEqual(0, ws_copy(1, 0, 0));
+    try std.testing.expectEqual([4]i32{ 5, 6, 10, 8 }, copyMeta(result));
+    const copied = try gpa.dupe(u8, result[16..]);
+    defer gpa.free(copied);
+    // Cut the same selection; pixels inside vanish, pixels outside stay.
+    try std.testing.expectEqual(0, ws_copy(1, 0, 1));
+    try std.testing.expectEqual([4]i32{ 5, 6, 10, 8 }, copyMeta(result));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try run.px(7, 8));
+    try std.testing.expectEqual([4]u8{ 10, 20, 30, 255 }, try run.px(0, 0));
+    // Paste restores the cut pixels on a new layer at (5, 6).
+    try std.testing.expectEqual(0, ws_paste_png(copied.ptr, copied.len, null, 0, 5, 6, 1, 0));
+    try std.testing.expectEqual([4]u8{ 10, 20, 30, 255 }, try run.px(7, 8));
+    try std.testing.expectEqual([4]u8{ 10, 20, 30, 255 }, try run.px(14, 13));
+    // Undo removes the pasted layer, second undo brings back the cut pixels.
+    try run.call("{\"name\":\"history.undo\"}");
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try run.px(7, 8));
+    try run.call("{\"name\":\"history.undo\"}");
+    try std.testing.expectEqual([4]u8{ 10, 20, 30, 255 }, try run.px(7, 8));
+    // Copy merged combines visible layers.
+    try run.call("{\"name\":\"layer.add\"}");
+    try run.call("{\"name\":\"paint.fill\",\"params\":{\"layer\":2,\"color\":[200,100,50],\"opacity\":0.5}}");
+    try std.testing.expectEqual(0, ws_copy(0, 1, 0));
+    try std.testing.expectEqual([4]i32{ 5, 6, 10, 8 }, copyMeta(result));
+    const merged_png = try gpa.dupe(u8, result[16..]);
+    defer gpa.free(merged_png);
+    const merged_px = try run.px(7, 8);
+    // Paste as a new document when requested, and verify the merged pixel survived.
+    try std.testing.expectEqual(0, ws_paste_png(merged_png.ptr, merged_png.len, null, 0, 0, 0, 0, 1));
+    try std.testing.expectEqual(merged_px, try run.px(2, 2));
+    // Cut without selection clears the whole active layer and errors when empty.
+    try std.testing.expectEqual(0, ws_copy(1, 0, 1));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try run.px(2, 2));
+    try std.testing.expectEqual(1, ws_copy(1, 0, 0));
+    try std.testing.expect(std.mem.indexOf(u8, result, "NothingToCopy") != null);
+}
+
+test "copy and cut checks, masks, groups and 16-bit precision" {
+    defer reset();
+    const run = struct {
+        fn call(s: []const u8) !void {
+            try std.testing.expectEqual(0, ws_command(s.ptr, s.len));
+        }
+    };
+    try run.call("{\"name\":\"document.create\",\"params\":{\"width\":20,\"height\":20,\"background\":[40,80,120]}}");
+    // Adjustment layer cannot be copied.
+    try run.call("{\"name\":\"layer.add_adjustment\",\"params\":{\"settings\":{\"invert\":{}}}}");
+    try std.testing.expectEqual(1, ws_copy(2, 0, 0));
+    try std.testing.expect(std.mem.indexOf(u8, result, "NotPaintable") != null);
+    // Locked layer can be copied, but not cut.
+    try run.call("{\"name\":\"layer.set\",\"params\":{\"id\":1,\"locked\":true}}");
+    try std.testing.expectEqual(0, ws_copy(1, 0, 0));
+    try std.testing.expectEqual(1, ws_copy(1, 0, 1));
+    try std.testing.expect(std.mem.indexOf(u8, result, "LayerLocked") != null);
+    try run.call("{\"name\":\"layer.set\",\"params\":{\"id\":1,\"locked\":false,\"lock_alpha\":true}}");
+    try std.testing.expectEqual(1, ws_copy(1, 0, 1));
+    try std.testing.expect(std.mem.indexOf(u8, result, "AlphaLocked") != null);
+    // Mask limits what is copied and tightens bounds.
+    try run.call("{\"name\":\"layer.set\",\"params\":{\"id\":1,\"lock_alpha\":false}}");
+    try run.call("{\"name\":\"select.rectangle\",\"params\":{\"x\":3,\"y\":4,\"width\":6,\"height\":5}}");
+    try run.call("{\"name\":\"mask.add\",\"params\":{\"id\":1}}");
+    try run.call("{\"name\":\"select.none\"}");
+    try std.testing.expectEqual(0, ws_copy(1, 0, 0));
+    try std.testing.expectEqual([4]i32{ 3, 4, 6, 5 }, copyMeta(result));
+    // Group layer can be copied.
+    try run.call("{\"name\":\"layer.group\",\"params\":{\"id\":1}}");
+    const group_id = (try session.open()).current().active;
+    try std.testing.expectEqual(0, ws_copy(group_id, 0, 0));
+    try std.testing.expectEqual([4]i32{ 3, 4, 6, 5 }, copyMeta(result));
+    // Paste outside canvas centers in the target document.
+    const png_copy = try gpa.dupe(u8, result[16..]);
+    defer gpa.free(png_copy);
+    try std.testing.expectEqual(0, ws_paste_png(png_copy.ptr, png_copy.len, null, 0, 500, 500, 1, 0));
+    const pasted = try (try session.open()).current().node((try session.open()).current().active);
+    try std.testing.expectEqual(7, pasted.x);
+    try std.testing.expectEqual(7, pasted.y);
+    // 16-bit copy and paste keeps 16-bit depth.
+    try run.call("{\"name\":\"document.set_depth\",\"params\":{\"bits\":16}}");
+    try std.testing.expectEqual(0, ws_copy(pasted.id, 0, 0));
+    const info = try probe.probe(result[16..]);
+    try std.testing.expectEqual(16, info.bits);
 }
