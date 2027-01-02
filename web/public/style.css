@@ -125,6 +125,13 @@ main { grid-area: main; position: relative; overflow: hidden; min-width: 0; min-
 #path rect.chosen { fill: #fff; stroke: var(--accent); stroke-width: 2; }
 #path .still { pointer-events: none; }
 #handles [data-handle] { pointer-events: all; cursor: pointer; fill: var(--accent); }
+#crop { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; fill: none; touch-action: none; }
+#crop .dim { fill: rgb(0 0 0 / 0.55); stroke: none; }
+#crop .frame { stroke: #fff; stroke-width: 1; filter: drop-shadow(0 0 1px #000); }
+#crop .thirds { stroke: rgb(255 255 255 / 0.5); }
+#crop .body { pointer-events: all; cursor: move; fill: transparent; stroke-width: 1.5; }
+#crop [data-handle] { pointer-events: all; fill: var(--accent); }
+#crop text { stroke: #000; stroke-width: 3; paint-order: stroke; fill: #fff; text-anchor: middle; font-size: 12px; font-variant-numeric: tabular-nums; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; stroke-width: 1; stroke: #fff; filter: drop-shadow(0 0 1px #000); }
 #start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: var(--workspace); }
 #options { grid-area: options; display: flex; align-items: center; gap: 14px; height: 42px; padding: 0 12px; overflow-x: auto; scrollbar-width: thin; white-space: nowrap; border-bottom: 1px solid var(--line); }

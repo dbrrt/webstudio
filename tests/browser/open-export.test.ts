@@ -89,15 +89,64 @@ test("export shows the size and offers a fill color for JPEG", async () => {
 test("crop, image size and canvas size", async () => {
   await fresh(400, 300, [10, 200, 30]);
   await page.run(() => ((globalThis as any).webstudio.app.tool = "crop"));
+  const at = (x: number, y: number) =>
+    page.run((dx, dy) => {
+      const { app } = (globalThis as any).webstudio;
+      const r = app.renderer.canvas.getBoundingClientRect();
+      return [r.x + ((dx - app.view.x) * app.view.scale) / app.dpr, r.y + ((dy - app.view.y) * app.view.scale) / app.dpr] as [number, number];
+    }, x, y);
+  const cursor = () => page.run(() => getComputedStyle(document.getElementById("canvas")!).cursor);
+
+  const [outX, outY] = await at(-20, -20);
+  await page.mouse("mouseMoved", outX, outY);
+  expect(await cursor()).toBe("auto");
+  const [inX, inY] = await at(200, 150);
+  await page.mouse("mouseMoved", inX, inY);
+  expect(await cursor()).toBe("crosshair");
+  await page.run(() => ((globalThis as any).webstudio.app.tool = "move"));
+  expect(await cursor()).toBe("move");
+  await page.run(() => ((globalThis as any).webstudio.app.tool = "text"));
+  expect(await cursor()).toBe("text");
+  await page.run(() => ((globalThis as any).webstudio.app.tool = "crop"));
+  expect(await cursor()).toBe("crosshair");
+
   await page.drag([[100, 50], [200, 100], [300, 250]]);
   let d = await active();
+  expect([d.width, d.height]).toEqual([400, 300]);
+  expect(await page.run(() => ({
+    shown: !!document.querySelector("#crop .body"),
+    handles: document.querySelectorAll("#crop [data-handle]").length,
+    text: document.querySelector("#crop text")?.textContent,
+    crop: (globalThis as any).webstudio.app.crop,
+  }))).toEqual({ shown: true, handles: 8, text: "200 × 200 px", crop: { x: 100, y: 50, width: 200, height: 200 } });
+
+  await page.key("Escape");
+  expect(await page.run(() => !!document.querySelector("#crop"))).toBe(false);
+  d = await active();
+  expect([d.width, d.height]).toEqual([400, 300]);
+
+  await page.drag([[100, 50], [200, 100], [300, 250]]);
+  await page.key("Enter");
+  d = await active();
   expect([d.width, d.height]).toEqual([200, 200]);
+  expect(await page.run(() => !!document.querySelector("#crop"))).toBe(false);
+
   await command("document.resize_image", { width: 100, height: 50 });
   expect(await pixel(99, 49)).toEqual([10, 200, 30, 255]);
   await command("history.undo");
   await command("history.undo");
   d = await active();
   expect([d.width, d.height]).toEqual([400, 300]);
+
+  await page.drag([[100, 50], [200, 150]]);
+  // Resize bottom-right handle from (200, 150) to (250, 200), then move body right by 10 and down by 10.
+  await page.drag([[200, 150], [250, 200]]);
+  expect(await page.run(() => (globalThis as any).webstudio.app.crop)).toEqual({ x: 100, y: 50, width: 150, height: 150 });
+  await page.drag([[150, 100], [160, 110]]);
+  expect(await page.run(() => (globalThis as any).webstudio.app.crop)).toEqual({ x: 110, y: 60, width: 150, height: 150 });
+  await page.run(() => document.querySelector<HTMLButtonElement>("#options button.primary")!.click());
+  d = await active();
+  expect([d.width, d.height]).toEqual([150, 150]);
 });
 
 test("damaged and unsupported files are named and do no harm", async () => {

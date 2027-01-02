@@ -3,11 +3,13 @@
   import { actions, matches, typed } from "../actions.ts";
   import type { App, Values } from "../app.svelte.ts";
   import { fromHex } from "../color.ts";
+  import { moveCrop } from "../crop.ts";
   import { Renderer } from "../renderer.ts";
   import { Tools } from "../tools.ts";
   import { around } from "../view.ts";
   import ActionButton from "./ActionButton.svelte";
   import AskDialog from "./AskDialog.svelte";
+  import Crop from "./Crop.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import Finder from "./Finder.svelte";
   import Aids from "./Aids.svelte";
@@ -79,6 +81,13 @@
       void app.look;
       changed();
     });
+    $effect(() => {
+      void app.tool;
+      void app.doc;
+      void app.view;
+      void app.options.combine;
+      tools.syncCursor();
+    });
     const observer = new ResizeObserver(() => {
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * app.dpr));
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * app.dpr));
@@ -95,10 +104,20 @@
     if (app.dialog || tools.dragging) return;
     const field = e.target instanceof HTMLElement && e.target.matches("input:not([type=range]):not([type=checkbox]), select, textarea");
     if (field && !matches(e, "Mod+K")) return;
+    if (app.tool === "crop" && app.crop && (e.key === "Enter" || e.key === "Escape")) {
+      const clickable = e.target instanceof HTMLElement && e.target.matches("button, a");
+      if (e.key === "Escape" || !clickable) {
+        e.preventDefault();
+        if (e.key === "Enter") app.applyCrop();
+        else app.crop = null;
+        return;
+      }
+    }
     if (e.key.startsWith("Arrow") && !e.shiftKey && document.activeElement === canvas && app.doc) {
       e.preventDefault();
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] as [number, number];
-      if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
+      if (app.tool === "crop" && app.crop) app.crop = moveCrop(app.crop, dx, dy, app.doc.width, app.doc.height);
+      else if (["rectangle", "ellipse", "lasso", "polygon", "magnetic"].includes(app.tool) && app.doc.selection) app.run("select.move", { dx, dy }, "nudge-selection");
       else if ((app.tool === "move" || app.tool === "select" || app.tool === "transform") && app.layer) app.run("layer.move", { id: app.layer.id, dx, dy, ...(app.also.length ? { also: app.also } : {}) }, `nudge-${app.layer.id}`);
       else app.pan(dx * 40, dy * 40);
       return;
@@ -159,6 +178,7 @@
   <canvas id="canvas" tabindex="0" aria-label={tr("Document")} bind:this={canvas}></canvas>
   {#if app.doc}<Aids {app} doc={app.doc} />{/if}
   <svg id="overlay" aria-hidden="true" bind:this={overlay}></svg>
+  {#if app.doc && app.tool === "crop"}{#key app.doc.id}<Crop {app} doc={app.doc} />{/key}{/if}
   {#if app.doc && app.layer && app.tool === "transform"}<Handles {app} doc={app.doc} layer={app.layer} />{/if}
   {#if app.doc && (app.tool === "pen" || app.tool === "direct")}{#key app.doc.id}<PathEditor {app} />{/key}{/if}
   </div>

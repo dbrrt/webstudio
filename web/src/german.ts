@@ -829,6 +829,7 @@ export const GERMAN: Record<string, string> = {
   "Preparing the image, {0}%": "Bild wird vorbereitet, {0}%",
   "Preparing the image…": "Bild wird vorbereitet…",
   "Preset": "Vorgabe",
+  "Press Enter to crop, or Escape to cancel.": "Drücken Sie die Eingabetaste zum Zuschneiden oder Escape zum Abbrechen.",
   "Press keys": "Tasten drücken",
   "Print": "Druck",
   "Properties": "Eigenschaften",

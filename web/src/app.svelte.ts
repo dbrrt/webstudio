@@ -1,6 +1,7 @@
 import { flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { EngineError, NO_MEMORY, type Copied, type Doc, type Engine, type Layer, type PasteMode, type State, type Target } from "./engine.ts";
+import { EngineError, NO_MEMORY, type Area, type Copied, type Doc, type Engine, type Layer, type PasteMode, type State, type Target } from "./engine.ts";
+import { clampCrop } from "./crop.ts";
 import type { Renderer, View } from "./renderer.ts";
 import type { Color } from "./color.ts";
 import { decode } from "./images.ts";
@@ -152,6 +153,8 @@ export class App {
   source: { x: number; y: number } | null = $state.raw(null);
   /** From where these tools paint to where they take pixels, once the first stroke has started. */
   offset: [number, number] | null = null;
+  /** The area chosen with the crop tool before it is applied. */
+  crop: Area | null = $state.raw(null);
 
   readonly recorder: Recorder;
   readonly brushes: Brushes;
@@ -286,6 +289,21 @@ export class App {
     this.offset = null;
   }
 
+  setCrop(box: Area | null): void {
+    this.crop = box && this.doc ? clampCrop(box, this.doc.width, this.doc.height) : null;
+  }
+
+  /** Crops the active document to the pending crop selection. */
+  applyCrop(): boolean {
+    const { doc, crop } = this;
+    this.crop = null;
+    if (!doc || !crop) return false;
+    const box = clampCrop(crop, doc.width, doc.height);
+    if (!box || !this.run("document.crop", box)) return false;
+    this.fit();
+    return true;
+  }
+
   addFont(bytes: Uint8Array): string {
     const name = this.engine.addFont(bytes);
     if (!this.fonts.includes(name)) this.fonts = [...this.fonts, name].sort();
@@ -307,6 +325,7 @@ export class App {
   refresh(): void {
     this.state = this.engine.state();
     if (!this.#fonts && this.doc?.layers.some((l) => l.text)) void this.loadFonts();
+    if (!this.doc) this.crop = null;
     if (!this.doc?.selection) this.editSelection = false;
     if (this.also.length) this.also = this.also.filter((id) => id !== this.doc?.layer && this.doc?.layers.some((l) => l.id === id));
     if (!this.layer?.mask) this.editMask = false;

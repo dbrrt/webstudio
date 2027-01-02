@@ -2,6 +2,7 @@
 import { sliceName } from "./actions.ts";
 import { DEFAULT_FONT, type App, type ToolName } from "./app.svelte.ts";
 import type { Area, Effect, Shape } from "./engine.ts";
+import { clampCrop } from "./crop.ts";
 import type { Hold } from "./aids.svelte.ts";
 import { straight } from "./aids.ts";
 import type { Box } from "./handles.ts";
@@ -107,6 +108,20 @@ const FINGERS = 90;
 const STILL = 6;
 type Drag = { move(e: PointerEvent): void; end(e: PointerEvent): void; cancel(): void };
 
+/** The CSS cursor to show over the canvas for the active tool and pointer state. */
+export function toolCursor(
+  tool: ToolName,
+  { doc, inside, dragging, overSelection = false, overSlice = false }: { doc: boolean; inside: boolean; dragging: boolean; overSelection?: boolean; overSlice?: boolean },
+): string {
+  if (!doc) return "";
+  if (tool === "hand" || tool === "turn") return dragging ? "grabbing" : "grab";
+  if (!inside && !dragging) return "";
+  if (tool === "select" || tool === "direct") return dragging ? "move" : "";
+  if (tool === "move" || tool === "transform" || overSelection || overSlice) return "move";
+  if (tool === "text") return "text";
+  return "crosshair";
+}
+
 /** Goes around an area. */
 const corners = (b: Area): Point[] => [{ x: b.x, y: b.y }, { x: b.x + b.width, y: b.y }, { x: b.x + b.width, y: b.y + b.height }, { x: b.x, y: b.y + b.height }];
 
@@ -166,6 +181,7 @@ export class Tools {
       this.#drag = null;
       d?.end(e);
       app.aids.lines = [];
+      this.syncCursor();
     });
     // The canvas can lose the pointer. Its drag then ends where the canvas last saw it, instead of never.
     for (const type of ["pointerup", "pointercancel"] as const) window.addEventListener(type, (e) => {
@@ -176,6 +192,7 @@ export class Tools {
       this.#drag = null;
       d?.end(this.#newest);
       if (d) app.aids.lines = [];
+      this.syncCursor();
     });
     canvas.addEventListener("dblclick", () => this.#close());
     // Before other shortcuts, because these keys mean something else without an outline.
@@ -199,6 +216,7 @@ export class Tools {
     canvas.addEventListener("pointerleave", () => {
       app.pointer = null;
       if (!this.#drag) this.overlay.replaceChildren();
+      this.syncCursor();
     });
     canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
     window.addEventListener("keydown", (e) => {
@@ -207,14 +225,19 @@ export class Tools {
       if (e.key === "Escape") this.cancel();
       if (e.key === " " && document.activeElement === canvas) {
         this.#space = true;
-        canvas.style.cursor = "grab";
+        this.syncCursor();
         e.preventDefault();
       }
     });
     window.addEventListener("keyup", (e) => {
       if (e.key !== " ") return;
       this.#space = false;
-      canvas.style.cursor = "";
+      this.syncCursor();
+    });
+    window.addEventListener("blur", () => {
+      if (!this.#space) return;
+      this.#space = false;
+      this.syncCursor();
     });
   }
 
@@ -255,6 +278,21 @@ export class Tools {
     d?.cancel();
     this.app.aids.lines = [];
     this.overlay.replaceChildren();
+    this.syncCursor();
+  }
+
+  /** Updates the canvas cursor for the active tool and whether the pointer is over the image. */
+  syncCursor(): void {
+    const { app, canvas } = this;
+    const doc = app.doc;
+    const p = app.pointer;
+    const inside = !!doc && !!p && p[0] >= 0 && p[1] >= 0 && p[0] < doc.width && p[1] < doc.height;
+    const tool = this.#space ? "hand" : app.tool;
+    const overSelection = inside && !this.#drag && (tool === "rectangle" || tool === "ellipse" || tool === "lasso")
+      && app.options.combine === "replace" && !!doc.selection && app.engine.selected(Math.floor(p[0]), Math.floor(p[1]));
+    const overSlice = inside && !this.#drag && tool === "slice"
+      && doc.slices.some((s) => p[0] >= s.x && p[1] >= s.y && p[0] < s.x + s.width && p[1] < s.y + s.height);
+    canvas.style.cursor = toolCursor(tool, { doc: !!doc, inside, dragging: !!this.#drag, overSelection, overSlice });
   }
 
   #at(e: MouseEvent): { x: number; y: number } {
@@ -280,6 +318,9 @@ export class Tools {
       const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
       this.app.pan(dx * unit, dy * unit);
     }
+    const p = this.#at(e);
+    this.app.pointer = [p.x, p.y];
+    this.syncCursor();
   }
 
   #size(tool: ToolName): number {
@@ -295,6 +336,7 @@ export class Tools {
 
   #cursor(e: PointerEvent): void {
     const { app } = this;
+    this.syncCursor();
     if (this.#drag && !STROKES[app.tool]) return;
     const path = this.#live();
     if (path) {
@@ -483,7 +525,9 @@ export class Tools {
     } else if (tool === "similar") {
       if (inside) app.run("select.similar", { ...pixel, tolerance: app.options.tolerance, contiguous: app.options.contiguous, combine: this.#combine(e) });
     } else if (tool === "lasso") this.#drag = this.#lasso(e, start);
+    else if (tool === "crop") this.#drag = this.#crop(e);
     else this.#drag = this.#box(e, tool);
+    this.syncCursor();
   }
 
   #combine(e: PointerEvent): string {
@@ -822,6 +866,31 @@ export class Tools {
     };
   }
 
+  #crop(e: PointerEvent): Drag {
+    const { app } = this;
+    const doc = app.doc!;
+    const before = app.crop;
+    const hold = app.aids.hold([]);
+    const a = this.#pin(hold, e);
+    let b = a;
+    const set = () => {
+      app.crop = clampCrop({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }, doc.width, doc.height);
+    };
+    return {
+      move: (m) => {
+        const p = this.#pin(hold, m);
+        if (m.shiftKey) {
+          const [w, h] = [p.x - a.x, p.y - a.y];
+          const side = Math.max(Math.abs(w), Math.abs(h));
+          b = { x: a.x + Math.sign(w || 1) * side, y: a.y + Math.sign(h || 1) * side };
+        } else b = p;
+        set();
+      },
+      end: () => set(),
+      cancel: () => (app.crop = before),
+    };
+  }
+
   #box(e: PointerEvent, tool: ToolName): Drag {
     const { app } = this;
     const combine = this.#combine(e);
@@ -838,13 +907,7 @@ export class Tools {
         const d = app.doc!;
         const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
         const empty = !box.width || !box.height;
-        if (tool === "crop") {
-          const x = Math.max(0, box.x);
-          const y = Math.max(0, box.y);
-          const width = Math.min(d.width, box.x + box.width) - x;
-          const height = Math.min(d.height, box.y + box.height) - y;
-          if (width > 0 && height > 0 && app.run("document.crop", { x, y, width, height })) app.fit();
-        } else if (!empty) app.run(`select.${tool}`, { ...box, combine });
+        if (!empty) app.run(`select.${tool}`, { ...box, combine });
         else if (d.selection && combine === "replace") app.run("select.none");
       },
       cancel: () => {},

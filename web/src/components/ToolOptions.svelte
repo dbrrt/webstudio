@@ -130,7 +130,19 @@
     <ActionButton {app} action={action("slice-change")} text={tr("Change or remove")} />
     <ActionButton {app} action={action("export")} text={tr("Export")} />
   {/if}
-  {#if t === "crop"}<span>{tr("Drag over the area to keep.")}</span>{/if}
+  {#if t === "crop"}
+    {#if app.crop && app.doc}
+      <label>X<input type="number" step="1" min="0" max={app.doc.width - 1} value={app.crop.x} onchange={(e) => e.currentTarget.checkValidity() && app.crop && app.setCrop({ ...app.crop, x: Number(e.currentTarget.value) })} /></label>
+      <label>Y<input type="number" step="1" min="0" max={app.doc.height - 1} value={app.crop.y} onchange={(e) => e.currentTarget.checkValidity() && app.crop && app.setCrop({ ...app.crop, y: Number(e.currentTarget.value) })} /></label>
+      <label>{tr("Width")}<input type="number" step="1" min="1" max={app.doc.width - app.crop.x} value={app.crop.width} onchange={(e) => e.currentTarget.checkValidity() && app.crop && app.setCrop({ ...app.crop, width: Number(e.currentTarget.value) })} /></label>
+      <label>{tr("Height")}<input type="number" step="1" min="1" max={app.doc.height - app.crop.y} value={app.crop.height} onchange={(e) => e.currentTarget.checkValidity() && app.crop && app.setCrop({ ...app.crop, height: Number(e.currentTarget.value) })} /></label>
+      <button type="button" class="primary" onclick={() => app.applyCrop()}>{tr("Crop")}</button>
+      <button type="button" onclick={() => (app.crop = null)}>{tr("Cancel")}</button>
+      <span>{tr("Press Enter to crop, or Escape to cancel.")}</span>
+    {:else}
+      <span>{tr("Drag over the area to keep.")}</span>
+    {/if}
+  {/if}
   {#if t === "move"}
     <ActionButton {app} action={action("transform")} text={tr("Scale and rotate")} />
     <ActionButton {app} action={action("flip-h")} text={tr("Flip left to right")} />
