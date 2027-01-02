@@ -1,5 +1,5 @@
 {
-  "$schema": "https://mintlify.com/docs.json",
+  "$schema": "https://dbrrt.github.io/openmint/docs.json",
   "name": "WebStudio",
   "description": "Browser apps for pictures, drawings, and sound. Files stay on your device.",
   "theme": "aspen",
